@@ -8,12 +8,17 @@ namespace DownloadManager.App.Downloads;
 /// <summary>Create Download input (HTTP API). Duplicate check / force: ticket 08.</summary>
 public sealed record NewDownload(string? PageUrl, string? MediaUrl, string FormatId, string? FormatLabel, string? Title);
 
+/// <summary>A user action the Download's current state doesn't allow (HTTP 409).</summary>
+public sealed class InvalidTransitionException(string message) : Exception(message);
+
 /// <summary>
 /// Owns the Download state machine. At most <see cref="MaxDownloading"/> Downloads run at once; the rest
-/// are Waiting and start oldest first (by id) when a slot frees. Live progress of running Downloads is kept in memory
+/// are Waiting and start in queue order when a slot frees (order added; resume/retry go to the back).
+/// Live progress of running Downloads is kept in memory
 /// (<see cref="List"/> overlays it) and written to the store at most every <see cref="SaveInterval"/>,
-/// plus on every state change. Stopping the App cancels running Engine runs without touching their
-/// stored state.
+/// plus on every state change. Pause cancels one Engine run (partial files kept, it ends Paused).
+/// Stopping the App cancels running Engine runs without touching their stored state; the next
+/// startup turns Downloading/Waiting into Paused.
 /// </summary>
 public sealed class DownloadScheduler(DownloadStore store, IEngine engine, AppSettings settings, ILogger<DownloadScheduler> log)
     : IHostedService
@@ -23,7 +28,10 @@ public sealed class DownloadScheduler(DownloadStore store, IEngine engine, AppSe
 
     static readonly TimeSpan SaveInterval = TimeSpan.FromMilliseconds(500);
 
-    /// <summary>Guards slots (who is running, Waiting → Downloading) and file name reservation.</summary>
+    /// <summary>
+    /// Guards slots (who is running, Waiting → Downloading), file name reservation and every state change.
+    /// Lock order: <c>gate</c> before any <c>run.Gate</c>.
+    /// </summary>
     readonly Lock gate = new();
     readonly CancellationTokenSource stopping = new();
     readonly ConcurrentDictionary<long, Run> running = new();
@@ -38,8 +46,85 @@ public sealed class DownloadScheduler(DownloadStore store, IEngine engine, AppSe
         public Lock Gate { get; } = new();
         public CancellationTokenSource Cancel { get; } = CancellationTokenSource.CreateLinkedTokenSource(stopping);
         public Task Task { get; set; } = Task.CompletedTask;
+        /// <summary>Set (under Gate) when the user stopped this run: it ends Paused. Unset → App stopping.</summary>
+        public bool StoppedByUser { get; set; }
         public Download Snapshot() { lock (Gate) return Live.Clone(); }
     }
+
+    /// <summary>
+    /// Pause: Downloading → Paused (Engine run cancelled, partial files kept; waits until yt-dlp has exited)
+    /// or Waiting → Paused. Null when there is no such Download.
+    /// </summary>
+    /// <exception cref="InvalidTransitionException">Not Downloading or Waiting.</exception>
+    public async Task<Download?> PauseAsync(long id)
+    {
+        lock (gate)
+        {
+            var d = store.Get(id);
+            if (d is null) return null;
+            if (d.State == DownloadState.Waiting
+                || (d.State == DownloadState.Downloading && !running.ContainsKey(id))) // App stopping
+            {
+                d.State = DownloadState.Paused;
+                d.SpeedBytesPerSecond = null;
+                store.Update(d);
+                return d;
+            }
+            if (d.State != DownloadState.Downloading)
+                throw new InvalidTransitionException($"Only a Downloading or Waiting Download can be paused (this one is {d.State}).");
+        }
+        await StopRunAsync(id);
+        return Get(id);
+    }
+
+    /// <summary>Resume: Paused → Waiting (back of the queue; yt-dlp continues from the partial files). Null when unknown.</summary>
+    /// <exception cref="InvalidTransitionException">Not Paused.</exception>
+    public Task<Download?> ResumeAsync(long id) =>
+        Task.FromResult(Requeue(id, DownloadState.Paused, "Only a Paused Download can be resumed"));
+
+    /// <summary>Retry: Failed → Waiting (back of the queue; error message cleared). Null when unknown.</summary>
+    /// <exception cref="InvalidTransitionException">Not Failed.</exception>
+    public Task<Download?> RetryAsync(long id) =>
+        Task.FromResult(Requeue(id, DownloadState.Failed, "Only a Failed Download can be retried"));
+
+    Download? Requeue(long id, DownloadState from, string invalid)
+    {
+        lock (gate)
+        {
+            var d = store.Get(id);
+            if (d is null) return null;
+            if (d.State != from) throw new InvalidTransitionException($"{invalid} (this one is {d.State}).");
+            d.State = DownloadState.Waiting;
+            d.QueueOrder = store.NextQueueOrder();
+            d.ErrorMessage = null;
+            d.SpeedBytesPerSecond = null;
+            store.Update(d);
+            StartWaiting();
+            return Get(id);
+        }
+    }
+
+    /// <summary>
+    /// Stops a Downloading Download's Engine run (yt-dlp killed, partial files kept) and waits until it has
+    /// ended: the Download is then Paused, its slot is free and the next Waiting has started. Returns false
+    /// if it was not running (nothing done). Delete (07) calls this before removing a Downloading Download.
+    /// </summary>
+    public async Task<bool> StopRunAsync(long id)
+    {
+        if (!running.TryGetValue(id, out var run)) return false;
+        lock (run.Gate)
+        {
+            if (!running.TryGetValue(id, out var current) || current != run) return false; // just ended; Cancel disposed
+            run.StoppedByUser = true;
+            run.Cancel.Cancel();
+        }
+        await run.Task;
+        return true;
+    }
+
+    /// <summary>One Download with live progress, or null.</summary>
+    public Download? Get(long id) =>
+        running.TryGetValue(id, out var r) ? r.Snapshot() : store.Get(id);
 
     /// <summary>The whole Download List, newest first, with live progress.</summary>
     public IReadOnlyList<Download> List() =>
@@ -61,6 +146,7 @@ public sealed class DownloadScheduler(DownloadStore store, IEngine engine, AppSe
                 CreatedAt = DateTimeOffset.UtcNow,
             };
             d.OutputStem = FileNames.FreeStem(settings.DownloadFolder, Blank(input.Title), store.IsStemTaken);
+            d.QueueOrder = store.NextQueueOrder();
             store.Insert(d);
             StartWaiting();
             return running.TryGetValue(d.Id, out var r) ? r.Snapshot() : store.Get(d.Id) ?? d;
@@ -130,8 +216,16 @@ public sealed class DownloadScheduler(DownloadStore store, IEngine engine, AppSe
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            // App stopping: leave the stored state as is (startup turns it into Paused, ticket 06).
-            lock (run.Gate) Drop(run);
+            bool byUser;
+            lock (run.Gate) byUser = run.StoppedByUser;
+            if (byUser)
+                Finish(run, () =>
+                {
+                    d.State = DownloadState.Paused;
+                    d.SpeedBytesPerSecond = null;
+                });
+            else // App stopping: leave the stored state as is (startup turns it into Paused).
+                lock (run.Gate) Drop(run);
         }
         catch (Exception e)
         {
@@ -148,25 +242,41 @@ public sealed class DownloadScheduler(DownloadStore store, IEngine engine, AppSe
     /// <summary>Applies the final state, saves it, drops the live copy, then gives the slot to the next Waiting.</summary>
     void Finish(Run run, Action apply)
     {
-        lock (run.Gate)
+        lock (gate) // the row leaves Downloading: no resume/retry may see it half-way
         {
-            apply();
-            store.Update(run.Live);
-            Drop(run);
+            lock (run.Gate)
+            {
+                apply();
+                store.Update(run.Live);
+                Drop(run);
+            }
+            StartWaiting();
         }
-        StartWaiting();
     }
 
     /// <summary>Frees the run's slot. Call under run.Gate: once out of <c>running</c>, its Cancel is disposed.</summary>
     void Drop(Run run)
     {
-        running.TryRemove(run.Live.Id, out _);
+        running.TryRemove(KeyValuePair.Create(run.Live.Id, run)); // only this run, never a newer one
         run.Cancel.Dispose();
     }
 
     static string? Blank(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
 
-    public Task StartAsync(CancellationToken ct) => Task.CompletedTask;
+    /// <summary>App startup: Downloading and Waiting Downloads become Paused (nothing starts without the user).</summary>
+    public Task StartAsync(CancellationToken ct)
+    {
+        lock (gate)
+        {
+            foreach (var d in store.All().Where(d => d.State is DownloadState.Downloading or DownloadState.Waiting))
+            {
+                d.State = DownloadState.Paused;
+                d.SpeedBytesPerSecond = null;
+                store.Update(d);
+            }
+        }
+        return Task.CompletedTask;
+    }
 
     public async Task StopAsync(CancellationToken ct)
     {

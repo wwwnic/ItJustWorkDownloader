@@ -34,6 +34,9 @@ public sealed class Download
     /// </summary>
     [JsonIgnore] public string OutputStem { get; set; } = "";
 
+    /// <summary>Position in the Waiting queue (lowest starts first). Set each time it becomes Waiting.</summary>
+    [JsonIgnore] public long QueueOrder { get; set; }
+
     /// <summary>URL handed to the Engine: page URL, else media URL.</summary>
     [JsonIgnore] public string SourceUrl => !string.IsNullOrWhiteSpace(PageUrl) ? PageUrl : MediaUrl ?? "";
 

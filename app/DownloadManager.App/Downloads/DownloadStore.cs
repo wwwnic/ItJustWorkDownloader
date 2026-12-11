@@ -35,14 +35,22 @@ public sealed class DownloadStore
                 file_path TEXT NULL,
                 error_message TEXT NULL,
                 created_at TEXT NOT NULL,
-                output_stem TEXT NOT NULL
+                output_stem TEXT NOT NULL,
+                queue_order INTEGER NOT NULL DEFAULT 0
             )
             """);
+        // Databases from before ticket 06 lack queue_order: add it, queue order = insertion order.
+        if (Query<long>("SELECT COUNT(*) FROM pragma_table_info('downloads') WHERE name = 'queue_order'") == 0)
+            Execute("ALTER TABLE downloads ADD COLUMN queue_order INTEGER NOT NULL DEFAULT 0");
+        Execute("UPDATE downloads SET queue_order = id WHERE queue_order = 0");
     }
 
     const string Columns =
         "page_url, media_url, title, format_id, format_label, state, progress_percent, downloaded_bytes, " +
-        "total_bytes, speed, file_path, error_message, created_at, output_stem";
+        "total_bytes, speed, file_path, error_message, created_at, output_stem, queue_order";
+
+    /// <summary>A queue position after every existing one (for a Download becoming Waiting).</summary>
+    public long NextQueueOrder() => Query<long>("SELECT COALESCE(MAX(queue_order), 0) + 1 FROM downloads");
 
     /// <summary>Inserts <paramref name="d"/> and sets its Id.</summary>
     public void Insert(Download d)
@@ -76,9 +84,9 @@ public sealed class DownloadStore
 
     public Download? Get(long id) => Query("WHERE id = $id", ("$id", id)).SingleOrDefault();
 
-    /// <summary>The Waiting Download added first, if any.</summary>
+    /// <summary>The Waiting Download first in the queue (added, resumed or retried first), if any.</summary>
     public Download? OldestWaiting() =>
-        Query("WHERE state = $state ORDER BY id LIMIT 1", ("$state", nameof(DownloadState.Waiting))).SingleOrDefault();
+        Query("WHERE state = $state ORDER BY queue_order, id LIMIT 1", ("$state", nameof(DownloadState.Waiting))).SingleOrDefault();
 
     /// <summary>True when a Download already reserved this output stem (case-insensitive).</summary>
     public bool IsStemTaken(string outputStem) =>
@@ -103,6 +111,7 @@ public sealed class DownloadStore
         P("error_message", d.ErrorMessage);
         P("created_at", d.CreatedAt.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss.fffffffZ", CultureInfo.InvariantCulture));
         P("output_stem", d.OutputStem);
+        P("queue_order", d.QueueOrder);
     }
 
     List<Download> Query(string tail, params (string Name, object Value)[] args)
@@ -134,9 +143,21 @@ public sealed class DownloadStore
                     ErrorMessage = r.IsDBNull(12) ? null : r.GetString(12),
                     CreatedAt = DateTimeOffset.Parse(r.GetString(13), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal),
                     OutputStem = r.GetString(14),
+                    QueueOrder = r.GetInt64(15),
                 });
             }
             return list;
+        }
+    }
+
+    T Query<T>(string sql)
+    {
+        lock (gate)
+        {
+            using var c = Open();
+            using var cmd = c.CreateCommand();
+            cmd.CommandText = sql;
+            return (T)cmd.ExecuteScalar()!;
         }
     }
 

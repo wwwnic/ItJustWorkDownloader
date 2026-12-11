@@ -45,7 +45,26 @@ public static class DownloadEndpoints
             }
         });
 
+        // Pause / Resume / Retry → 200 + the Download; unknown id → 404; state doesn't allow it → 409.
+        app.MapPost("/api/downloads/{id:long}/pause", (long id, DownloadScheduler s) => Transition(id, s.PauseAsync));
+        app.MapPost("/api/downloads/{id:long}/resume", (long id, DownloadScheduler s) => Transition(id, s.ResumeAsync));
+        app.MapPost("/api/downloads/{id:long}/retry", (long id, DownloadScheduler s) => Transition(id, s.RetryAsync));
+
         return app;
+    }
+
+    static async Task<IResult> Transition(long id, Func<long, Task<Download?>> action)
+    {
+        try
+        {
+            return await action(id) is { } d
+                ? Results.Ok(d)
+                : Results.NotFound(new { error = "not_found", message = $"No Download {id}" });
+        }
+        catch (InvalidTransitionException e)
+        {
+            return Results.Conflict(new { error = "invalid_transition", message = e.Message });
+        }
     }
 
     static readonly Lock createGate = new();
