@@ -1,3 +1,5 @@
+using System.Net;
+using DownloadManager.App.Engine;
 using DownloadManager.App.Http;
 using DownloadManager.App.Settings;
 using DownloadManager.App.Startup;
@@ -7,14 +9,33 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddSingleton(sp =>
     SettingsStore.Load(sp.GetRequiredService<IConfiguration>()[SettingsStore.PathKey]));
 builder.Services.AddSingleton(sp => sp.GetRequiredService<SettingsStore>().Current);
+builder.Services.AddSingleton<IEngine, YtDlpEngine>();
 builder.Services.AddHostedService<StartupChecks>();
+builder.Services.AddAppCors();
+
+// 127.0.0.1 only, port from Settings (resolved lazily so test-host overrides apply).
+builder.Services.AddOptions<Microsoft.AspNetCore.Server.Kestrel.Core.KestrelServerOptions>()
+    .Configure<AppSettings>((kestrel, settings) => kestrel.Listen(IPAddress.Loopback, settings.Port));
 
 var app = builder.Build();
 
+app.UseCors(Cors.Policy); // before auth: preflights pass, 401s carry CORS headers
 app.UseTokenAuth();
 
 app.MapGet("/api/health", () => Results.Ok(new { status = "ok" }));
 
-app.Run();
+var throwStartupErrors = app.Configuration.GetValue<bool>("ThrowStartupErrors"); // read before the host is disposed
+try
+{
+    app.Run();
+    return 0;
+}
+// Clear message + exit code 1 instead of a stack trace. The in-process test host sets
+// ThrowStartupErrors so the exception reaches it (a normal return would just dispose the host).
+catch (StartupException e) when (!throwStartupErrors)
+{
+    Console.Error.WriteLine(e.Message);
+    return 1;
+}
 
 public partial class Program;

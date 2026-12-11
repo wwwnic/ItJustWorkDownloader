@@ -50,7 +50,7 @@ public sealed class AppFactory : WebApplicationFactory<Program>
     {
         get
         {
-            _ = Server; // make sure the App has started (and generated the token)
+            _ = Services; // make sure the App has started (and generated the token)
             using var doc = JsonDocument.Parse(File.ReadAllText(SettingsPath));
             return doc.RootElement.GetProperty("Token").GetString()!;
         }
@@ -66,6 +66,7 @@ public sealed class AppFactory : WebApplicationFactory<Program>
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseSetting("SettingsPath", SettingsPath);
+        builder.UseSetting("ThrowStartupErrors", "true");
     }
 
     public static string CreateDummyFfmpeg(string dir)
