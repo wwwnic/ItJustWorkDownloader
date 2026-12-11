@@ -63,7 +63,7 @@ public sealed class DownloadScheduler(DownloadStore store, IEngine engine, AppSe
             d.OutputStem = FileNames.FreeStem(settings.DownloadFolder, Blank(input.Title), store.IsStemTaken);
             store.Insert(d);
             StartWaiting();
-            return running.TryGetValue(d.Id, out var r) ? r.Snapshot() : d;
+            return running.TryGetValue(d.Id, out var r) ? r.Snapshot() : store.Get(d.Id) ?? d;
         }
     }
 
@@ -131,7 +131,7 @@ public sealed class DownloadScheduler(DownloadStore store, IEngine engine, AppSe
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             // App stopping: leave the stored state as is (startup turns it into Paused, ticket 06).
-            running.TryRemove(d.Id, out _);
+            lock (run.Gate) Drop(run);
         }
         catch (Exception e)
         {
@@ -152,9 +152,16 @@ public sealed class DownloadScheduler(DownloadStore store, IEngine engine, AppSe
         {
             apply();
             store.Update(run.Live);
-            running.TryRemove(run.Live.Id, out _);
+            Drop(run);
         }
         StartWaiting();
+    }
+
+    /// <summary>Frees the run's slot. Call under run.Gate: once out of <c>running</c>, its Cancel is disposed.</summary>
+    void Drop(Run run)
+    {
+        running.TryRemove(run.Live.Id, out _);
+        run.Cancel.Dispose();
     }
 
     static string? Blank(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
@@ -163,7 +170,7 @@ public sealed class DownloadScheduler(DownloadStore store, IEngine engine, AppSe
 
     public async Task StopAsync(CancellationToken ct)
     {
-        await stopping.CancelAsync();
+        lock (gate) stopping.Cancel(); // no run can start after this
         try { await Task.WhenAll(running.Values.Select(r => r.Task)).WaitAsync(ct); }
         catch (OperationCanceledException) { /* host gave up waiting */ }
     }
