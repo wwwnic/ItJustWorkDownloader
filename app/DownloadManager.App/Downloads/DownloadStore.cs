@@ -1,0 +1,156 @@
+using System.Globalization;
+using DownloadManager.App.Settings;
+using Microsoft.Data.Sqlite;
+
+namespace DownloadManager.App.Downloads;
+
+/// <summary>
+/// Persists the Download List in SQLite (one table). The database file sits next to the settings file.
+/// Thread-safe; every call opens its own short-lived connection (no pooling, so the file is released).
+/// </summary>
+public sealed class DownloadStore
+{
+    public const string FileName = "downloads.db";
+
+    readonly string connectionString;
+    readonly Lock gate = new();
+
+    public DownloadStore(SettingsStore settings)
+    {
+        var path = Path.Combine(Path.GetDirectoryName(settings.FilePath)!, FileName);
+        connectionString = new SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ToString();
+        Execute("""
+            CREATE TABLE IF NOT EXISTS downloads (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                page_url TEXT NULL,
+                media_url TEXT NULL,
+                title TEXT NOT NULL,
+                format_id TEXT NOT NULL,
+                format_label TEXT NOT NULL,
+                state TEXT NOT NULL,
+                progress_percent REAL NULL,
+                downloaded_bytes INTEGER NOT NULL,
+                total_bytes INTEGER NULL,
+                speed REAL NULL,
+                file_path TEXT NULL,
+                error_message TEXT NULL,
+                created_at TEXT NOT NULL,
+                output_stem TEXT NOT NULL
+            )
+            """);
+    }
+
+    const string Columns =
+        "page_url, media_url, title, format_id, format_label, state, progress_percent, downloaded_bytes, " +
+        "total_bytes, speed, file_path, error_message, created_at, output_stem";
+
+    /// <summary>Inserts <paramref name="d"/> and sets its Id.</summary>
+    public void Insert(Download d)
+    {
+        lock (gate)
+        {
+            using var c = Open();
+            using var cmd = c.CreateCommand();
+            cmd.CommandText = $"INSERT INTO downloads ({Columns}) VALUES ({Params}); SELECT last_insert_rowid();";
+            Bind(cmd, d);
+            d.Id = (long)cmd.ExecuteScalar()!;
+        }
+    }
+
+    public void Update(Download d)
+    {
+        lock (gate)
+        {
+            using var c = Open();
+            using var cmd = c.CreateCommand();
+            cmd.CommandText = "UPDATE downloads SET " +
+                string.Join(", ", Columns.Split(", ").Select(col => $"{col} = ${col}")) + " WHERE id = $id";
+            Bind(cmd, d);
+            cmd.Parameters.AddWithValue("$id", d.Id);
+            cmd.ExecuteNonQuery();
+        }
+    }
+
+    /// <summary>The whole Download List, newest first.</summary>
+    public IReadOnlyList<Download> All() => Query("ORDER BY created_at DESC, id DESC");
+
+    public Download? Get(long id) => Query("WHERE id = $id", ("$id", id)).SingleOrDefault();
+
+    /// <summary>True when a Download already reserved this output stem (case-insensitive).</summary>
+    public bool IsStemTaken(string outputStem) =>
+        Query("WHERE output_stem = $stem COLLATE NOCASE", ("$stem", outputStem)).Count > 0;
+
+    static readonly string Params = string.Join(", ", Columns.Split(", ").Select(col => "$" + col));
+
+    static void Bind(SqliteCommand cmd, Download d)
+    {
+        void P(string name, object? value) => cmd.Parameters.AddWithValue("$" + name, value ?? DBNull.Value);
+        P("page_url", d.PageUrl);
+        P("media_url", d.MediaUrl);
+        P("title", d.Title);
+        P("format_id", d.FormatId);
+        P("format_label", d.FormatLabel);
+        P("state", d.State.ToString());
+        P("progress_percent", d.ProgressPercent);
+        P("downloaded_bytes", d.DownloadedBytes);
+        P("total_bytes", d.TotalBytes);
+        P("speed", d.SpeedBytesPerSecond);
+        P("file_path", d.FilePath);
+        P("error_message", d.ErrorMessage);
+        P("created_at", d.CreatedAt.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss.fffffffZ", CultureInfo.InvariantCulture));
+        P("output_stem", d.OutputStem);
+    }
+
+    List<Download> Query(string tail, params (string Name, object Value)[] args)
+    {
+        lock (gate)
+        {
+            using var c = Open();
+            using var cmd = c.CreateCommand();
+            cmd.CommandText = $"SELECT id, {Columns} FROM downloads {tail}";
+            foreach (var (name, value) in args) cmd.Parameters.AddWithValue(name, value);
+            using var r = cmd.ExecuteReader();
+            var list = new List<Download>();
+            while (r.Read())
+            {
+                list.Add(new Download
+                {
+                    Id = r.GetInt64(0),
+                    PageUrl = r.IsDBNull(1) ? null : r.GetString(1),
+                    MediaUrl = r.IsDBNull(2) ? null : r.GetString(2),
+                    Title = r.GetString(3),
+                    FormatId = r.GetString(4),
+                    FormatLabel = r.GetString(5),
+                    State = Enum.Parse<DownloadState>(r.GetString(6)),
+                    ProgressPercent = r.IsDBNull(7) ? null : r.GetDouble(7),
+                    DownloadedBytes = r.GetInt64(8),
+                    TotalBytes = r.IsDBNull(9) ? null : r.GetInt64(9),
+                    SpeedBytesPerSecond = r.IsDBNull(10) ? null : r.GetDouble(10),
+                    FilePath = r.IsDBNull(11) ? null : r.GetString(11),
+                    ErrorMessage = r.IsDBNull(12) ? null : r.GetString(12),
+                    CreatedAt = DateTimeOffset.Parse(r.GetString(13), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal),
+                    OutputStem = r.GetString(14),
+                });
+            }
+            return list;
+        }
+    }
+
+    void Execute(string sql)
+    {
+        lock (gate)
+        {
+            using var c = Open();
+            using var cmd = c.CreateCommand();
+            cmd.CommandText = sql;
+            cmd.ExecuteNonQuery();
+        }
+    }
+
+    SqliteConnection Open()
+    {
+        var c = new SqliteConnection(connectionString);
+        c.Open();
+        return c;
+    }
+}

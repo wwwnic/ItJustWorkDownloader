@@ -1,4 +1,5 @@
 using System.Net;
+using DownloadManager.App.Downloads;
 using DownloadManager.App.Engine;
 using DownloadManager.App.Http;
 using DownloadManager.App.Settings;
@@ -12,6 +13,7 @@ builder.Services.AddSingleton(sp => sp.GetRequiredService<SettingsStore>().Curre
 builder.Services.AddSingleton<IEngine, YtDlpEngine>();
 builder.Services.AddHostedService<StartupChecks>();
 builder.Services.AddAppCors();
+builder.Services.AddDownloads();
 
 // 127.0.0.1 only, port from Settings (resolved lazily so test-host overrides apply).
 builder.Services.AddOptions<Microsoft.AspNetCore.Server.Kestrel.Core.KestrelServerOptions>()
@@ -23,6 +25,7 @@ app.UseCors(Cors.Policy); // before auth: preflights pass, 401s carry CORS heade
 app.UseTokenAuth();
 
 app.MapGet("/api/health", () => Results.Ok(new { status = "ok" }));
+app.MapDownloadEndpoints();
 
 var throwStartupErrors = app.Configuration.GetValue<bool>("ThrowStartupErrors"); // read before the host is disposed
 try
