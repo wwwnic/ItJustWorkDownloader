@@ -70,8 +70,9 @@ void Progress(string status, long downloaded)
         ["progress.status"] = status,
         ["progress.downloaded_bytes"] = downloaded.ToString(),
         ["progress.total_bytes"] = dl.TotalKnown ? dl.TotalBytes.ToString() : null,
-        ["progress.total_bytes_estimate"] = dl.TotalBytes.ToString(),
-        ["progress.speed"] = status == "downloading" ? dl.SpeedBytesPerSecond.ToString() : null,
+        // Real yt-dlp (2026.10.21): estimate is NA when the total is known; speed is a float, also on "finished".
+        ["progress.total_bytes_estimate"] = dl.TotalKnown ? null : dl.TotalBytes.ToString(),
+        ["progress.speed"] = dl.SpeedBytesPerSecond.ToString() + ".5",
         ["progress.eta"] = status == "downloading" ? "1" : null,
         ["progress.filename"] = partPath,
     };

@@ -90,8 +90,8 @@ public class FakeYtDlpTests : IDisposable
 
         Assert.Equal(0, r.ExitCode);
         var progress = lines.Where(l => l.StartsWith("DMPROG|")).ToList();
-        Assert.Equal("DMPROG|downloading|1000|4000|4000|500000", progress[0]);
-        Assert.Equal("DMPROG|finished|4000|4000|4000|NA", progress[^1]);
+        Assert.Equal("DMPROG|downloading|1000|4000|NA|500000.5", progress[0]);
+        Assert.Equal("DMPROG|finished|4000|4000|NA|500000.5", progress[^1]);
         var expected = Path.Combine(dir, "My Video.webm");
         Assert.Equal("DMFILE|" + expected, lines[^1]);
         Assert.Equal(4000, new FileInfo(expected).Length);

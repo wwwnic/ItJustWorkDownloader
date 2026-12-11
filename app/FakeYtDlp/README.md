@@ -38,10 +38,13 @@ Download (`YtDlpEngine.DownloadArgs`):
 stdout lines:
 
     DMPROG|downloading|<downloaded>|<total or NA>|<estimate or NA>|<speed B/s or NA>
-    DMPROG|finished|<total>|<total>|<total>|NA
+    DMPROG|finished|<total>|<total>|NA|<speed>
     DMFILE|<absolute final path>
 
-Unknown values print `NA` (yt-dlp convention). Numbers may be floats in real yt-dlp (speed always is).
+All on **stdout** (stderr only carries warnings/`ERROR:` lines). Unknown values print `NA`.
+Byte counts are integers; speed is a float (e.g. `15117514.47725689`); estimate is `NA` when the
+total is known. The Engine must set `PYTHONIOENCODING=utf-8` (ProcessRunner does) or non-ASCII
+paths come out as `?` on Windows.
 Failure → `ERROR: ...` on stderr, non-zero exit. Partial data lives in `<final path>.part`;
 re-running with `--continue` resumes from it. `%` in the `-o` path must be escaped as `%%`.
 
@@ -53,9 +56,9 @@ re-running with `--continue` resumes from it. `%` in the `-o` path must be escap
 - Hang until killed: `End = FakeEnd.Hang` (after the progress steps; `.part` kept).
 - Unknown total: `TotalKnown = false` (total_bytes = NA, estimate given).
 
-## Not verified against real yt-dlp (it isn't installed in CI)
+## Verified against real yt-dlp
 
-- `--print` implies `--quiet`; we rely on `--progress` still showing progress lines and on
-  `after_move` being a late stage (so the download isn't simulated).
-- Exact `NA` vs empty output for missing progress fields, and float formatting of byte counts.
-- Ticket 02 should check these once against a real yt-dlp by hand.
+Checked by hand with yt-dlp 2026.10.21 on Windows, 2026-12-10 (`file:///` URL + `--enable-file-urls`):
+exact Download flags above → DMPROG lines then DMFILE on stdout, exit 0, final file present;
+`-J` → one JSON object with `title` + `formats[]`. `--print` + `--progress` still shows progress.
+Not checked: Linux, HLS, real failures/stderr wording, partial-resume behaviour.
