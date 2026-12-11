@@ -55,10 +55,19 @@ re-running with `--continue` resumes from it. `%` in the `-o` path must be escap
 - Failure: `End = FakeEnd.Failure, Failure = { Stderr, ExitCode }` (after the progress steps; final file not created).
 - Hang until killed: `End = FakeEnd.Hang` (after the progress steps; `.part` kept).
 - Unknown total: `TotalKnown = false` (total_bytes = NA, estimate given).
+- Merged Format ("video+audio"): `Streams = 2` → one progress run per stream (per-stream bytes), each
+  ending in `finished`; DMFILE only after the last.
 
 ## Verified against real yt-dlp
 
 Checked by hand with yt-dlp 2026.10.21 on Windows, 2026-12-10 (`file:///` URL + `--enable-file-urls`):
 exact Download flags above → DMPROG lines then DMFILE on stdout, exit 0, final file present;
 `-J` → one JSON object with `title` + `formats[]`. `--print` + `--progress` still shows progress.
-Not checked: Linux, HLS, real failures/stderr wording, partial-resume behaviour.
+Not checked: Linux, HLS, partial-resume behaviour.
+
+Ticket 02, same version, YouTube `-f 160+139` through the App's HTTP API: two DMPROG runs (one per
+stream, bytes restart at 0, each ends `finished`), then one DMFILE with the merged file; non-ASCII
+title round-trips into the file name. The Engine sums bytes across streams (percent dips once at the
+switch). Partials are `<stem>.f160.mp4.part` etc. Failure: stderr `ERROR: [youtube] <id>: Requested
+format is not available...`, exit 1; stderr may also carry non-ERROR lines (e.g. Python deprecation)
+despite `--no-warnings`, so the Engine takes the last `ERROR:` line.
