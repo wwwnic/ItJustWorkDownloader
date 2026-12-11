@@ -1,5 +1,4 @@
 // Talks to the App over http://127.0.0.1:<port>/api. Every request carries X-Token.
-// Ticket 10: add listFormats / createDownload here on top of apiFetch.
 
 import { healthFromResponse } from './health.js';
 
@@ -32,6 +31,39 @@ export async function apiFetch(path, { timeoutMs = 3000, headers, ...init } = {}
   } finally {
     clearTimeout(timer);
   }
+}
+
+/**
+ * POST JSON; never throws.
+ * @returns {Promise<{status?: number, body?: any, error?: unknown}>}
+ */
+async function postJson(path, data, timeoutMs) {
+  try {
+    const res = await apiFetch(path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+      timeoutMs,
+    });
+    const body = await res.json().catch(() => undefined);
+    return { status: res.status, body };
+  } catch (error) {
+    return { error };
+  }
+}
+
+// yt-dlp may take up to 90s per URL, page then media: allow both plus margin.
+const FORMATS_TIMEOUT_MS = 190_000;
+const CREATE_TIMEOUT_MS = 10_000;
+
+/** List Formats. Feed the result to picker.formatsOutcome. */
+export function listFormats({ pageUrl, mediaUrl }) {
+  return postJson('/formats', { pageUrl, mediaUrl }, FORMATS_TIMEOUT_MS);
+}
+
+/** Create Download. Build the body with picker.createBody; feed the result to picker.createOutcome. */
+export function createDownload(body) {
+  return postJson('/downloads', body, CREATE_TIMEOUT_MS);
 }
 
 /** @returns {Promise<'paired'|'bad-token'|'unpaired'|'offline'>} */

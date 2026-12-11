@@ -1,0 +1,97 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createBody, formatsOutcome, createOutcome, sizeText } from './picker.js';
+
+test('approximate size: human text, empty when unknown', () => {
+  assert.equal(sizeText(null), '');
+  assert.equal(sizeText(252182), '~246 KB');
+  assert.equal(sizeText(52_428_800), '~50 MB');
+  assert.equal(sizeText(1_610_612_736), '~1.5 GB');
+});
+
+const listed = (source, sourceUrl) => ({
+  title: 'Me at the zoo',
+  formats: [
+    { id: '395+251', label: '240p (mp4)', approxSizeBytes: 475960 },
+    { id: '251', label: 'Audio only (webm)', approxSizeBytes: 252182 },
+  ],
+  source,
+  sourceUrl,
+});
+
+test('Create Download sends only the URL that yielded the Formats: page', () => {
+  const body = createBody(listed('page', 'https://site/watch'), listed().formats[0], false);
+  assert.deepEqual(body, {
+    pageUrl: 'https://site/watch',
+    formatId: '395+251',
+    formatLabel: '240p (mp4)',
+    title: 'Me at the zoo',
+    force: false,
+  });
+});
+
+test('List Formats 200: Formats to pick from', () => {
+  const body = listed('page', 'https://site/watch');
+  assert.deepEqual(formatsOutcome({ status: 200, body }), { kind: 'formats', listed: body });
+});
+
+test('List Formats 422: not supported, with the App message', () => {
+  const body = { error: 'not_supported', message: 'Video not supported: ERROR: 403 Forbidden' };
+  assert.deepEqual(formatsOutcome({ status: 422, body }), {
+    kind: 'not-supported',
+    message: 'Video not supported: ERROR: 403 Forbidden',
+  });
+});
+
+test('List Formats 200 with no Formats: not supported', () => {
+  const body = { ...listed('page', 'https://site/watch'), formats: [] };
+  assert.equal(formatsOutcome({ status: 200, body }).kind, 'not-supported');
+});
+
+test('wrong token: points to Settings', () => {
+  assert.equal(formatsOutcome({ status: 401 }).kind, 'error');
+  assert.match(formatsOutcome({ status: 401 }).message, /token/i);
+  assert.match(createOutcome({ status: 401 }).message, /token/i);
+});
+
+test('App unreachable: says App offline', () => {
+  const out = formatsOutcome({ error: new TypeError('Failed to fetch') });
+  assert.equal(out.kind, 'error');
+  assert.match(out.message, /offline/i);
+});
+
+test('App too slow: says it timed out', () => {
+  const error = Object.assign(new Error('aborted'), { name: 'AbortError' });
+  assert.match(formatsOutcome({ error }).message, /too long/i);
+});
+
+test('other App error: shows its message', () => {
+  const out = createOutcome({ status: 400, body: { error: 'bad_request', message: 'formatId is required' } });
+  assert.deepEqual(out, { kind: 'error', message: 'formatId is required' });
+});
+
+test('Create Download 201: accepted', () => {
+  const download = { id: 'd1', title: 'Me at the zoo', state: 'Downloading' };
+  assert.deepEqual(createOutcome({ status: 201, body: download }), { kind: 'created', download });
+});
+
+test('Create Download 409: duplicate warning with the existing Download', () => {
+  const existing = { id: 'd0', title: 'Me at the zoo', state: 'Done' };
+  const body = { error: 'duplicate', message: 'This video is already in the Download List', download: existing };
+  assert.deepEqual(createOutcome({ status: 409, body }), {
+    kind: 'duplicate',
+    message: 'This video is already in the Download List',
+    download: existing,
+  });
+});
+
+test('Create Download sends only the URL that yielded the Formats: media fallback', () => {
+  const body = createBody(listed('media', 'https://cdn/v.m3u8'), listed().formats[1], true);
+  assert.deepEqual(body, {
+    mediaUrl: 'https://cdn/v.m3u8',
+    formatId: '251',
+    formatLabel: 'Audio only (webm)',
+    title: 'Me at the zoo',
+    force: true,
+  });
+});

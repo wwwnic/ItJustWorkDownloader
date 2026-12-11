@@ -1,16 +1,83 @@
 import { HEALTH_TEXT } from './health.js';
+import { listFormats, createDownload } from './api.js';
+import { formatsOutcome, createOutcome, createBody, sizeText } from './picker.js';
 
 const KIND_TEXT = { page: 'page', mp4: 'mp4', webm: 'webm', hls: 'hls', video: 'video' };
 
-/**
- * Ticket 10 hook: called with the clicked Detected Video
- * ({ pageUrl, mediaUrl, kind, label }). Render the Format picker into
- * #format-panel, call List Formats / Create Download via api.js.
- */
-function onDetectedVideoClick(video) {
+// Bumped on every click so a slow answer for an earlier Detected Video is ignored.
+let pickSeq = 0;
+
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+}
+
+function showPanel(...children) {
   const panel = document.getElementById('format-panel');
   panel.hidden = false;
-  panel.textContent = `Formats for "${video.label}" coming soon.`;
+  panel.replaceChildren(...children);
+}
+
+function showMessage(text, className = 'note') {
+  showPanel(el('p', { className, textContent: text }));
+}
+
+/** Clicked Detected Video ({ pageUrl, mediaUrl, kind, label }) → List Formats → picker. */
+async function onDetectedVideoClick(video) {
+  const seq = ++pickSeq;
+  showPanel(el('p', { className: 'loading' }, el('span', { className: 'spinner' }), 'Asking the App for Formats…'));
+  const out = formatsOutcome(await listFormats(video));
+  if (seq !== pickSeq) return;
+  if (out.kind === 'formats') renderPicker(out.listed, seq);
+  else if (out.kind === 'not-supported')
+    showPanel(
+      el('p', { className: 'note error', textContent: 'No Formats found: this video is not supported.' }),
+      el('p', { className: 'muted', textContent: out.message }),
+    );
+  else showMessage(out.message, 'note error');
+}
+
+function renderPicker(listed, seq) {
+  const options = listed.formats.map((f, i) =>
+    el(
+      'label',
+      { className: 'format' },
+      el('input', { type: 'radio', name: 'format', value: String(i), checked: i === 0 }),
+      el('span', { className: 'label', textContent: f.label }),
+      el('span', { className: 'muted', textContent: sizeText(f.approxSizeBytes) }),
+    ),
+  );
+  const button = el('button', { type: 'submit', textContent: 'Download' });
+  const result = el('div');
+  const form = el('form', {}, el('p', { className: 'title', textContent: listed.title }), ...options, button, result);
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const chosen = listed.formats[Number(new FormData(form).get('format'))];
+    send(createBody(listed, chosen, false), button, result, seq);
+  });
+  showPanel(form);
+}
+
+async function send(body, button, result, seq) {
+  button.disabled = true;
+  result.replaceChildren(el('p', { className: 'loading' }, el('span', { className: 'spinner' }), 'Sending to the App…'));
+  const out = createOutcome(await createDownload(body));
+  if (seq !== pickSeq) return;
+  if (out.kind === 'created') {
+    showMessage(`Download accepted: "${out.download.title}" (${out.download.state}). You can close this popup.`, 'note ok');
+  } else if (out.kind === 'duplicate') {
+    const again = el('button', { type: 'button', textContent: 'Download anyway' });
+    again.addEventListener('click', () => {
+      again.disabled = true;
+      send({ ...body, force: true }, button, result, seq);
+    });
+    const state = out.download?.state ? ` (${out.download.state})` : '';
+    result.replaceChildren(el('p', { className: 'note warn', textContent: `${out.message}${state}.` }), again);
+  } else {
+    button.disabled = false;
+    result.replaceChildren(el('p', { className: 'note error', textContent: out.message }));
+  }
 }
 
 function renderStatus(health) {
