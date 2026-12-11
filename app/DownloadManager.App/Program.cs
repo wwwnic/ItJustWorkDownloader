@@ -23,6 +23,7 @@ app.UseCors(Cors.Policy); // before auth: preflights pass, 401s carry CORS heade
 app.UseTokenAuth();
 
 app.MapGet("/api/health", () => Results.Ok(new { status = "ok" }));
+app.MapFormatsEndpoint();
 
 var throwStartupErrors = app.Configuration.GetValue<bool>("ThrowStartupErrors"); // read before the host is disposed
 try
