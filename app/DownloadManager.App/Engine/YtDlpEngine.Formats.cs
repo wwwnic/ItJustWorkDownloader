@@ -71,7 +71,7 @@ static class FormatParser
                 var merge = v.Kind == Kind.Video && audio is not null;
                 var id = merge ? $"{v.Id}+{audio!.Id}" : v.Id!;
                 var size = merge ? Sum(v.Size, audio!.Size) : v.Size;
-                var name = v.Height is { } h ? $"{h}p" : v.Note ?? v.Id!;
+                var name = v.Height is { } h ? $"{h}p" : v.Note ?? "Original";
                 formats.Add(new Format(id, Label(name, v.Ext), size));
             }
             if (audio is not null)
