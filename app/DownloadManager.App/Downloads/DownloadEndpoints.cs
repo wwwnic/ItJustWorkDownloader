@@ -23,12 +23,11 @@ public static class DownloadEndpoints
         // Create Download → 201 + the new Download.
         app.MapPost("/api/downloads", (CreateDownloadBody body, DownloadScheduler scheduler) =>
         {
-            var errors = new Dictionary<string, string[]>();
+            // Same 400 shape as List Formats.
             if (string.IsNullOrWhiteSpace(body.PageUrl) && string.IsNullOrWhiteSpace(body.MediaUrl))
-                errors["pageUrl"] = ["pageUrl or mediaUrl is required"];
+                return Results.BadRequest(new { error = "bad_request", message = "pageUrl or mediaUrl is required" });
             if (string.IsNullOrWhiteSpace(body.FormatId))
-                errors["formatId"] = ["formatId is required"];
-            if (errors.Count > 0) return Results.ValidationProblem(errors);
+                return Results.BadRequest(new { error = "bad_request", message = "formatId is required" });
 
             var d = scheduler.Create(new NewDownload(body.PageUrl, body.MediaUrl, body.FormatId!.Trim(), body.FormatLabel, body.Title));
             return Results.Created($"/api/downloads/{d.Id}", d);

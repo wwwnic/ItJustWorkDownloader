@@ -233,6 +233,7 @@ public class DownloadTests
     [InlineData("CON", "_CON")]
     [InlineData("", "video")]
     [InlineData("Héllo wörld ✓", "Héllo wörld ✓")]
+    [InlineData("100% sure %(title)s", "100% sure %(title)s")]
     public async Task File_name_is_the_sanitised_title(string title, string expectedName)
     {
         using var app = new AppFactory();
@@ -301,6 +302,7 @@ public class DownloadTests
 
         Assert.Equal(HttpStatusCode.BadRequest, noUrl.StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, noFormat.StatusCode);
+        Assert.Equal("bad_request", (string)(await noUrl.Content.ReadFromJsonAsync<JsonObject>())!["error"]!);
     }
 
     [Fact]
