@@ -6,7 +6,7 @@ Spec: `.scratch/video-download-v1/spec.md`
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] Engine "list Formats" operation (yt-dlp metadata), callers never see flags
 - [x] Response: title + Formats (id, label, approximate size if known), best first
