@@ -19,6 +19,13 @@ public sealed partial class YtDlpEngine
         "%(progress.status)s|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|" +
         "%(progress.total_bytes_estimate)s|%(progress.speed)s";
 
+    /// <summary>
+    /// Format id of the audio-only Format offered when a source has no separate audio stream: the best
+    /// file with sound is downloaded and ffmpeg keeps just its audio. Not a yt-dlp selector (":" never
+    /// appears in yt-dlp format ids); <see cref="DownloadArgs"/> turns it into flags.
+    /// </summary>
+    internal const string ExtractedAudioFormatId = "dm:extract-audio";
+
     /// <summary>Args for one Download into OutputPathWithoutExtension + ".<ext>".</summary>
     internal IReadOnlyList<string> DownloadArgs(DownloadRequest r) =>
     [
@@ -26,7 +33,7 @@ public sealed partial class YtDlpEngine
         "--progress", "--progress-template", ProgressTemplate,
         "--print", "after_move:" + FilePrefix + "%(filepath)s",
         "--ffmpeg-location", Ffmpeg,
-        "-f", r.FormatId,
+        .. r.FormatId == ExtractedAudioFormatId ? ["-f", "bestaudio/best", "-x"] : new[] { "-f", r.FormatId },
         "-o", r.OutputPathWithoutExtension.Replace("%", "%%") + ".%(ext)s",
         "--", r.Url,
     ];

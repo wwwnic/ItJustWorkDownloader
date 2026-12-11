@@ -32,6 +32,15 @@ public class FormatsTests
         ["formats"] = new JsonArray(new JsonObject { ["format_id"] = "mp4", ["ext"] = "mp4", ["protocol"] = "https" }),
     };
 
+    // HLS master playlist: each variant carries video + audio together, no separate audio stream.
+    static JsonObject CombinedHlsInfo() => new()
+    {
+        ["title"] = "Live clip",
+        ["formats"] = new JsonArray(
+            Fmt("hls-800", "mp4", vcodec: "avc1.4d401e", acodec: "mp4a.40.2", height: 360, protocol: "m3u8_native"),
+            Fmt("hls-2500", "mp4", vcodec: "avc1.64001f", acodec: "mp4a.40.2", height: 720, protocol: "m3u8_native")),
+    };
+
     static JsonObject Fmt(string id, string ext, string? vcodec, string? acodec, int? height = null,
         long? size = null, long? approx = null, string? note = null, string protocol = "https")
     {
@@ -87,9 +96,9 @@ public class FormatsTests
     }
 
     [Fact]
-    public async Task Direct_file_lists_its_single_format_without_audio_only_entry()
+    public async Task Direct_file_lists_its_single_format_then_audio_only()
     {
-        // Real yt-dlp: "bestaudio" fails on a plain .mp4 (no audio-only stream), so no entry is offered.
+        // No audio-only stream in a plain .mp4: the audio-only Format extracts the sound from the file.
         using var app = new AppFactory();
         using var client = app.CreateAuthedClient();
         var url = YtDlpFake.UniqueUrl("file.mp4");
@@ -98,7 +107,57 @@ public class FormatsTests
         var list = (await (await ListFormats(client, url)).Content.ReadFromJsonAsync<FormatListDto>())!;
 
         Assert.Equal("Big_Buck_Bunny_360_10s_1MB", list.Title);
-        Assert.Equal([new FormatDto("mp4", "Original (mp4)", null)], list.Formats);
+        Assert.Equal(["Original (mp4)", "Audio only"], list.Formats.Select(f => f.Label));
+        Assert.Equal("mp4", list.Formats[0].Id);
+    }
+
+    [Fact]
+    public async Task Combined_streams_without_separate_audio_still_offer_audio_only()
+    {
+        using var app = new AppFactory();
+        using var client = app.CreateAuthedClient();
+        var url = YtDlpFake.UniqueUrl("master.m3u8");
+        YtDlpFake.Register(url, new FakeScenario { Info = CombinedHlsInfo() });
+
+        var list = (await (await ListFormats(client, url)).Content.ReadFromJsonAsync<FormatListDto>())!;
+
+        Assert.Equal(["720p (mp4)", "360p (mp4)", "Audio only"], list.Formats.Select(f => f.Label));
+    }
+
+    [Fact]
+    public async Task Audio_only_from_a_file_without_separate_audio_downloads_just_the_sound()
+    {
+        using var app = new AppFactory();
+        using var client = app.CreateAuthedClient();
+        var url = YtDlpFake.UniqueUrl("file.mp4");
+        YtDlpFake.Register(url, new FakeScenario
+        {
+            Info = DirectFileInfo(),
+            Download = new FakeDownload { Ext = "m4a", StepDelayMs = 1 }, // yt-dlp's extracted audio file
+        });
+        var audioOnly = (await (await ListFormats(client, url)).Content.ReadFromJsonAsync<FormatListDto>())!.Formats[^1];
+
+        var created = await client.PostAsJsonAsync("/api/downloads",
+            new { pageUrl = url, formatId = audioOnly.Id, formatLabel = audioOnly.Label, title = "Sound" });
+        var id = (long)(await created.Content.ReadFromJsonAsync<JsonObject>())!["id"]!;
+        var done = await WaitForDone(client, id);
+
+        Assert.EndsWith("Sound.m4a", (string)done["filePath"]!);
+        var argv = YtDlpFake.Calls(url).Last();
+        Assert.True(argv.Contains("-x") || argv.Contains("--extract-audio"), string.Join(" ", argv));
+        Assert.DoesNotContain(audioOnly.Id, argv);
+    }
+
+    static async Task<JsonObject> WaitForDone(HttpClient client, long id)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(20);
+        while (true)
+        {
+            var d = (await client.GetFromJsonAsync<JsonArray>("/api/downloads"))!.Single(x => (long)x!["id"]! == id)!.AsObject();
+            if ((string)d["state"]! == "Done") return d;
+            if (DateTime.UtcNow > deadline || (string)d["state"]! == "Failed") Assert.Fail($"Download never Done: {d.ToJsonString()}");
+            await Task.Delay(30);
+        }
     }
 
     [Fact]

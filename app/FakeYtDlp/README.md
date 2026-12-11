@@ -77,8 +77,14 @@ Pause/resume (ticket 06), same version, YouTube `397+251` through the App's HTTP
 
 Formats verified (2026-12-10, real yt-dlp 2026.10.21, Windows) via POST /api/formats: YouTube video →
 `395+251` 240p, `278+251` 144p, `251` audio only; direct .mp4 → one `mp4` Format, no codecs/size (generic
-extractor), and `-f bestaudio` fails there, so no audio-only entry. Unsupported URL → exit 1,
+extractor), and `-f bestaudio` fails there. Unsupported URL → exit 1,
 `ERROR: Unsupported URL`. A Python deprecation notice appears on stderr even on success.
+
+Audio-only without a separate audio stream (`dm:extract-audio` → `-f bestaudio/best -x`), same version,
+2026-12-10, Windows, through the App's HTTP API on a direct .mp4 (samplelib `sample-5s.mp4`): Done,
+DMFILE = the extracted `<stem>.m4a` (aac), no `.mp4` left. A .mp4 with no audio track fails with
+`Postprocessing: WARNING: unable to obtain file audio codec with ffprobe`. The fake ignores `-x`:
+script the extracted extension as `Ext` (e.g. `m4a`).
 
 Download (ticket 02), same version, YouTube `-f 160+139` through the App's HTTP API: two DMPROG runs (one per
 stream, bytes restart at 0, each ends `finished`), then one DMFILE with the merged file; non-ASCII

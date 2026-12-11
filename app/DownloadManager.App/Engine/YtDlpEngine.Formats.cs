@@ -34,8 +34,10 @@ public sealed partial class YtDlpEngine
 }
 
 /// <summary>
-/// yt-dlp info dict → title + Formats. One entry per video height (best first), then one audio-only entry.
-/// Ids are ready-to-use <c>-f</c> selectors: video-only Formats get the best audio merged in ("v+a").
+/// yt-dlp info dict → title + Formats. One entry per video height (best first), then one audio-only entry
+/// (an audio stream, or audio extracted from a file with sound when there is no separate audio stream).
+/// Ids are <c>-f</c> selectors (video-only Formats get the best audio merged in, "v+a"), except
+/// <see cref="YtDlpEngine.ExtractedAudioFormatId"/>.
 /// </summary>
 static class FormatParser
 {
@@ -76,6 +78,9 @@ static class FormatParser
             }
             if (audio is not null)
                 formats.Add(new Format(audio.Id!, Label("Audio only", audio.Ext), audio.Size));
+            else if (formats.Count > 0 && raw.Any(f => f.Kind == Kind.Combined))
+                // No separate audio stream: download a file with sound and keep only the audio (ffmpeg).
+                formats.Add(new Format(YtDlpEngine.ExtractedAudioFormatId, "Audio only", null));
 
             if (formats.Count == 0) throw new EngineException("no downloadable Formats found");
             return new FormatList(title, formats);
