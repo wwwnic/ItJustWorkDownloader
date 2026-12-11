@@ -95,6 +95,21 @@ public class WebPageTests
     }
 
     [Fact]
+    public async Task Page_built_after_App_started_is_served()
+    {
+        using var app = new AppFactory(); // empty web folder at start
+        using var client = app.CreateClient();
+        await client.GetAsync("/");
+
+        Directory.CreateDirectory(Path.Combine(app.WebPageDir, "assets"));
+        File.WriteAllText(Path.Combine(app.WebPageDir, "index.html"), Index);
+        File.WriteAllText(Path.Combine(app.WebPageDir, "assets", "app.js"), "console.log('hi')");
+
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/assets/app.js")).StatusCode);
+    }
+
+    [Fact]
     public async Task Built_assets_are_served()
     {
         using var app = AppWithBuiltPage();

@@ -18,13 +18,13 @@ public static class WebPage
         var dir = app.Configuration[DirKey] ?? Path.Combine(app.Environment.ContentRootPath, "wwwroot");
 
         // Only /assets is served raw; index.html always goes through ServeIndex.
-        var assets = Path.Combine(dir, "assets");
-        if (Directory.Exists(assets))
-            app.UseStaticFiles(new StaticFileOptions
-            {
-                FileProvider = new PhysicalFileProvider(assets),
-                RequestPath = "/assets",
-            });
+        // Created if missing so a build made after the App started is served without restart.
+        var assets = Directory.CreateDirectory(Path.Combine(dir, "assets")).FullName;
+        app.UseStaticFiles(new StaticFileOptions
+        {
+            FileProvider = new PhysicalFileProvider(assets),
+            RequestPath = "/assets",
+        });
 
         app.MapGet("/", (HttpContext ctx, AppSettings settings) => ServeIndex(ctx, settings, dir));
         app.MapGet("/index.html", (HttpContext ctx, AppSettings settings) => ServeIndex(ctx, settings, dir));
