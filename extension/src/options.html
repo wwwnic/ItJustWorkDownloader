@@ -1,0 +1,28 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Download Manager settings</title>
+  <style>
+    body { font: 14px system-ui, sans-serif; max-width: 480px; margin: 32px auto; }
+    label { display: block; margin: 12px 0 4px; }
+    input { width: 100%; padding: 6px; box-sizing: border-box; }
+    button { margin-top: 16px; padding: 6px 16px; }
+    #pairing { margin-top: 16px; padding: 8px; border-radius: 4px; background: #f1f3f4; }
+    #pairing.paired { background: #e6f4ea; color: #137333; }
+    #pairing.bad { background: #fce8e6; color: #a50e0e; }
+  </style>
+</head>
+<body>
+  <h1>Download Manager</h1>
+  <form id="form">
+    <label for="token">Token (shown by the App)</label>
+    <input id="token" type="password" autocomplete="off" />
+    <label for="port">App port</label>
+    <input id="port" type="number" min="1" max="65535" />
+    <button type="submit">Save</button>
+  </form>
+  <p id="pairing">Checking…</p>
+  <script type="module" src="options.js"></script>
+</body>
+</html>

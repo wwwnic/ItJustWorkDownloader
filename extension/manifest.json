@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "Download Manager",
+  "version": "0.1.0",
+  "description": "Spots videos on the current tab and sends them to the local Download Manager App.",
+  "background": { "service_worker": "src/background.js", "type": "module" },
+  "action": { "default_popup": "src/popup.html", "default_title": "Download Manager" },
+  "options_ui": { "page": "src/options.html", "open_in_tab": true },
+  "permissions": ["webRequest", "webNavigation", "tabs", "storage", "alarms"],
+  "host_permissions": ["<all_urls>"]
+}
