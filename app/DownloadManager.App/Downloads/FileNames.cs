@@ -49,11 +49,18 @@ public static class FileNames
     }
 
     /// <summary>
-    /// After "stem.": what yt-dlp writes for one Download: final "ext", "part", "fNNN.ext" (one stream),
-    /// "temp.ext" (merge), each optionally + ".part", ".part-FragN[.part]" or ".ytdl".
+    /// After "stem.": what yt-dlp writes for one Download: final "ext", "part", "f&lt;format&gt;.ext" (one
+    /// stream; format = digits or a token of this Download's Format id), "temp.ext" (merge), each
+    /// optionally + ".part", ".part-FragN[.part]" or ".ytdl".
     /// </summary>
-    static readonly Regex OwnSuffix = new(
-        @"^(?:f[\w-]+\.)?(?:temp\.)?[A-Za-z0-9]{1,5}(?:\.part(?:-Frag\d+(?:\.part)?)?|\.ytdl)?$", RegexOptions.CultureInvariant);
+    static Regex OwnSuffix(string formatId)
+    {
+        var formats = formatId.Split(['+', '/'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(Regex.Escape).Prepend(@"\d+");
+        return new Regex(
+            $@"^(?:f(?:{string.Join("|", formats)})\.)?(?:temp\.)?[A-Za-z0-9]{{1,5}}(?:\.part(?:-Frag\d+(?:\.part)?)?|\.ytdl)?$",
+            RegexOptions.CultureInvariant);
+    }
 
     static StringComparison PathCase => OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
@@ -62,8 +69,9 @@ public static class FileNames
     /// ("stem." + <see cref="OwnSuffix"/>). Skips anything another Download's longer stem claims
     /// (e.g. "Clip.v2.mp4" when deleting "Clip").
     /// </summary>
-    public static IReadOnlyList<string> FilesOf(string stem, string? filePath, IEnumerable<string> otherStems)
+    public static IReadOnlyList<string> FilesOf(string stem, string formatId, string? filePath, IEnumerable<string> otherStems)
     {
+        var ownSuffix = OwnSuffix(formatId);
         var folder = Path.GetDirectoryName(stem)!;
         var name = Path.GetFileName(stem);
         var others = otherStems
@@ -77,7 +85,7 @@ public static class FileNames
             {
                 var file = Path.GetFileName(f);
                 if (!file.StartsWith(name + ".", PathCase)) continue;
-                if (!OwnSuffix.IsMatch(file[(name.Length + 1)..])) continue;
+                if (!ownSuffix.IsMatch(file[(name.Length + 1)..])) continue;
                 if (others.Any(o => file.StartsWith(o, PathCase))) continue;
                 files.Add(f);
             }

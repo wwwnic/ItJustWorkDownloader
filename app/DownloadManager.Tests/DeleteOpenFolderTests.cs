@@ -102,7 +102,7 @@ public class DeleteOpenFolderTests
         var siblingFile = (string)(await WaitForState(client, sibling, "Done"))["filePath"]!;
         string In(string name) => Path.Combine(app.DownloadFolder, name);
         string[] partials = ["Clip.part", "Clip.f137.mp4.part", "Clip.f251.webm", "Clip.mp4.ytdl", "Clip.f137.mp4.part-Frag3", "Clip.temp.mp4"];
-        string[] others = ["Clip (1).mp4", "Other.mp4", "Clip.v2.f251.webm.part", "Clipper.mp4", "Clip.notes.txt"];
+        string[] others = ["Clip (1).mp4", "Other.mp4", "Clip.v2.f251.webm.part", "Clipper.mp4", "Clip.notes.txt", "Clip.final.mp4", "Clip.fr.mp4"];
         foreach (var name in partials.Concat(others)) File.WriteAllText(In(name), "x");
 
         await DeleteOk(client, clip, deleteFile: true);

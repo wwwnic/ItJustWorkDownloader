@@ -20,7 +20,7 @@ Spec: `.scratch/video-download-v1/spec.md`
 Delete: DELETE `/api/downloads/{id}?deleteFile=true` → 200 `{id, fileDeleted}`; unknown → 404.
 Downloading → `StopRunAsync` (next Waiting starts), then row removed under scheduler `gate` (re-checked; loops if a resume restarted it).
 
-"Also delete file": final file + that stem's partials only (`stem.part`, `stem.fNNN.ext[.part]`, `.part-FragN`, `.ytdl`, `stem.temp.ext`); files claimed by another Download's longer stem (`Clip.v2.*` vs `Clip`) are skipped. File list taken under `gate`; deletes retried ~1 s. Still locked → row removed anyway, `fileDeleted:false` (page shows an alert).
+"Also delete file": final file + that stem's partials only (`stem.part`, `stem.fNNN.ext[.part]`, `.part-FragN`, `.ytdl`, `stem.temp.ext`; `fNNN` = digits or a token of its own Format id, so `Clip.final.mp4` is safe); files claimed by another Download's longer stem (`Clip.v2.*` vs `Clip`) are skipped. File list taken under `gate`; deletes retried ~1 s. Still locked → row removed anyway, `fileDeleted:false` (page shows an alert).
 
 Open folder: POST `/api/downloads/{id}/open-folder` → 204; 404 unknown; 409 no file. Seam `IFolderOpener` (`OsFolderOpener`: `explorer /select,"file"`, `xdg-open dir`, macOS `open -R`). Tests swap in a recorder (`AppFactory.FolderOpener`). Real Explorer / xdg-open not checked automatically: manual check pending.
 

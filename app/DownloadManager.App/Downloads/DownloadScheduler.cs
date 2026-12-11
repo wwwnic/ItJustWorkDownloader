@@ -148,7 +148,7 @@ public sealed class DownloadScheduler(DownloadStore store, IEngine engine, AppSe
                 // Listed now, while the row's stem is still known; a new Download can't take this stem
                 // while these files exist (FileNames.FreeStem checks the disk).
                 files = deleteFile
-                    ? FileNames.FilesOf(d.OutputStem, d.FilePath, store.All().Select(o => o.OutputStem))
+                    ? FileNames.FilesOf(d.OutputStem, d.FormatId, d.FilePath, store.All().Select(o => o.OutputStem))
                     : [];
                 break;
             }
