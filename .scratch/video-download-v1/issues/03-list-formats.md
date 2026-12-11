@@ -6,13 +6,13 @@ Spec: `.scratch/video-download-v1/spec.md`
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Engine "list Formats" operation (yt-dlp metadata), callers never see flags
-- [ ] Response: title + Formats (id, label, approximate size if known), best first
-- [ ] Audio-only Format included
-- [ ] Page URL fails → media URL tried
-- [ ] Both fail → "not supported" error response
-- [ ] Tests via HTTP API + fake yt-dlp (extend fake with scenario data only, per 01's contract)
+- [x] Engine "list Formats" operation (yt-dlp metadata), callers never see flags
+- [x] Response: title + Formats (id, label, approximate size if known), best first
+- [x] Audio-only Format included
+- [x] Page URL fails → media URL tried
+- [x] Both fail → "not supported" error response
+- [x] Tests via HTTP API + fake yt-dlp (extend fake with scenario data only, per 01's contract)
 
 Note: real yt-dlp isn't installed on the dev machine. Formats JSON parsing must be checked against real yt-dlp output before manual testing.

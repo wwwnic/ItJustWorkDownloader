@@ -1,0 +1,194 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using DownloadManager.Tests.Support;
+using FakeYtDlp;
+
+namespace DownloadManager.Tests;
+
+/// <summary>List Formats through the HTTP API (Seam A), yt-dlp faked (Seam B).</summary>
+public class FormatsTests
+{
+    // Trimmed from real yt-dlp 2026.10.21 -J output for a YouTube video (worst → best order, as yt-dlp prints).
+    static JsonObject YouTubeLikeInfo(string title = "Me at the zoo") => new()
+    {
+        ["title"] = title,
+        ["formats"] = new JsonArray(
+            Fmt("233", "mp4", vcodec: "none", acodec: null, note: "Default, low", protocol: "m3u8_native"),
+            Fmt("139", "m4a", vcodec: "none", acodec: "mp4a.40.5", size: 117526, approx: 117524, note: "low"),
+            Fmt("140", "m4a", vcodec: "none", acodec: "mp4a.40.2", size: 309288, approx: 309287, note: "medium"),
+            Fmt("251", "webm", vcodec: "none", acodec: "opus", size: 252182, approx: 252180, note: "medium"),
+            Fmt("269", "mp4", vcodec: "avc1.4D400B", acodec: "none", height: 144, protocol: "m3u8_native"),
+            Fmt("160", "mp4", vcodec: "avc1.4D400B", acodec: "none", height: 144, size: 195278, note: "144p"),
+            Fmt("229", "mp4", vcodec: "avc1.4D400C", acodec: "none", height: 240, protocol: "m3u8_native"),
+            Fmt("395", "mp4", vcodec: "av01.0.00M.08", acodec: "none", height: 240, approx: 223778, note: "240p")),
+    };
+
+    // Real yt-dlp -J for a direct .mp4 (generic extractor): no codecs, no height, no size.
+    static JsonObject DirectFileInfo(string title = "Big_Buck_Bunny_360_10s_1MB") => new()
+    {
+        ["title"] = title,
+        ["formats"] = new JsonArray(new JsonObject { ["format_id"] = "mp4", ["ext"] = "mp4", ["protocol"] = "https" }),
+    };
+
+    static JsonObject Fmt(string id, string ext, string? vcodec, string? acodec, int? height = null,
+        long? size = null, long? approx = null, string? note = null, string protocol = "https")
+    {
+        var o = new JsonObject { ["format_id"] = id, ["ext"] = ext, ["protocol"] = protocol };
+        if (vcodec is not null) o["vcodec"] = vcodec;
+        if (acodec is not null) o["acodec"] = acodec;
+        if (height is not null) { o["height"] = height; o["width"] = height * 4 / 3; }
+        o["filesize"] = size;
+        o["filesize_approx"] = approx;
+        if (note is not null) o["format_note"] = note;
+        return o;
+    }
+
+    sealed record FormatDto(string Id, string Label, long? ApproxSizeBytes);
+    sealed record FormatListDto(string Title, List<FormatDto> Formats);
+
+    static async Task<HttpResponseMessage> ListFormats(HttpClient client, string? pageUrl, string? mediaUrl = null) =>
+        await client.PostAsJsonAsync("/api/formats", new { pageUrl, mediaUrl });
+
+    [Fact]
+    public async Task Lists_title_and_formats_best_first_with_audio_only_last()
+    {
+        using var app = new AppFactory();
+        using var client = app.CreateAuthedClient();
+        var url = YtDlpFake.UniqueUrl();
+        YtDlpFake.Register(url, new FakeScenario { Info = YouTubeLikeInfo() });
+
+        var response = await ListFormats(client, url);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var list = (await response.Content.ReadFromJsonAsync<FormatListDto>())!;
+        Assert.Equal("Me at the zoo", list.Title);
+        Assert.Equal(["240p (mp4)", "144p (mp4)", "Audio only (webm)"], list.Formats.Select(f => f.Label));
+    }
+
+    [Fact]
+    public async Task Video_only_formats_get_best_audio_merged_and_sizes_add_up()
+    {
+        using var app = new AppFactory();
+        using var client = app.CreateAuthedClient();
+        var url = YtDlpFake.UniqueUrl();
+        YtDlpFake.Register(url, new FakeScenario { Info = YouTubeLikeInfo() });
+
+        var list = (await (await ListFormats(client, url)).Content.ReadFromJsonAsync<FormatListDto>())!;
+
+        Assert.Equal(
+            [
+                new FormatDto("395+251", "240p (mp4)", 223778 + 252182),
+                new FormatDto("160+251", "144p (mp4)", 195278 + 252182),
+                new FormatDto("251", "Audio only (webm)", 252182),
+            ],
+            list.Formats);
+    }
+
+    [Fact]
+    public async Task Direct_file_lists_its_single_format_without_audio_only_entry()
+    {
+        // Real yt-dlp: "bestaudio" fails on a plain .mp4 (no audio-only stream), so no entry is offered.
+        using var app = new AppFactory();
+        using var client = app.CreateAuthedClient();
+        var url = YtDlpFake.UniqueUrl("file.mp4");
+        YtDlpFake.Register(url, new FakeScenario { Info = DirectFileInfo() });
+
+        var list = (await (await ListFormats(client, url)).Content.ReadFromJsonAsync<FormatListDto>())!;
+
+        Assert.Equal("Big_Buck_Bunny_360_10s_1MB", list.Title);
+        Assert.Equal([new FormatDto("mp4", "Original (mp4)", null)], list.Formats);
+    }
+
+    [Fact]
+    public async Task Page_url_failing_falls_back_to_media_url()
+    {
+        using var app = new AppFactory();
+        using var client = app.CreateAuthedClient();
+        var page = YtDlpFake.UniqueUrl("page"); // no scenario → yt-dlp "Unsupported URL"
+        var media = YtDlpFake.UniqueUrl("media.m3u8");
+        YtDlpFake.Register(media, new FakeScenario { Info = YouTubeLikeInfo("From media") });
+
+        var response = await ListFormats(client, page, media);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("From media", (await response.Content.ReadFromJsonAsync<FormatListDto>())!.Title);
+        Assert.Single(YtDlpFake.Calls(page));
+    }
+
+    [Fact]
+    public async Task Page_url_working_does_not_try_media_url()
+    {
+        using var app = new AppFactory();
+        using var client = app.CreateAuthedClient();
+        var page = YtDlpFake.UniqueUrl("page");
+        var media = YtDlpFake.UniqueUrl("media.mp4");
+        YtDlpFake.Register(page, new FakeScenario { Info = YouTubeLikeInfo("From page") });
+        YtDlpFake.Register(media, new FakeScenario { Info = DirectFileInfo("From media") });
+
+        var response = await ListFormats(client, page, media);
+
+        Assert.Equal("From page", (await response.Content.ReadFromJsonAsync<FormatListDto>())!.Title);
+        Assert.Empty(YtDlpFake.Calls(media));
+    }
+
+    [Fact]
+    public async Task Page_url_with_no_formats_falls_back_to_media_url()
+    {
+        using var app = new AppFactory();
+        using var client = app.CreateAuthedClient();
+        var page = YtDlpFake.UniqueUrl("page");
+        var media = YtDlpFake.UniqueUrl("media.mp4");
+        YtDlpFake.Register(page, new FakeScenario { Info = new JsonObject { ["title"] = "Empty", ["formats"] = new JsonArray() } });
+        YtDlpFake.Register(media, new FakeScenario { Info = DirectFileInfo("From media") });
+
+        var response = await ListFormats(client, page, media);
+
+        Assert.Equal("From media", (await response.Content.ReadFromJsonAsync<FormatListDto>())!.Title);
+    }
+
+    [Fact]
+    public async Task Both_urls_failing_is_not_supported()
+    {
+        using var app = new AppFactory();
+        using var client = app.CreateAuthedClient();
+        var page = YtDlpFake.UniqueUrl("page");
+        var media = YtDlpFake.UniqueUrl("media.mp4");
+        YtDlpFake.Register(media, new FakeScenario { InfoFailure = new() { Stderr = "ERROR: [generic] media: 403 Forbidden", ExitCode = 1 } });
+
+        var response = await ListFormats(client, page, media);
+
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, response.StatusCode);
+        var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
+        Assert.Equal("not_supported", body.GetProperty("error").GetString());
+        Assert.Contains("403 Forbidden", body.GetProperty("message").GetString());
+        Assert.Single(YtDlpFake.Calls(page));
+        Assert.Single(YtDlpFake.Calls(media));
+    }
+
+    [Fact]
+    public async Task No_url_is_400()
+    {
+        using var app = new AppFactory();
+        using var client = app.CreateAuthedClient();
+
+        var response = await ListFormats(client, null, " ");
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Without_token_is_401_and_yt_dlp_is_not_run()
+    {
+        using var app = new AppFactory();
+        using var client = app.CreateClient();
+        var url = YtDlpFake.UniqueUrl();
+        YtDlpFake.Register(url, new FakeScenario { Info = YouTubeLikeInfo() });
+
+        var response = await ListFormats(client, url);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Empty(YtDlpFake.Calls(url));
+    }
+}

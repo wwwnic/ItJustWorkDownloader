@@ -65,9 +65,14 @@ exact Download flags above → DMPROG lines then DMFILE on stdout, exit 0, final
 `-J` → one JSON object with `title` + `formats[]`. `--print` + `--progress` still shows progress.
 Not checked: Linux, HLS, partial-resume behaviour.
 
-Ticket 02, same version, YouTube `-f 160+139` through the App's HTTP API: two DMPROG runs (one per
+Formats verified (2026-12-10, real yt-dlp 2026.10.21, Windows) via POST /api/formats: YouTube video →
+`395+251` 240p, `278+251` 144p, `251` audio only; direct .mp4 → one `mp4` Format, no codecs/size (generic
+extractor), and `-f bestaudio` fails there, so no audio-only entry. Unsupported URL → exit 1,
+`ERROR: Unsupported URL`. A Python deprecation notice appears on stderr even on success.
+
+Download (ticket 02), same version, YouTube `-f 160+139` through the App's HTTP API: two DMPROG runs (one per
 stream, bytes restart at 0, each ends `finished`), then one DMFILE with the merged file; non-ASCII
 title round-trips into the file name. The Engine sums bytes across streams (percent dips once at the
-switch). Partials are `<stem>.f160.mp4.part` etc. Failure: stderr `ERROR: [youtube] <id>: Requested
-format is not available...`, exit 1; stderr may also carry non-ERROR lines (e.g. Python deprecation)
-despite `--no-warnings`, so the Engine takes the last `ERROR:` line.
+switch). Merged partials are expected as `<stem>.fNNN.<ext>.part` (not checked). Failure: stderr
+`ERROR: [youtube] <id>: Requested format is not available...`, exit 1; the Engine takes the last
+`ERROR:` line (stderr also carries non-ERROR lines despite `--no-warnings`).

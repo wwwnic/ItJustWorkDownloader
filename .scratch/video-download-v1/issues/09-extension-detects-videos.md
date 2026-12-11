@@ -6,7 +6,7 @@ Spec: `.scratch/video-download-v1/spec.md`
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** resolved (manual Chrome check pending)
 
 - [ ] Background worker records Detected Videos per tab, deduped by URL
 - [ ] Tab navigation clears its Detected Videos
