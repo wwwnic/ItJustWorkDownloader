@@ -1,0 +1,11 @@
+bin/
+obj/
+node_modules/
+dist/
+*.db
+*.db-*
+settings.local.json
+.vs/
+.idea/
+*.user
+TestResults/
