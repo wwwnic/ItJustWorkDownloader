@@ -30,12 +30,12 @@ public sealed class Download
 
     /// <summary>
     /// Target path without extension, reserved at creation (sanitised title + clash suffix).
-    /// Reuse it when running the Download again so yt-dlp's --continue finds the partial files.
+    /// Reuse it when Downloading it again so yt-dlp's --continue finds the partial files.
     /// </summary>
     [JsonIgnore] public string OutputStem { get; set; } = "";
 
-    /// <summary>Position in the Waiting queue (lowest starts first). Set each time it becomes Waiting.</summary>
-    [JsonIgnore] public long QueueOrder { get; set; }
+    /// <summary>Order among Waiting Downloads (lowest starts first). Set each time it becomes Waiting.</summary>
+    [JsonIgnore] public long WaitingOrder { get; set; }
 
     /// <summary>URL handed to the Engine: page URL, else media URL.</summary>
     [JsonIgnore] public string SourceUrl => !string.IsNullOrWhiteSpace(PageUrl) ? PageUrl : MediaUrl ?? "";
@@ -66,20 +66,20 @@ public sealed class Download
         SpeedBytesPerSecond = null;
     }
 
-    /// <summary>Paused → Waiting at <paramref name="queueOrder"/>.</summary>
+    /// <summary>Paused → Waiting at <paramref name="waitingOrder"/>.</summary>
     /// <exception cref="InvalidTransitionException">Not Paused.</exception>
-    public void Resume(long queueOrder)
+    public void Resume(long waitingOrder)
     {
         Require("resume");
-        Wait(queueOrder);
+        Wait(waitingOrder);
     }
 
-    /// <summary>Failed → Waiting at <paramref name="queueOrder"/>, error cleared.</summary>
+    /// <summary>Failed → Waiting at <paramref name="waitingOrder"/>, error cleared.</summary>
     /// <exception cref="InvalidTransitionException">Not Failed.</exception>
-    public void Retry(long queueOrder)
+    public void Retry(long waitingOrder)
     {
         Require("retry");
-        Wait(queueOrder);
+        Wait(waitingOrder);
     }
 
     /// <summary>Waiting → Downloading (a slot freed).</summary>
@@ -110,10 +110,10 @@ public sealed class Download
         SpeedBytesPerSecond = null;
     }
 
-    void Wait(long queueOrder)
+    void Wait(long waitingOrder)
     {
         State = DownloadState.Waiting;
-        QueueOrder = queueOrder;
+        WaitingOrder = waitingOrder;
         ErrorMessage = null;
         SpeedBytesPerSecond = null;
     }

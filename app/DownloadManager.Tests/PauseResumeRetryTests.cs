@@ -195,7 +195,7 @@ public class PauseResumeRetryTests
     [Theory]
     [InlineData("resume")]
     [InlineData("retry")]
-    public async Task Resumed_and_retried_downloads_go_to_the_back_of_the_queue(string action)
+    public async Task Resumed_and_retried_downloads_go_to_the_back_of_the_waiting_order(string action)
     {
         using var app = new AppFactory();
         using var client = app.CreateAuthedClient();
@@ -324,7 +324,7 @@ public class PauseResumeRetryTests
     }
 
     [Fact]
-    public async Task Download_list_from_before_queue_order_still_loads_and_resumes()
+    public async Task Download_list_from_before_waiting_order_still_loads_and_resumes()
     {
         var root = Path.Combine(Path.GetTempPath(), "dm-tests", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
@@ -345,6 +345,46 @@ public class PauseResumeRetryTests
                         error_message TEXT NULL, created_at TEXT NOT NULL, output_stem TEXT NOT NULL);
                     INSERT INTO downloads (page_url, title, format_id, format_label, state, downloaded_bytes, created_at, output_stem)
                     VALUES ('{url}', 'Old', '18', '18', 'Paused', 0, '2026-01-01T00:00:00.0000000Z', '{Path.Combine(root, "downloads", "Old")}');
+                    """;
+                cmd.ExecuteNonQuery();
+            }
+            using var app = new AppFactory(rootDir: root);
+            using var client = app.CreateAuthedClient();
+
+            var id = (long)(await client.GetFromJsonAsync<JsonArray>("/api/downloads"))!.Single()!["id"]!;
+            await ActOk(client, id, "resume");
+
+            await WaitForState(client, id, "Done");
+        }
+        finally
+        {
+            try { Directory.Delete(root, true); } catch { }
+        }
+    }
+
+    [Fact]
+    public async Task Download_list_with_the_old_queue_order_column_still_loads_and_resumes()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "dm-tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var url = YtDlpFake.UniqueUrl();
+        YtDlpFake.Register(url, Success());
+        try
+        {
+            // Ticket 06-08 schema (column queue_order), one Paused row.
+            using (var c = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={Path.Combine(root, DownloadStore.FileName)};Pooling=False"))
+            {
+                c.Open();
+                using var cmd = c.CreateCommand();
+                cmd.CommandText = $"""
+                    CREATE TABLE downloads (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT, page_url TEXT NULL, media_url TEXT NULL, title TEXT NOT NULL,
+                        format_id TEXT NOT NULL, format_label TEXT NOT NULL, state TEXT NOT NULL, progress_percent REAL NULL,
+                        downloaded_bytes INTEGER NOT NULL, total_bytes INTEGER NULL, speed REAL NULL, file_path TEXT NULL,
+                        error_message TEXT NULL, created_at TEXT NOT NULL, output_stem TEXT NOT NULL,
+                        queue_order INTEGER NOT NULL DEFAULT 0);
+                    INSERT INTO downloads (page_url, title, format_id, format_label, state, downloaded_bytes, created_at, output_stem, queue_order)
+                    VALUES ('{url}', 'Old', '18', '18', 'Paused', 0, '2026-01-01T00:00:00.0000000Z', '{Path.Combine(root, "downloads", "Old")}', 7);
                     """;
                 cmd.ExecuteNonQuery();
             }
