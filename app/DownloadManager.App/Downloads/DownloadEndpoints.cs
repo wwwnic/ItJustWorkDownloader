@@ -1,6 +1,6 @@
 namespace DownloadManager.App.Downloads;
 
-/// <summary>Create Download input. Needs a page or media URL and a Format id. Force: ticket 08.</summary>
+/// <summary>Create Download input. Needs a page or media URL and a Format id. Force skips the duplicate check.</summary>
 public sealed record CreateDownloadBody(
     string? PageUrl, string? MediaUrl, string? FormatId, string? FormatLabel, string? Title, bool Force = false);
 
@@ -29,10 +29,46 @@ public static class DownloadEndpoints
             if (string.IsNullOrWhiteSpace(body.FormatId))
                 return Results.BadRequest(new { error = "bad_request", message = "formatId is required" });
 
-            var d = scheduler.Create(new NewDownload(body.PageUrl, body.MediaUrl, body.FormatId!.Trim(), body.FormatLabel, body.Title));
-            return Results.Created($"/api/downloads/{d.Id}", d);
+            // Check + create under one lock so two identical requests can't both pass the check.
+            lock (createGate)
+            {
+                if (!body.Force && FindDuplicate(scheduler, body.PageUrl, body.MediaUrl) is { } existing)
+                    return Results.Conflict(new
+                    {
+                        error = "duplicate",
+                        message = "This video is already in the Download List",
+                        download = existing,
+                    });
+
+                var d = scheduler.Create(new NewDownload(body.PageUrl, body.MediaUrl, body.FormatId!.Trim(), body.FormatLabel, body.Title));
+                return Results.Created($"/api/downloads/{d.Id}", d);
+            }
         });
 
         return app;
+    }
+
+    static readonly Lock createGate = new();
+
+    /// <summary>
+    /// Same video = same page URL; with no page URL, same media URL. Any state counts.
+    /// Newest match wins (List is newest first, with live progress).
+    /// </summary>
+    static Download? FindDuplicate(DownloadScheduler scheduler, string? pageUrl, string? mediaUrl)
+    {
+        var page = NormaliseUrl(pageUrl);
+        var media = NormaliseUrl(mediaUrl);
+        return page is not null
+            ? scheduler.List().FirstOrDefault(d => NormaliseUrl(d.PageUrl) == page)
+            : scheduler.List().FirstOrDefault(d => NormaliseUrl(d.MediaUrl) == media);
+    }
+
+    /// <summary>Duplicate key: trimmed, fragment (#...) dropped. Otherwise exact (case-sensitive).</summary>
+    static string? NormaliseUrl(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url)) return null;
+        var s = url.Trim();
+        var hash = s.IndexOf('#');
+        return hash < 0 ? s : s[..hash];
     }
 }

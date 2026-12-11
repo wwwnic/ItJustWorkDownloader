@@ -6,9 +6,23 @@ Spec: `.scratch/video-download-v1/spec.md`
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Duplicate without force → 409 + existing Download
-- [ ] Duplicate with force → new Download created
-- [ ] Applies regardless of the existing Download's state
-- [ ] Tests via HTTP API
+- [x] Duplicate without force → 409 + existing Download
+- [x] Duplicate with force → new Download created
+- [x] Applies regardless of the existing Download's state
+- [x] Tests via HTTP API
+
+## Answer
+
+`POST /api/downloads` duplicate → 409:
+
+`{ "error": "duplicate", "message": "...", "download": { <same shape as List Downloads item> } }`
+
+Resend with `"force": true` → 201 + new Download.
+
+Duplicate key: request has page URL → match existing page URL; else match existing media URL. Any state. Newest match returned.
+
+URL normalisation: trim + drop `#fragment`. Otherwise exact (case-sensitive, query kept).
+
+Check lives in `DownloadEndpoints` (not scheduler). Tests: `app/DownloadManager.Tests/DuplicateTests.cs`.
