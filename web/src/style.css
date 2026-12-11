@@ -16,3 +16,9 @@ td.progress progress { width: 90px; margin-right: .4rem; vertical-align: middle;
 .reason { font-size: .8rem; color: #b91c1c; max-width: 260px; }
 .error { color: #b91c1c; }
 .empty { color: #666; }
+
+.row-actions .also-file {
+  font-size: 0.85em;
+  white-space: nowrap;
+  margin-left: 0.4em;
+}

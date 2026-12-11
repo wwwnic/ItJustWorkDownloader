@@ -1,7 +1,10 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using DownloadManager.App.Downloads;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace DownloadManager.Tests.Support;
 
@@ -71,6 +74,17 @@ public sealed class AppFactory : WebApplicationFactory<Program>
         builder.UseSetting("SettingsPath", SettingsPath);
         builder.UseSetting("ThrowStartupErrors", "true");
         builder.UseSetting("WebPageDir", WebPageDir);
+        builder.ConfigureTestServices(s => s.AddSingleton<IFolderOpener>(FolderOpener)); // never open real windows
+    }
+
+    /// <summary>Records open-folder requests instead of launching Explorer / xdg-open.</summary>
+    public RecordingFolderOpener FolderOpener { get; } = new();
+
+    public sealed class RecordingFolderOpener : IFolderOpener
+    {
+        readonly List<string> shown = [];
+        public IReadOnlyList<string> Shown { get { lock (shown) return shown.ToList(); } }
+        public void ShowFile(string filePath) { lock (shown) shown.Add(filePath); }
     }
 
     public static string CreateDummyFfmpeg(string dir)

@@ -79,6 +79,19 @@ public sealed class DownloadStore
         }
     }
 
+    /// <summary>Removes the Download from the list (its files are not touched).</summary>
+    public void Delete(long id)
+    {
+        lock (gate)
+        {
+            using var c = Open();
+            using var cmd = c.CreateCommand();
+            cmd.CommandText = "DELETE FROM downloads WHERE id = $id";
+            cmd.Parameters.AddWithValue("$id", id);
+            cmd.ExecuteNonQuery();
+        }
+    }
+
     /// <summary>The whole Download List, newest first.</summary>
     public IReadOnlyList<Download> All() => Query("ORDER BY created_at DESC, id DESC");
 

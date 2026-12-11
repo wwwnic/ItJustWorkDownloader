@@ -11,6 +11,9 @@ public sealed record NewDownload(string? PageUrl, string? MediaUrl, string Forma
 /// <summary>A user action the Download's current state doesn't allow (HTTP 409).</summary>
 public sealed class InvalidTransitionException(string message) : Exception(message);
 
+/// <summary>Delete answer. FileDeleted: file + partials all removed (false when not asked, or some stayed locked).</summary>
+public sealed record DeleteResult(long Id, bool FileDeleted);
+
 /// <summary>
 /// Owns the Download state machine. At most <see cref="MaxDownloading"/> Downloads run at once; the rest
 /// are Waiting and start in queue order when a slot frees (order added; resume/retry go to the back).
@@ -124,6 +127,57 @@ public sealed class DownloadScheduler(DownloadStore store, IEngine engine, AppSe
         await run.Task;
         return true;
     }
+
+    /// <summary>
+    /// Delete: removes the Download from the list, stopping its Engine run first if Downloading (the next
+    /// Waiting starts). With <paramref name="deleteFile"/>, also removes its file and partials (retried a
+    /// few times while e.g. ffmpeg still holds them). Null when unknown.
+    /// </summary>
+    public async Task<DeleteResult?> DeleteAsync(long id, bool deleteFile)
+    {
+        IReadOnlyList<string> files;
+        while (true)
+        {
+            await StopRunAsync(id); // no-op unless Downloading
+            lock (gate)
+            {
+                var d = store.Get(id);
+                if (d is null) return null;
+                if (running.ContainsKey(id)) continue; // resumed and restarted in between: stop again
+                store.Delete(id);
+                // Listed now, while the row's stem is still known; a new Download can't take this stem
+                // while these files exist (FileNames.FreeStem checks the disk).
+                files = deleteFile
+                    ? FileNames.FilesOf(d.OutputStem, d.FilePath, store.All().Select(o => o.OutputStem))
+                    : [];
+                break;
+            }
+        }
+        return new DeleteResult(id, deleteFile && await DeleteFilesAsync(files));
+    }
+
+    /// <summary>True when every file is gone. Retries locked files (ffmpeg may hold one briefly after a kill).</summary>
+    async Task<bool> DeleteFilesAsync(IReadOnlyList<string> files)
+    {
+        var left = files.ToList();
+        for (int attempt = 0; ; attempt++)
+        {
+            left.RemoveAll(f =>
+            {
+                try { File.Delete(f); return true; }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+            });
+            if (left.Count == 0) return true;
+            if (attempt == DeleteRetries)
+            {
+                log.LogWarning("Could not delete {Files}", string.Join(", ", left));
+                return false;
+            }
+            await Task.Delay(100 * (attempt + 1));
+        }
+    }
+
+    const int DeleteRetries = 4; // waits 0.1 + 0.2 + 0.3 + 0.4 s
 
     /// <summary>One Download with live progress, or null.</summary>
     public Download? Get(long id) =>

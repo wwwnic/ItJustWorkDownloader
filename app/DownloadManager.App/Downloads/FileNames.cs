@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace DownloadManager.App.Downloads;
 
@@ -45,6 +46,44 @@ public static class FileNames
             var stem = Path.Combine(folder, n == 0 ? name : $"{name} ({n})");
             if (!ExistsOnDisk(folder, Path.GetFileName(stem)) && !takenElsewhere(stem)) return stem;
         }
+    }
+
+    /// <summary>
+    /// After "stem.": what yt-dlp writes for one Download: final "ext", "part", "fNNN.ext" (one stream),
+    /// "temp.ext" (merge), each optionally + ".part", ".part-FragN[.part]" or ".ytdl".
+    /// </summary>
+    static readonly Regex OwnSuffix = new(
+        @"^(?:f[\w-]+\.)?(?:temp\.)?[A-Za-z0-9]{1,5}(?:\.part(?:-Frag\d+(?:\.part)?)?|\.ytdl)?$", RegexOptions.CultureInvariant);
+
+    static StringComparison PathCase => OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+
+    /// <summary>
+    /// Files on disk belonging to the Download with <paramref name="stem"/>: its final file plus partials
+    /// ("stem." + <see cref="OwnSuffix"/>). Skips anything another Download's longer stem claims
+    /// (e.g. "Clip.v2.mp4" when deleting "Clip").
+    /// </summary>
+    public static IReadOnlyList<string> FilesOf(string stem, string? filePath, IEnumerable<string> otherStems)
+    {
+        var folder = Path.GetDirectoryName(stem)!;
+        var name = Path.GetFileName(stem);
+        var others = otherStems
+            .Where(o => string.Equals(Path.GetDirectoryName(o), folder, PathCase))
+            .Select(o => Path.GetFileName(o) + ".")
+            .Where(o => o.Length > name.Length + 1)
+            .ToList();
+        var files = new List<string>();
+        if (Directory.Exists(folder))
+            foreach (var f in Directory.EnumerateFiles(folder, name + ".*"))
+            {
+                var file = Path.GetFileName(f);
+                if (!file.StartsWith(name + ".", PathCase)) continue;
+                if (!OwnSuffix.IsMatch(file[(name.Length + 1)..])) continue;
+                if (others.Any(o => file.StartsWith(o, PathCase))) continue;
+                files.Add(f);
+            }
+        if (filePath is not null && File.Exists(filePath) && !files.Contains(filePath, StringComparer.FromComparison(PathCase)))
+            files.Add(filePath);
+        return files;
     }
 
     static bool ExistsOnDisk(string folder, string name) =>

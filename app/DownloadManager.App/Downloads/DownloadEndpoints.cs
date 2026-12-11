@@ -11,6 +11,7 @@ public static class DownloadEndpoints
     {
         services.AddSingleton<DownloadStore>();
         services.AddSingleton<DownloadScheduler>();
+        services.AddSingleton<IFolderOpener, OsFolderOpener>();
         services.AddHostedService(sp => sp.GetRequiredService<DownloadScheduler>());
         return services;
     }
@@ -50,8 +51,24 @@ public static class DownloadEndpoints
         app.MapPost("/api/downloads/{id:long}/resume", (long id, DownloadScheduler s) => Transition(id, s.ResumeAsync));
         app.MapPost("/api/downloads/{id:long}/retry", (long id, DownloadScheduler s) => Transition(id, s.RetryAsync));
 
+        // Delete → 200 {id, fileDeleted}; ?deleteFile=true also removes the file + partials. Unknown id → 404.
+        app.MapDelete("/api/downloads/{id:long}", async (long id, bool? deleteFile, DownloadScheduler s) =>
+            await s.DeleteAsync(id, deleteFile ?? false) is { } result ? Results.Ok(result) : NotFound(id));
+
+        // Open folder → 204 (OS file manager shows the file). Unknown id → 404; no file yet → 409.
+        app.MapPost("/api/downloads/{id:long}/open-folder", (long id, DownloadScheduler s, IFolderOpener opener) =>
+        {
+            if (s.Get(id) is not { } d) return NotFound(id);
+            if (d.FilePath is null || !File.Exists(d.FilePath))
+                return Results.Conflict(new { error = "no_file", message = "This Download has no file yet" });
+            opener.ShowFile(d.FilePath);
+            return Results.NoContent();
+        });
+
         return app;
     }
+
+    static IResult NotFound(long id) => Results.NotFound(new { error = "not_found", message = $"No Download {id}" });
 
     static async Task<IResult> Transition(long id, Func<long, Task<Download?>> action)
     {
@@ -59,7 +76,7 @@ public static class DownloadEndpoints
         {
             return await action(id) is { } d
                 ? Results.Ok(d)
-                : Results.NotFound(new { error = "not_found", message = $"No Download {id}" });
+                : NotFound(id);
         }
         catch (InvalidTransitionException e)
         {
