@@ -1,9 +1,9 @@
-// Background service worker: sniffs media per tab, keeps Detected Videos,
+// Background service worker: spots Detected Videos in each tab's network responses, keeps them per tab,
 // keeps the badge in sync, and checks App Health periodically.
 // All listeners are registered synchronously at top level (MV3 requirement).
 
-import { classifyMedia } from './media.js';
-import { pageChanged, titleChanged, mediaDetected, tabClosed, videosFor } from './tabs.js';
+import { detectedVideoKind } from './detection.js';
+import { pageChanged, titleChanged, videoDetected, tabClosed, videosFor } from './tabs.js';
 import { badgeFor } from './health.js';
 import { checkHealth } from './api.js';
 
@@ -11,18 +11,18 @@ const HEALTH_ALARM = 'health';
 
 // ---- state in chrome.storage.session (worker can be killed any time) ----
 
-let queue = Promise.resolve();
+let lastUpdate = Promise.resolve();
 
 /** Serialised read-modify-write of the per-tab state. fn(state) -> new state (sync). */
 function update(fn) {
-  const run = queue.then(async () => {
+  const next = lastUpdate.then(async () => {
     const { tabs = {} } = await chrome.storage.session.get('tabs');
-    const next = await fn(tabs);
-    if (next !== tabs) await chrome.storage.session.set({ tabs: next });
-    return next;
+    const changed = await fn(tabs);
+    if (changed !== tabs) await chrome.storage.session.set({ tabs: changed });
+    return changed;
   });
-  queue = run.catch((e) => console.error('state update failed', e));
-  return run;
+  lastUpdate = next.catch((e) => console.error('state update failed', e));
+  return next;
 }
 
 async function getHealth() {
@@ -125,7 +125,7 @@ chrome.tabs.onRemoved.addListener((tabId) => {
   update((s) => tabClosed(s, tabId));
 });
 
-// ---- sniffing ----
+// ---- Detected Videos from network responses ----
 
 function headerValue(headers, name) {
   const h = headers?.find((x) => x.name.toLowerCase() === name);
@@ -135,7 +135,7 @@ function headerValue(headers, name) {
 chrome.webRequest.onResponseStarted.addListener(
   (details) => {
     if (details.tabId < 0) return;
-    const kind = classifyMedia({ url: details.url, contentType: headerValue(details.responseHeaders, 'content-type') });
+    const kind = detectedVideoKind({ url: details.url, contentType: headerValue(details.responseHeaders, 'content-type') });
     if (!kind) return;
     const { tabId } = details;
     changeTab(tabId, async (s) => {
@@ -146,7 +146,7 @@ chrome.webRequest.onResponseStarted.addListener(
         if (!tab) return s;
         state = pageChanged(state, tabId, { url: tab.url, title: tab.title });
       }
-      return mediaDetected(state, tabId, { url: details.url, kind });
+      return videoDetected(state, tabId, { url: details.url, kind });
     });
   },
   { urls: ['<all_urls>'], types: ['media', 'xmlhttprequest', 'object', 'other'] },

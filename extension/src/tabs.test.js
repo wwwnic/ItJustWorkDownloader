@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { pageChanged, titleChanged, mediaDetected, tabClosed, videosFor } from './tabs.js';
+import { pageChanged, titleChanged, videoDetected, tabClosed, videosFor } from './tabs.js';
 
 const TAB = 7;
 
@@ -22,9 +22,9 @@ test('browser-internal pages are not Detected Videos', () => {
   assert.deepEqual(videosFor(s, TAB), []);
 });
 
-test('sniffed media is recorded with the page it was found on, labelled by file name', () => {
+test('a video file spotted in network responses is recorded with the page it was found on, labelled by file name', () => {
   let s = pageChanged({}, TAB, { url: 'https://example.com/watch/1', title: 'Watch' });
-  s = mediaDetected(s, TAB, { url: 'https://cdn.example.com/videos/My%20Clip.mp4?sig=x', kind: 'mp4' });
+  s = videoDetected(s, TAB, { url: 'https://cdn.example.com/videos/My%20Clip.mp4?sig=x', kind: 'mp4' });
   assert.deepEqual(videosFor(s, TAB)[1], {
     pageUrl: 'https://example.com/watch/1',
     mediaUrl: 'https://cdn.example.com/videos/My%20Clip.mp4?sig=x',
@@ -35,33 +35,33 @@ test('sniffed media is recorded with the page it was found on, labelled by file 
 
 test('media URL without a file name is labelled by host', () => {
   let s = pageChanged({}, TAB, { url: 'https://example.com/', title: 'Home' });
-  s = mediaDetected(s, TAB, { url: 'https://live.example.com/', kind: 'hls' });
+  s = videoDetected(s, TAB, { url: 'https://live.example.com/', kind: 'hls' });
   assert.equal(videosFor(s, TAB)[1].label, 'live.example.com');
 });
 
-test('the same media seen twice on one page appears once', () => {
+test('the same Detected Video seen twice on one page appears once', () => {
   let s = pageChanged({}, TAB, { url: 'https://example.com/', title: 'Home' });
-  s = mediaDetected(s, TAB, { url: 'https://cdn.example.com/a.m3u8', kind: 'hls' });
-  s = mediaDetected(s, TAB, { url: 'https://cdn.example.com/a.m3u8#t=10', kind: 'hls' });
+  s = videoDetected(s, TAB, { url: 'https://cdn.example.com/a.m3u8', kind: 'hls' });
+  s = videoDetected(s, TAB, { url: 'https://cdn.example.com/a.m3u8#t=10', kind: 'hls' });
   assert.equal(videosFor(s, TAB).length, 2);
 });
 
 test('opening a raw media file directly gives one Detected Video, not two', () => {
   let s = pageChanged({}, TAB, { url: 'https://cdn.example.com/a.mp4', title: 'a.mp4' });
-  s = mediaDetected(s, TAB, { url: 'https://cdn.example.com/a.mp4', kind: 'mp4' });
+  s = videoDetected(s, TAB, { url: 'https://cdn.example.com/a.mp4', kind: 'mp4' });
   assert.equal(videosFor(s, TAB).length, 1);
 });
 
 test('navigating to a new page clears the old Detected Videos', () => {
   let s = pageChanged({}, TAB, { url: 'https://example.com/1', title: 'One' });
-  s = mediaDetected(s, TAB, { url: 'https://cdn.example.com/1.mp4', kind: 'mp4' });
+  s = videoDetected(s, TAB, { url: 'https://cdn.example.com/1.mp4', kind: 'mp4' });
   s = pageChanged(s, TAB, { url: 'https://example.com/2', title: 'Two' });
   assert.deepEqual(videosFor(s, TAB).map((v) => v.label), ['Two']);
 });
 
 test('a same-URL navigation event (hash change, duplicate event) keeps the list', () => {
   let s = pageChanged({}, TAB, { url: 'https://example.com/1', title: 'One' });
-  s = mediaDetected(s, TAB, { url: 'https://cdn.example.com/1.mp4', kind: 'mp4' });
+  s = videoDetected(s, TAB, { url: 'https://cdn.example.com/1.mp4', kind: 'mp4' });
   s = pageChanged(s, TAB, { url: 'https://example.com/1#comments' });
   assert.equal(videosFor(s, TAB).length, 2);
   assert.equal(videosFor(s, TAB)[0].label, 'One');
@@ -70,9 +70,15 @@ test('a same-URL navigation event (hash change, duplicate event) keeps the list'
 test('tabs are kept apart', () => {
   let s = pageChanged({}, 1, { url: 'https://a.example/', title: 'A' });
   s = pageChanged(s, 2, { url: 'https://b.example/', title: 'B' });
-  s = mediaDetected(s, 2, { url: 'https://cdn.example/b.webm', kind: 'webm' });
+  s = videoDetected(s, 2, { url: 'https://cdn.example/b.webm', kind: 'webm' });
   assert.equal(videosFor(s, 1).length, 1);
   assert.equal(videosFor(s, 2).length, 2);
+});
+
+test('session state from an older version (no `videos` key) does not break the tab', () => {
+  const s = { [TAB]: { pageUrl: 'https://example.com/', title: 'Home', media: [{ mediaUrl: 'https://cdn.example.com/x.mp4', kind: 'mp4' }] } };
+  assert.equal(videosFor(s, TAB).length, 1);
+  assert.equal(videosFor(videoDetected(s, TAB, { url: 'https://cdn.example.com/y.mp4', kind: 'mp4' }), TAB).length, 2);
 });
 
 test('closing a tab forgets it', () => {
@@ -81,15 +87,15 @@ test('closing a tab forgets it', () => {
   assert.deepEqual(videosFor(s, TAB), []);
 });
 
-test('a page flooding media keeps at most 50 Detected Videos', () => {
+test('a page flooding video requests keeps at most 50 Detected Videos', () => {
   let s = pageChanged({}, TAB, { url: 'https://example.com/', title: 'Home' });
-  for (let i = 0; i < 80; i++) s = mediaDetected(s, TAB, { url: `https://cdn.example.com/${i}.mp4`, kind: 'mp4' });
+  for (let i = 0; i < 80; i++) s = videoDetected(s, TAB, { url: `https://cdn.example.com/${i}.mp4`, kind: 'mp4' });
   assert.equal(videosFor(s, TAB).length, 50);
 });
 
 test('state survives a JSON round trip (stored in chrome.storage.session)', () => {
   let s = pageChanged({}, TAB, { url: 'https://example.com/', title: 'Home' });
-  s = mediaDetected(s, TAB, { url: 'https://cdn.example.com/a.mp4', kind: 'mp4' });
+  s = videoDetected(s, TAB, { url: 'https://cdn.example.com/a.mp4', kind: 'mp4' });
   const restored = JSON.parse(JSON.stringify(s));
   assert.deepEqual(videosFor(restored, TAB), videosFor(s, TAB));
 });

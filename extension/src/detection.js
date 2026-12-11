@@ -16,10 +16,11 @@ function mimeOf(contentType) {
 }
 
 /**
+ * Kind of Detected Video a network response is, or null when it isn't one.
  * @param {{url: string, contentType?: string}} response
  * @returns {'mp4'|'webm'|'hls'|'video'|null}
  */
-export function classifyMedia({ url, contentType }) {
+export function detectedVideoKind({ url, contentType }) {
   let parsed;
   try {
     parsed = new URL(url);
