@@ -1,0 +1,84 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+
+namespace DownloadManager.Tests.Support;
+
+/// <summary>
+/// Runs the App in-process (Seam A). Each instance gets its own temp folder
+/// holding the settings file and download folder. By default yt-dlp points
+/// at the fake (Seam B) and ffmpeg at a dummy file, so no real tools are needed.
+/// </summary>
+public sealed class AppFactory : WebApplicationFactory<Program>
+{
+    public const string TokenHeader = "X-Token";
+
+    public string RootDir { get; }
+    public string SettingsPath { get; }
+    public string DownloadFolder { get; }
+
+    readonly bool ownsRootDir;
+
+    /// <param name="editSettings">Tweak the settings file before start.</param>
+    /// <param name="writeSettings">False → keep whatever settings file is already in <paramref name="rootDir"/>.</param>
+    /// <param name="rootDir">Reuse a folder (simulates an App restart). Not deleted on dispose.</param>
+    public AppFactory(Action<JsonObject>? editSettings = null, bool writeSettings = true, string? rootDir = null)
+    {
+        ownsRootDir = rootDir is null;
+        RootDir = rootDir ?? Path.Combine(Path.GetTempPath(), "dm-tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(RootDir);
+        SettingsPath = Path.Combine(RootDir, "settings.json");
+        DownloadFolder = Path.Combine(RootDir, "downloads");
+
+        if (writeSettings)
+        {
+            var settings = new JsonObject
+            {
+                ["DownloadFolder"] = DownloadFolder,
+                ["Port"] = 0,
+                ["YtDlpPath"] = YtDlpFake.ExecutablePath,
+                ["FfmpegPath"] = CreateDummyFfmpeg(RootDir),
+            };
+            editSettings?.Invoke(settings);
+            File.WriteAllText(SettingsPath, settings.ToJsonString());
+        }
+    }
+
+    /// <summary>Token as persisted in the settings file (what the user would paste).</summary>
+    public string Token
+    {
+        get
+        {
+            _ = Server; // make sure the App has started (and generated the token)
+            using var doc = JsonDocument.Parse(File.ReadAllText(SettingsPath));
+            return doc.RootElement.GetProperty("Token").GetString()!;
+        }
+    }
+
+    public HttpClient CreateAuthedClient()
+    {
+        var client = CreateClient();
+        client.DefaultRequestHeaders.Add(TokenHeader, Token);
+        return client;
+    }
+
+    protected override void ConfigureWebHost(IWebHostBuilder builder)
+    {
+        builder.UseSetting("SettingsPath", SettingsPath);
+    }
+
+    public static string CreateDummyFfmpeg(string dir)
+    {
+        var path = Path.Combine(dir, OperatingSystem.IsWindows() ? "ffmpeg.exe" : "ffmpeg");
+        File.WriteAllText(path, "dummy ffmpeg for tests");
+        return path;
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        base.Dispose(disposing);
+        if (ownsRootDir)
+            try { Directory.Delete(RootDir, recursive: true); } catch { /* best effort */ }
+    }
+}

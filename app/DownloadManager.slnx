@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="DownloadManager.App/DownloadManager.App.csproj" />
+  <Project Path="DownloadManager.Tests/DownloadManager.Tests.csproj" />
+  <Project Path="FakeYtDlp/FakeYtDlp.csproj" />
+</Solution>
