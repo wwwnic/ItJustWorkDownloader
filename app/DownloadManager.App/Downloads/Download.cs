@@ -41,4 +41,96 @@ public sealed class Download
     [JsonIgnore] public string SourceUrl => !string.IsNullOrWhiteSpace(PageUrl) ? PageUrl : MediaUrl ?? "";
 
     public Download Clone() => (Download)MemberwiseClone();
+
+    // ---- state machine (spec "Download state machine"); the Download Scheduler calls these ----
+
+    /// <summary>User actions and the states allowing them. Pause / resume / retry are transitions.</summary>
+    static readonly (string Action, string Done, DownloadState[] From)[] UserActions =
+    [
+        ("pause", "paused", [DownloadState.Downloading, DownloadState.Waiting]),
+        ("resume", "resumed", [DownloadState.Paused]),
+        ("retry", "retried", [DownloadState.Failed]),
+        ("open-folder", "opened", [DownloadState.Done]),
+        ("delete", "deleted", Enum.GetValues<DownloadState>()),
+    ];
+
+    /// <summary>What the user may do with this Download now (HTTP API action names, e.g. "pause").</summary>
+    public IReadOnlyList<string> Actions => UserActions.Where(a => a.From.Contains(State)).Select(a => a.Action).ToList();
+
+    /// <summary>Downloading or Waiting → Paused (user; also App startup).</summary>
+    /// <exception cref="InvalidTransitionException">Any other state.</exception>
+    public void Pause()
+    {
+        Require("pause");
+        State = DownloadState.Paused;
+        SpeedBytesPerSecond = null;
+    }
+
+    /// <summary>Paused → Waiting at <paramref name="queueOrder"/>.</summary>
+    /// <exception cref="InvalidTransitionException">Not Paused.</exception>
+    public void Resume(long queueOrder)
+    {
+        Require("resume");
+        Wait(queueOrder);
+    }
+
+    /// <summary>Failed → Waiting at <paramref name="queueOrder"/>, error cleared.</summary>
+    /// <exception cref="InvalidTransitionException">Not Failed.</exception>
+    public void Retry(long queueOrder)
+    {
+        Require("retry");
+        Wait(queueOrder);
+    }
+
+    /// <summary>Waiting → Downloading (a slot freed).</summary>
+    public void Start()
+    {
+        Expect(DownloadState.Waiting);
+        State = DownloadState.Downloading;
+    }
+
+    /// <summary>Downloading → Done: <paramref name="filePath"/> complete, <paramref name="size"/> bytes.</summary>
+    public void Finish(string filePath, long size)
+    {
+        Expect(DownloadState.Downloading);
+        State = DownloadState.Done;
+        FilePath = filePath;
+        DownloadedBytes = size;
+        TotalBytes = size;
+        ProgressPercent = 100;
+        SpeedBytesPerSecond = null;
+    }
+
+    /// <summary>Downloading → Failed, with why.</summary>
+    public void Fail(string errorMessage)
+    {
+        Expect(DownloadState.Downloading);
+        State = DownloadState.Failed;
+        ErrorMessage = errorMessage;
+        SpeedBytesPerSecond = null;
+    }
+
+    void Wait(long queueOrder)
+    {
+        State = DownloadState.Waiting;
+        QueueOrder = queueOrder;
+        ErrorMessage = null;
+        SpeedBytesPerSecond = null;
+    }
+
+    void Require(string action)
+    {
+        var a = UserActions.Single(x => x.Action == action);
+        if (!a.From.Contains(State))
+            throw new InvalidTransitionException(
+                $"Only a {string.Join(" or ", a.From)} Download can be {a.Done} (this one is {State}).");
+    }
+
+    void Expect(DownloadState state)
+    {
+        if (State != state) throw new InvalidOperationException($"Download {Id} is {State}, expected {state}.");
+    }
 }
+
+/// <summary>A user action the Download's current state doesn't allow (HTTP 409).</summary>
+public sealed class InvalidTransitionException(string message) : Exception(message);

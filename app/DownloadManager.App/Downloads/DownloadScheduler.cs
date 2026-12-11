@@ -11,9 +11,6 @@ public sealed record NewDownload(string? PageUrl, string? MediaUrl, string Forma
 /// <summary>Create answer: the new Download, or (not forced) the Download List entry for the same video.</summary>
 public sealed record CreateResult(Download? Download, Download? Duplicate);
 
-/// <summary>A user action the Download's current state doesn't allow (HTTP 409).</summary>
-public sealed class InvalidTransitionException(string message) : Exception(message);
-
 /// <summary>Delete answer. FileDeleted: file + partials all removed (false when not asked, or some stayed locked).</summary>
 public sealed record DeleteResult(long Id, bool FileDeleted);
 
@@ -68,16 +65,13 @@ public sealed class DownloadScheduler(DownloadStore store, IEngine engine, AppSe
         {
             var d = store.Get(id);
             if (d is null) return null;
-            if (d.State == DownloadState.Waiting
-                || (d.State == DownloadState.Downloading && !running.ContainsKey(id))) // App stopping
+            // Not running (Waiting, App stopping, or a state that can't pause → throws): just the row.
+            if (!(d.State == DownloadState.Downloading && running.ContainsKey(id)))
             {
-                d.State = DownloadState.Paused;
-                d.SpeedBytesPerSecond = null;
+                d.Pause();
                 store.Update(d);
                 return d;
             }
-            if (d.State != DownloadState.Downloading)
-                throw new InvalidTransitionException($"Only a Downloading or Waiting Download can be paused (this one is {d.State}).");
         }
         await StopRunAsync(id);
         var after = Get(id);
@@ -89,24 +83,20 @@ public sealed class DownloadScheduler(DownloadStore store, IEngine engine, AppSe
     /// <summary>Resume: Paused → Waiting (back of the queue; yt-dlp continues from the partial files). Null when unknown.</summary>
     /// <exception cref="InvalidTransitionException">Not Paused.</exception>
     public Task<Download?> ResumeAsync(long id) =>
-        Task.FromResult(Requeue(id, DownloadState.Paused, "Only a Paused Download can be resumed"));
+        Task.FromResult(Requeue(id, (d, order) => d.Resume(order)));
 
     /// <summary>Retry: Failed → Waiting (back of the queue; error message cleared). Null when unknown.</summary>
     /// <exception cref="InvalidTransitionException">Not Failed.</exception>
     public Task<Download?> RetryAsync(long id) =>
-        Task.FromResult(Requeue(id, DownloadState.Failed, "Only a Failed Download can be retried"));
+        Task.FromResult(Requeue(id, (d, order) => d.Retry(order)));
 
-    Download? Requeue(long id, DownloadState from, string invalid)
+    Download? Requeue(long id, Action<Download, long> transition)
     {
         lock (gate)
         {
             var d = store.Get(id);
             if (d is null) return null;
-            if (d.State != from) throw new InvalidTransitionException($"{invalid} (this one is {d.State}).");
-            d.State = DownloadState.Waiting;
-            d.QueueOrder = store.NextQueueOrder();
-            d.ErrorMessage = null;
-            d.SpeedBytesPerSecond = null;
+            transition(d, store.NextQueueOrder());
             store.Update(d);
             StartWaiting();
             return Get(id);
@@ -252,7 +242,7 @@ public sealed class DownloadScheduler(DownloadStore store, IEngine engine, AppSe
             while (!stopping.IsCancellationRequested && running.Count < MaxDownloading
                    && store.OldestWaiting() is { } next)
             {
-                next.State = DownloadState.Downloading;
+                next.Start();
                 store.Update(next);
                 Start(next);
             }
@@ -292,38 +282,21 @@ public sealed class DownloadScheduler(DownloadStore store, IEngine engine, AppSe
             var outcome = await engine.DownloadAsync(
                 new DownloadRequest(d.SourceUrl, d.FormatId, d.OutputStem), progress, ct);
             var size = new FileInfo(outcome.FilePath).Length;
-            Finish(run, () =>
-            {
-                d.State = DownloadState.Done;
-                d.FilePath = outcome.FilePath;
-                d.DownloadedBytes = size;
-                d.TotalBytes = size;
-                d.ProgressPercent = 100;
-                d.SpeedBytesPerSecond = null;
-            });
+            Finish(run, () => d.Finish(outcome.FilePath, size));
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             bool byUser;
             lock (run.Gate) byUser = run.StoppedByUser;
             if (byUser)
-                Finish(run, () =>
-                {
-                    d.State = DownloadState.Paused;
-                    d.SpeedBytesPerSecond = null;
-                });
+                Finish(run, d.Pause);
             else // App stopping: leave the stored state as is (startup turns it into Paused).
                 lock (run.Gate) Drop(run);
         }
         catch (Exception e)
         {
             if (e is not EngineException) log.LogError(e, "Download {Id} crashed", d.Id);
-            Finish(run, () =>
-            {
-                d.State = DownloadState.Failed;
-                d.ErrorMessage = e.Message;
-                d.SpeedBytesPerSecond = null;
-            });
+            Finish(run, () => d.Fail(e.Message));
         }
     }
 
@@ -358,8 +331,7 @@ public sealed class DownloadScheduler(DownloadStore store, IEngine engine, AppSe
         {
             foreach (var d in store.All().Where(d => d.State is DownloadState.Downloading or DownloadState.Waiting))
             {
-                d.State = DownloadState.Paused;
-                d.SpeedBytesPerSecond = null;
+                d.Pause();
                 store.Update(d);
             }
         }

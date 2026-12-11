@@ -249,6 +249,24 @@ public class PauseResumeRetryTests
     }
 
     [Theory]
+    [InlineData("Downloading", "pause,delete")]
+    [InlineData("Waiting", "pause,delete")]
+    [InlineData("Paused", "resume,delete")]
+    [InlineData("Failed", "retry,delete")]
+    [InlineData("Done", "open-folder,delete")]
+    public async Task Download_list_says_which_actions_each_download_allows(string state, string actions)
+    {
+        using var app = new AppFactory();
+        using var client = app.CreateAuthedClient();
+        if (state == "Waiting") for (int i = 0; i < Max; i++) await Create(client, Hang());
+        var (_, id) = await Create(client, state switch { "Done" => Success(), "Failed" => Failure(), _ => Hang() });
+        if (state == "Paused") await ActOk(client, id, "pause");
+        var d = await WaitForState(client, id, state);
+
+        Assert.Equal(actions, string.Join(",", d["actions"]!.AsArray().Select(a => (string)a!)));
+    }
+
+    [Theory]
     [InlineData("pause")]
     [InlineData("resume")]
     [InlineData("retry")]

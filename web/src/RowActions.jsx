@@ -1,18 +1,18 @@
 // Per-row actions for one Download. Rendered in the "Actions" column of the Download List.
-// Pause / resume / retry (state machine), open folder (Done), delete with "also delete file" (any state).
+// The App says which actions a Download allows (`download.actions`, e.g. ["pause", "delete"]):
+// pause / resume / retry / open folder as buttons, delete with an "also delete file" checkbox.
 //
 // `onChanged` re-polls the list right away so the row updates without waiting a second.
 
 import { useState } from 'react'
 import { api } from './api.js'
 
-/** State machine actions offered per state (see the spec). */
-const ACTIONS = {
-  Downloading: [['pause', 'Pause']],
-  Waiting: [['pause', 'Pause']],
-  Paused: [['resume', 'Resume']],
-  Failed: [['retry', 'Retry']],
-  Done: [['open-folder', 'Open folder']],
+/** Button label per action (POST /downloads/{id}/{action}). Delete is rendered on its own. */
+const LABELS = {
+  pause: 'Pause',
+  resume: 'Resume',
+  retry: 'Retry',
+  'open-folder': 'Open folder',
 }
 
 export default function RowActions({ download, onChanged }) {
@@ -33,6 +33,7 @@ export default function RowActions({ download, onChanged }) {
     }
   }
 
+  const actions = download.actions ?? []
   const run = (action) => call(`/downloads/${download.id}/${action}`, 'POST')
 
   async function remove() {
@@ -44,14 +45,18 @@ export default function RowActions({ download, onChanged }) {
 
   return (
     <div className="row-actions">
-      {(ACTIONS[download.state] ?? []).map(([action, label]) => (
-        <button key={action} type="button" disabled={busy} onClick={() => run(action)}>{label}</button>
+      {actions.filter((a) => a in LABELS).map((action) => (
+        <button key={action} type="button" disabled={busy} onClick={() => run(action)}>{LABELS[action]}</button>
       ))}
-      <button type="button" disabled={busy} onClick={remove}>Delete</button>
-      <label className="also-file">
-        <input type="checkbox" checked={alsoFile} disabled={busy} onChange={(e) => setAlsoFile(e.target.checked)} />
-        also delete file
-      </label>
+      {actions.includes('delete') && (
+        <>
+          <button type="button" disabled={busy} onClick={remove}>Delete</button>
+          <label className="also-file">
+            <input type="checkbox" checked={alsoFile} disabled={busy} onChange={(e) => setAlsoFile(e.target.checked)} />
+            also delete file
+          </label>
+        </>
+      )}
       {error && <div className="reason">{error}</div>}
     </div>
   )
