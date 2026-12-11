@@ -62,3 +62,8 @@ Checked by hand with yt-dlp 2026.10.21 on Windows, 2026-12-10 (`file:///` URL + 
 exact Download flags above → DMPROG lines then DMFILE on stdout, exit 0, final file present;
 `-J` → one JSON object with `title` + `formats[]`. `--print` + `--progress` still shows progress.
 Not checked: Linux, HLS, real failures/stderr wording, partial-resume behaviour.
+
+Formats verified (2026-12-10, real yt-dlp 2026.10.21, Windows) via POST /api/formats: YouTube video →
+`395+251` 240p, `278+251` 144p, `251` audio only; direct .mp4 → one `mp4` Format, no codecs/size (generic
+extractor), and `-f bestaudio` fails there, so no audio-only entry. Unsupported URL → exit 1,
+`ERROR: Unsupported URL`. A Python deprecation notice appears on stderr even on success.
