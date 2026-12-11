@@ -3,7 +3,8 @@ using DownloadManager.App.Engine;
 namespace DownloadManager.App.Http;
 
 /// <summary>
-/// List Formats: POST /api/formats { pageUrl?, mediaUrl? } → 200 { title, formats: [{ id, label, approxSizeBytes }] }.
+/// List Formats: POST /api/formats { pageUrl?, mediaUrl? }
+/// → 200 { title, formats: [{ id, label, approxSizeBytes }], sourceUrl, source: "page"|"media" }.
 /// Tries the page URL, then the media URL. Neither works → 422 { error: "not_supported", message }.
 /// No URL at all → 400 { error: "bad_request", message }.
 /// </summary>
@@ -11,21 +12,26 @@ public static class FormatsEndpoint
 {
     public sealed record Request(string? PageUrl, string? MediaUrl);
 
+    /// <param name="SourceUrl">The URL that yielded the Formats; send it to Create Download.</param>
+    /// <param name="Source">"page" or "media": which request field SourceUrl came from.</param>
+    public sealed record Response(string Title, IReadOnlyList<Format> Formats, string SourceUrl, string Source);
+
     public static void MapFormatsEndpoint(this IEndpointRouteBuilder app) =>
         app.MapPost("/api/formats", async (Request? body, IEngine engine, CancellationToken ct) =>
         {
-            var urls = new[] { body?.PageUrl, body?.MediaUrl }
-                .Where(u => !string.IsNullOrWhiteSpace(u)).Select(u => u!.Trim()).Distinct().ToList();
-            if (urls.Count == 0)
+            var candidates = new[] { (Url: body?.PageUrl, Source: "page"), (Url: body?.MediaUrl, Source: "media") }
+                .Where(c => !string.IsNullOrWhiteSpace(c.Url)).Select(c => (Url: c.Url!.Trim(), c.Source))
+                .DistinctBy(c => c.Url).ToList();
+            if (candidates.Count == 0)
                 return Results.BadRequest(new { error = "bad_request", message = "pageUrl or mediaUrl is required" });
 
             string? lastError = null;
-            foreach (var url in urls)
+            foreach (var (url, source) in candidates)
             {
                 try
                 {
                     var list = await engine.ListFormatsAsync(url, ct);
-                    return Results.Ok(list);
+                    return Results.Ok(new Response(list.Title, list.Formats, url, source));
                 }
                 catch (EngineException e)
                 {

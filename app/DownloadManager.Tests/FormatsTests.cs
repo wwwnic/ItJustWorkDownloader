@@ -118,6 +118,27 @@ public class FormatsTests
     }
 
     [Fact]
+    public async Task Says_which_url_yielded_the_formats()
+    {
+        // Create Download must get the URL that worked, so the popup echoes it back.
+        using var app = new AppFactory();
+        using var client = app.CreateAuthedClient();
+        var page = YtDlpFake.UniqueUrl("page");
+        var media = YtDlpFake.UniqueUrl("media.m3u8");
+        var goodPage = YtDlpFake.UniqueUrl("good-page");
+        YtDlpFake.Register(media, new FakeScenario { Info = YouTubeLikeInfo() });
+        YtDlpFake.Register(goodPage, new FakeScenario { Info = YouTubeLikeInfo() });
+
+        var fallback = JsonDocument.Parse(await (await ListFormats(client, page, " " + media + " ")).Content.ReadAsStringAsync()).RootElement;
+        var direct = JsonDocument.Parse(await (await ListFormats(client, goodPage, media)).Content.ReadAsStringAsync()).RootElement;
+
+        Assert.Equal("media", fallback.GetProperty("source").GetString());
+        Assert.Equal(media, fallback.GetProperty("sourceUrl").GetString());
+        Assert.Equal("page", direct.GetProperty("source").GetString());
+        Assert.Equal(goodPage, direct.GetProperty("sourceUrl").GetString());
+    }
+
+    [Fact]
     public async Task Page_url_working_does_not_try_media_url()
     {
         using var app = new AppFactory();
