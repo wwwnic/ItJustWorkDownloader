@@ -2,6 +2,7 @@ bin/
 obj/
 node_modules/
 dist/
+app/DownloadManager.App/wwwroot/
 *.db
 *.db-*
 settings.local.json

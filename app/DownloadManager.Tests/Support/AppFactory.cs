@@ -17,6 +17,8 @@ public sealed class AppFactory : WebApplicationFactory<Program>
     public string RootDir { get; }
     public string SettingsPath { get; }
     public string DownloadFolder { get; }
+    /// <summary>Built web page folder (empty by default; never the real wwwroot).</summary>
+    public string WebPageDir { get; }
 
     readonly bool ownsRootDir;
 
@@ -30,6 +32,7 @@ public sealed class AppFactory : WebApplicationFactory<Program>
         Directory.CreateDirectory(RootDir);
         SettingsPath = Path.Combine(RootDir, "settings.json");
         DownloadFolder = Path.Combine(RootDir, "downloads");
+        WebPageDir = Path.Combine(RootDir, "web");
 
         if (writeSettings)
         {
@@ -67,6 +70,7 @@ public sealed class AppFactory : WebApplicationFactory<Program>
     {
         builder.UseSetting("SettingsPath", SettingsPath);
         builder.UseSetting("ThrowStartupErrors", "true");
+        builder.UseSetting("WebPageDir", WebPageDir);
     }
 
     public static string CreateDummyFfmpeg(string dir)

@@ -1,0 +1,65 @@
+using System.Net;
+using DownloadManager.App.Settings;
+using Microsoft.Extensions.FileProviders;
+
+namespace DownloadManager.App.Http;
+
+/// <summary>
+/// Serves the built React page (web/ → wwwroot). index.html gets the token injected
+/// into <c>&lt;meta name="dm-token"&gt;</c> so the App's own page can call /api.
+/// </summary>
+public static class WebPage
+{
+    public const string DirKey = "WebPageDir";
+    public const string TokenPlaceholder = "__DM_TOKEN__";
+
+    public static WebApplication UseWebPage(this WebApplication app)
+    {
+        var dir = app.Configuration[DirKey] ?? Path.Combine(app.Environment.ContentRootPath, "wwwroot");
+
+        // Only /assets is served raw; index.html always goes through ServeIndex.
+        var assets = Path.Combine(dir, "assets");
+        if (Directory.Exists(assets))
+            app.UseStaticFiles(new StaticFileOptions
+            {
+                FileProvider = new PhysicalFileProvider(assets),
+                RequestPath = "/assets",
+            });
+
+        app.MapGet("/", (HttpContext ctx, AppSettings settings) => ServeIndex(ctx, settings, dir));
+        app.MapGet("/index.html", (HttpContext ctx, AppSettings settings) => ServeIndex(ctx, settings, dir));
+        return app;
+    }
+
+    static IResult ServeIndex(HttpContext ctx, AppSettings settings, string dir)
+    {
+        if (!IsOwnPageRequest(ctx.Request))
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
+
+        var path = Path.Combine(dir, "index.html");
+        if (!File.Exists(path))
+            return Results.NotFound("Web page not built. Run `npm install && npm run build` in /web.");
+
+        var html = File.ReadAllText(path).Replace(TokenPlaceholder, WebUtility.HtmlEncode(settings.Token));
+        ctx.Response.Headers.CacheControl = "no-store";
+        return Results.Content(html, "text/html; charset=utf-8");
+    }
+
+    /// <summary>
+    /// The token-bearing page is only for a browser tab opened on the App itself.
+    /// Host must be loopback (blocks DNS rebinding); a fetch from any other page, including
+    /// other localhost ports that CORS lets through, is refused via Sec-Fetch-Site / Origin.
+    /// </summary>
+    static bool IsOwnPageRequest(HttpRequest req)
+    {
+        if (req.Host.Host is not ("127.0.0.1" or "localhost" or "[::1]")) return false;
+
+        var site = req.Headers["Sec-Fetch-Site"].ToString();
+        if (site.Length > 0 && site is not ("none" or "same-origin")) return false;
+
+        var origin = req.Headers.Origin.ToString();
+        if (origin.Length > 0 && origin != $"{req.Scheme}://{req.Host}") return false;
+
+        return true;
+    }
+}
