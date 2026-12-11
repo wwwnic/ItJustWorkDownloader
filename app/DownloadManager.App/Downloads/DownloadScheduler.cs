@@ -9,8 +9,8 @@ namespace DownloadManager.App.Downloads;
 public sealed record NewDownload(string? PageUrl, string? MediaUrl, string FormatId, string? FormatLabel, string? Title);
 
 /// <summary>
-/// Owns the Download state machine. Ticket 02: every new Download starts immediately
-/// (ticket 05 adds the max-3 rule + Waiting). Live progress of running Downloads is kept in memory
+/// Owns the Download state machine. At most <see cref="MaxDownloading"/> Downloads run at once; the rest
+/// are Waiting and start oldest first (by id) when a slot frees. Live progress of running Downloads is kept in memory
 /// (<see cref="List"/> overlays it) and written to the store at most every <see cref="SaveInterval"/>,
 /// plus on every state change. Stopping the App cancels running Engine runs without touching their
 /// stored state.
@@ -18,17 +18,25 @@ public sealed record NewDownload(string? PageUrl, string? MediaUrl, string Forma
 public sealed class DownloadScheduler(DownloadStore store, IEngine engine, AppSettings settings, ILogger<DownloadScheduler> log)
     : IHostedService
 {
+    /// <summary>Most Downloads Downloading at once; the rest are Waiting.</summary>
+    public const int MaxDownloading = 3;
+
     static readonly TimeSpan SaveInterval = TimeSpan.FromMilliseconds(500);
 
-    readonly Lock createGate = new();
+    /// <summary>Guards slots (who is running, Waiting → Downloading) and file name reservation.</summary>
+    readonly Lock gate = new();
     readonly CancellationTokenSource stopping = new();
     readonly ConcurrentDictionary<long, Run> running = new();
 
-    /// <summary>A Download being fetched: its live copy (guarded by Gate) and the Engine task.</summary>
-    sealed class Run(Download live)
+    /// <summary>
+    /// A Download being fetched: its live copy (guarded by Gate), the Engine task, and its own cancel
+    /// (linked to App stopping; cancel just this run, e.g. pause).
+    /// </summary>
+    sealed class Run(Download live, CancellationToken stopping)
     {
         public Download Live { get; } = live;
         public Lock Gate { get; } = new();
+        public CancellationTokenSource Cancel { get; } = CancellationTokenSource.CreateLinkedTokenSource(stopping);
         public Task Task { get; set; } = Task.CompletedTask;
         public Download Snapshot() { lock (Gate) return Live.Clone(); }
     }
@@ -37,36 +45,53 @@ public sealed class DownloadScheduler(DownloadStore store, IEngine engine, AppSe
     public IReadOnlyList<Download> List() =>
         store.All().Select(d => running.TryGetValue(d.Id, out var r) ? r.Snapshot() : d).ToList();
 
+    /// <summary>Adds a Waiting Download, then starts it at once if a slot is free (and nobody waits before it).</summary>
     public Download Create(NewDownload input)
     {
-        Download d;
-        lock (createGate) // reserve the file name + insert atomically
+        lock (gate) // reserve the file name + insert + take a slot atomically
         {
-            d = new Download
+            var d = new Download
             {
                 PageUrl = Blank(input.PageUrl),
                 MediaUrl = Blank(input.MediaUrl),
                 Title = Blank(input.Title) ?? Blank(input.PageUrl) ?? input.MediaUrl ?? "",
                 FormatId = input.FormatId,
                 FormatLabel = Blank(input.FormatLabel) ?? input.FormatId,
-                State = DownloadState.Downloading,
+                State = DownloadState.Waiting,
                 CreatedAt = DateTimeOffset.UtcNow,
             };
             d.OutputStem = FileNames.FreeStem(settings.DownloadFolder, Blank(input.Title), store.IsStemTaken);
             store.Insert(d);
+            StartWaiting();
+            return running.TryGetValue(d.Id, out var r) ? r.Snapshot() : d;
         }
-        Start(d.Clone());
-        return d;
+    }
+
+    /// <summary>
+    /// Fills free slots with Waiting Downloads, oldest first. Call after anything that adds a Waiting
+    /// Download or frees a slot.
+    /// </summary>
+    void StartWaiting()
+    {
+        lock (gate)
+        {
+            while (!stopping.IsCancellationRequested && running.Count < MaxDownloading
+                   && store.OldestWaiting() is { } next)
+            {
+                next.State = DownloadState.Downloading;
+                store.Update(next);
+                Start(next);
+            }
+        }
     }
 
     void Start(Download d)
     {
-        var run = new Run(d);
-        var ct = stopping.Token;
+        var run = new Run(d, stopping.Token);
         lock (run.Gate) // RunAsync waits for Task to be set before it can finish
         {
             running[d.Id] = run;
-            run.Task = Task.Run(() => RunAsync(run, ct));
+            run.Task = Task.Run(() => RunAsync(run, run.Cancel.Token));
         }
     }
 
@@ -120,7 +145,7 @@ public sealed class DownloadScheduler(DownloadStore store, IEngine engine, AppSe
         }
     }
 
-    /// <summary>Applies the final state, saves it, then drops the live copy.</summary>
+    /// <summary>Applies the final state, saves it, drops the live copy, then gives the slot to the next Waiting.</summary>
     void Finish(Run run, Action apply)
     {
         lock (run.Gate)
@@ -129,6 +154,7 @@ public sealed class DownloadScheduler(DownloadStore store, IEngine engine, AppSe
             store.Update(run.Live);
             running.TryRemove(run.Live.Id, out _);
         }
+        StartWaiting();
     }
 
     static string? Blank(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
