@@ -76,6 +76,10 @@ public sealed class DownloadStore
 
     public Download? Get(long id) => Query("WHERE id = $id", ("$id", id)).SingleOrDefault();
 
+    /// <summary>The Waiting Download added first, if any.</summary>
+    public Download? OldestWaiting() =>
+        Query("WHERE state = $state ORDER BY id LIMIT 1", ("$state", nameof(DownloadState.Waiting))).SingleOrDefault();
+
     /// <summary>True when a Download already reserved this output stem (case-insensitive).</summary>
     public bool IsStemTaken(string outputStem) =>
         Query("WHERE output_stem = $stem COLLATE NOCASE", ("$stem", outputStem)).Count > 0;
