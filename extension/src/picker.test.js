@@ -36,10 +36,10 @@ test('List Formats 200: Formats to pick from', () => {
 });
 
 test('List Formats 422: not supported, with the App message', () => {
-  const body = { error: 'not_supported', message: 'Video not supported: ERROR: 403 Forbidden' };
+  const body = { error: 'not_supported', message: 'Video not supported: [generic] v: HTTP Error 403: Forbidden' };
   assert.deepEqual(formatsOutcome({ status: 422, body }), {
     kind: 'not-supported',
-    message: 'Video not supported: ERROR: 403 Forbidden',
+    message: 'Video not supported: [generic] v: HTTP Error 403: Forbidden',
   });
 });
 

@@ -12,25 +12,11 @@ public sealed partial class YtDlpEngine
 
     public async Task<FormatList> ListFormatsAsync(string url, CancellationToken ct = default)
     {
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(FormatsTimeout);
-        ProcessResult r;
-        try
-        {
-            r = await RunYtDlpAsync(FormatsArgs(url), null, timeout.Token);
-        }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-        {
-            throw new EngineException("yt-dlp timed out while listing Formats");
-        }
+        var r = await RunYtDlpAsync(FormatsArgs(url), FormatsTimeout, "yt-dlp timed out while listing Formats", ct);
         // stderr may carry noise even on success (e.g. Python deprecation notices): judge by exit code + JSON.
-        if (r.ExitCode != 0)
-            throw new EngineException(LastErrorLine(r.StdErr) ?? $"yt-dlp exited with code {r.ExitCode}");
+        if (r.ExitCode != 0) throw new EngineException(ErrorMessage(r));
         return FormatParser.Parse(r.StdOut);
     }
-
-    static string? LastErrorLine(string stderr) =>
-        stderr.Split('\n').Select(l => l.Trim()).LastOrDefault(l => l.StartsWith("ERROR:", StringComparison.Ordinal));
 }
 
 /// <summary>

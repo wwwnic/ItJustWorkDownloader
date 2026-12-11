@@ -58,15 +58,6 @@ public sealed partial class YtDlpEngine
         return new DownloadOutcome(file);
     }
 
-    /// <summary>Last "ERROR:" line of stderr (prefix removed), else its last line, else the exit code.</summary>
-    static string ErrorMessage(ProcessResult r)
-    {
-        var lines = r.StdErr.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        var error = lines.LastOrDefault(l => l.StartsWith("ERROR:", StringComparison.Ordinal));
-        if (error is not null) return error["ERROR:".Length..].Trim();
-        return lines.Length > 0 ? lines[^1] : $"yt-dlp exited with code {r.ExitCode}";
-    }
-
     /// <summary>
     /// DMPROG payload → DownloadProgress. Formats like "137+140" download one stream after another, each
     /// ending with "finished": bytes accumulate across streams (percent dips once at each stream switch).
