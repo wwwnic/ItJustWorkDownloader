@@ -6,7 +6,7 @@ Spec: `.scratch/video-download-v1/spec.md`
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] App runs from one solution on Windows and Linux
 - [ ] Settings: download folder, port, token, yt-dlp path, ffmpeg path; token generated and persisted on first run and printed to the console
