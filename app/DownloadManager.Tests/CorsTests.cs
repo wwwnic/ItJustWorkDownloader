@@ -54,6 +54,24 @@ public class CorsTests
         Assert.Equal(ExtensionOrigin, response.Headers.GetValues("Access-Control-Allow-Origin").Single());
     }
 
+    [Theory]
+    [InlineData("http://127.0.0.1:5391", true)]
+    [InlineData("http://localhost:5391", true)]
+    [InlineData("http://localhost:3000", false)]
+    [InlineData("http://127.0.0.1:8080", false)]
+    [InlineData("http://localhost", false)]
+    public async Task Localhost_origin_is_allowed_only_on_the_apps_own_port(string origin, bool allowed)
+    {
+        using var app = new AppFactory(s => s["Port"] = 5391);
+        using var client = app.CreateAuthedClient();
+        var request = new HttpRequestMessage(HttpMethod.Get, "/api/health");
+        request.Headers.Add("Origin", origin);
+
+        var response = await client.SendAsync(request);
+
+        Assert.Equal(allowed, response.Headers.Contains("Access-Control-Allow-Origin"));
+    }
+
     [Fact]
     public async Task Random_website_gets_no_cors_header()
     {

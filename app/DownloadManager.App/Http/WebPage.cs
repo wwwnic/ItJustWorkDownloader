@@ -47,8 +47,8 @@ public static class WebPage
 
     /// <summary>
     /// The token-bearing page is only for a browser tab opened on the App itself.
-    /// Host must be loopback (blocks DNS rebinding); a fetch from any other page, including
-    /// other localhost ports that CORS lets through, is refused via Sec-Fetch-Site / Origin.
+    /// Host must be loopback (blocks DNS rebinding); a fetch from any other page (e.g. the
+    /// Extension, which CORS lets through) is refused via Sec-Fetch-Site / Origin.
     /// </summary>
     static bool IsOwnPageRequest(HttpRequest req)
     {
