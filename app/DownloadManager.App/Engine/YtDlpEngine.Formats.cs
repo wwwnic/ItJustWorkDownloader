@@ -38,15 +38,15 @@ static class FormatParser
             if (root.ValueKind != JsonValueKind.Object) throw new EngineException("yt-dlp returned unreadable Formats");
             var title = Str(root, "title") ?? "Untitled";
 
-            var raw = root.TryGetProperty("formats", out var fs) && fs.ValueKind == JsonValueKind.Array
-                ? fs.EnumerateArray().Where(f => f.ValueKind == JsonValueKind.Object).Select(Raw.From).Where(f => f.Id is not null).ToList()
+            var offered = root.TryGetProperty("formats", out var fs) && fs.ValueKind == JsonValueKind.Array
+                ? fs.EnumerateArray().Where(f => f.ValueKind == JsonValueKind.Object).Select(YtDlpFormat.From).Where(f => f.Id is not null).ToList()
                 : [];
             // A single-format info dict (no formats[]) describes itself.
-            if (raw.Count == 0 && Str(root, "format_id") is not null) raw.Add(Raw.From(root));
+            if (offered.Count == 0 && Str(root, "format_id") is not null) offered.Add(YtDlpFormat.From(root));
 
             // yt-dlp lists formats worst → best, so "last of a kind" = yt-dlp's preferred one.
-            var audio = raw.LastOrDefault(f => f.Kind == Kind.Audio);
-            var videos = raw.Where(f => f.Kind is Kind.Video or Kind.Combined)
+            var audio = offered.LastOrDefault(f => f.Kind == Kind.Audio);
+            var videos = offered.Where(f => f.Kind is Kind.Video or Kind.Combined)
                 .Select((f, i) => (f, i))
                 .GroupBy(x => x.f.Height)
                 .Select(g => g.Last())
@@ -64,7 +64,7 @@ static class FormatParser
             }
             if (audio is not null)
                 formats.Add(new Format(audio.Id!, Label("Audio only", audio.Ext), audio.Size));
-            else if (formats.Count > 0 && raw.Any(f => f.Kind == Kind.Combined))
+            else if (formats.Count > 0 && offered.Any(f => f.Kind == Kind.Combined))
                 // No separate audio stream: download a file with sound and keep only the audio (ffmpeg).
                 formats.Add(new Format(YtDlpEngine.ExtractedAudioFormatId, "Audio only", null));
 
@@ -79,9 +79,10 @@ static class FormatParser
 
     enum Kind { Combined, Video, Audio, None }
 
-    sealed record Raw(string? Id, string? Ext, Kind Kind, int? Height, long? Size, string? Note)
+    /// <summary>One entry of yt-dlp's formats[] (one stream or file), before it becomes a Format.</summary>
+    sealed record YtDlpFormat(string? Id, string? Ext, Kind Kind, int? Height, long? Size, string? Note)
     {
-        public static Raw From(JsonElement f)
+        public static YtDlpFormat From(JsonElement f)
         {
             var v = Str(f, "vcodec");
             var a = Str(f, "acodec");
@@ -96,7 +97,7 @@ static class FormatParser
             if (Str(f, "ext") == "mhtml") kind = Kind.None;
             var height = Num(f, "height") is { } h && h > 0 ? (int)h : (int?)null;
             var size = Num(f, "filesize") ?? Num(f, "filesize_approx");
-            return new Raw(Str(f, "format_id"), Str(f, "ext"), kind, height, size is { } s && s > 0 ? (long)s : null, Str(f, "format_note"));
+            return new YtDlpFormat(Str(f, "format_id"), Str(f, "ext"), kind, height, size is { } s && s > 0 ? (long)s : null, Str(f, "format_note"));
         }
     }
 

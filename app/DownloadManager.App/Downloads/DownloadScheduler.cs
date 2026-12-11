@@ -193,15 +193,15 @@ public sealed class DownloadScheduler(DownloadStore store, IEngine engine, AppSe
 
             var d = new Download
             {
-                PageUrl = Blank(input.PageUrl),
-                MediaUrl = Blank(input.MediaUrl),
-                Title = Blank(input.Title) ?? Blank(input.PageUrl) ?? input.MediaUrl ?? "",
+                PageUrl = TrimToNull(input.PageUrl),
+                MediaUrl = TrimToNull(input.MediaUrl),
+                Title = TrimToNull(input.Title) ?? TrimToNull(input.PageUrl) ?? input.MediaUrl ?? "",
                 FormatId = input.FormatId,
-                FormatLabel = Blank(input.FormatLabel) ?? input.FormatId,
+                FormatLabel = TrimToNull(input.FormatLabel) ?? input.FormatId,
                 State = DownloadState.Waiting,
                 CreatedAt = DateTimeOffset.UtcNow,
             };
-            d.OutputStem = FileNames.FreeStem(settings.DownloadFolder, Blank(input.Title), store.IsStemTaken);
+            d.OutputStem = FileNames.FreeStem(settings.DownloadFolder, TrimToNull(input.Title), store.IsStemTaken);
             d.QueueOrder = store.NextQueueOrder();
             store.Insert(d);
             StartWaiting();
@@ -322,7 +322,7 @@ public sealed class DownloadScheduler(DownloadStore store, IEngine engine, AppSe
         run.Cancel.Dispose();
     }
 
-    static string? Blank(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
+    static string? TrimToNull(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
 
     /// <summary>App startup: Downloading and Waiting Downloads become Paused (nothing starts without the user).</summary>
     public Task StartAsync(CancellationToken ct)
