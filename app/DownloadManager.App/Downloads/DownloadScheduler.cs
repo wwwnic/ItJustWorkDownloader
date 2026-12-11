@@ -5,8 +5,11 @@ using DownloadManager.App.Settings;
 
 namespace DownloadManager.App.Downloads;
 
-/// <summary>Create Download input (HTTP API). Duplicate check / force: ticket 08.</summary>
-public sealed record NewDownload(string? PageUrl, string? MediaUrl, string FormatId, string? FormatLabel, string? Title);
+/// <summary>Create Download input (HTTP API). <paramref name="Force"/> skips the duplicate check (ticket 08).</summary>
+public sealed record NewDownload(string? PageUrl, string? MediaUrl, string FormatId, string? FormatLabel, string? Title, bool Force = false);
+
+/// <summary>Create answer: the new Download, or (not forced) the Download List entry for the same video.</summary>
+public sealed record CreateResult(Download? Download, Download? Duplicate);
 
 /// <summary>A user action the Download's current state doesn't allow (HTTP 409).</summary>
 public sealed class InvalidTransitionException(string message) : Exception(message);
@@ -187,11 +190,17 @@ public sealed class DownloadScheduler(DownloadStore store, IEngine engine, AppSe
     public IReadOnlyList<Download> List() =>
         store.All().Select(d => running.TryGetValue(d.Id, out var r) ? r.Snapshot() : d).ToList();
 
-    /// <summary>Adds a Waiting Download, then starts it at once if a slot is free (and nobody waits before it).</summary>
-    public Download Create(NewDownload input)
+    /// <summary>
+    /// Adds a Waiting Download, then starts it at once if a slot is free (and nobody waits before it).
+    /// Unless forced, does nothing when the same video is already in the Download List and returns that one.
+    /// </summary>
+    public CreateResult Create(NewDownload input)
     {
-        lock (gate) // reserve the file name + insert + take a slot atomically
+        lock (gate) // duplicate check + reserve the file name + insert + take a slot atomically
         {
+            if (!input.Force && FindDuplicate(input.PageUrl, input.MediaUrl) is { } existing)
+                return new CreateResult(null, existing);
+
             var d = new Download
             {
                 PageUrl = Blank(input.PageUrl),
@@ -206,8 +215,30 @@ public sealed class DownloadScheduler(DownloadStore store, IEngine engine, AppSe
             d.QueueOrder = store.NextQueueOrder();
             store.Insert(d);
             StartWaiting();
-            return running.TryGetValue(d.Id, out var r) ? r.Snapshot() : store.Get(d.Id) ?? d;
+            return new CreateResult(running.TryGetValue(d.Id, out var r) ? r.Snapshot() : store.Get(d.Id) ?? d, null);
         }
+    }
+
+    /// <summary>
+    /// Same video = same page URL; with no page URL, same media URL. Any state counts.
+    /// Newest match wins (List is newest first, with live progress).
+    /// </summary>
+    Download? FindDuplicate(string? pageUrl, string? mediaUrl)
+    {
+        var page = NormaliseUrl(pageUrl);
+        var media = NormaliseUrl(mediaUrl);
+        return page is not null
+            ? List().FirstOrDefault(d => NormaliseUrl(d.PageUrl) == page)
+            : List().FirstOrDefault(d => NormaliseUrl(d.MediaUrl) == media);
+    }
+
+    /// <summary>Duplicate key: trimmed, fragment (#...) dropped. Otherwise exact (case-sensitive).</summary>
+    static string? NormaliseUrl(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url)) return null;
+        var s = url.Trim();
+        var hash = s.IndexOf('#');
+        return hash < 0 ? s : s[..hash];
     }
 
     /// <summary>
