@@ -61,6 +61,12 @@ public sealed class FakeDownload
 
     public FakeEnd End { get; set; } = FakeEnd.Success;
     public FakeFailure Failure { get; set; } = new() { Stderr = "ERROR: fake download failure" };
+
+    /// <summary>
+    /// Streams fetched one after another (real yt-dlp for "video+audio" Formats): each gets its own
+    /// ProgressSteps run ending in "finished", sized TotalBytes / Streams. End applies to the last one.
+    /// </summary>
+    public int Streams { get; set; } = 1;
 }
 
 public static class ScenarioStore

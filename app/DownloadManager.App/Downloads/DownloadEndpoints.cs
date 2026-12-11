@@ -18,7 +18,7 @@ public static class DownloadEndpoints
     public static IEndpointRouteBuilder MapDownloadEndpoints(this IEndpointRouteBuilder app)
     {
         // List Downloads: the whole Download List, newest first.
-        app.MapGet("/api/downloads", (DownloadStore store) => Results.Ok(store.All()));
+        app.MapGet("/api/downloads", (DownloadScheduler scheduler) => Results.Ok(scheduler.List()));
 
         // Create Download → 201 + the new Download.
         app.MapPost("/api/downloads", (CreateDownloadBody body, DownloadScheduler scheduler) =>

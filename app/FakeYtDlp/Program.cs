@@ -59,19 +59,20 @@ Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(finalPath))!);
 foreach (var p in cli.Prints.Where(p => p.Stage is "video" or "before_dl"))
     stdout.WriteLine(Template.Render(p.Template, info));
 
-long done = File.Exists(partPath) ? new FileInfo(partPath).Length : 0; // --continue behaviour
-long remaining = Math.Max(0, dl.TotalBytes - done);
 int steps = Math.Max(1, dl.ProgressSteps);
+int streams = Math.Max(1, dl.Streams);
+long lastStreamTotal = dl.TotalBytes;
 
-void Progress(string status, long downloaded)
+// downloaded / total are per stream, like real yt-dlp.
+void Progress(string status, long downloaded, long total)
 {
     var fields = new Dictionary<string, string?>(info.Select(kv => KeyValuePair.Create("info." + kv.Key, kv.Value)))
     {
         ["progress.status"] = status,
         ["progress.downloaded_bytes"] = downloaded.ToString(),
-        ["progress.total_bytes"] = dl.TotalKnown ? dl.TotalBytes.ToString() : null,
+        ["progress.total_bytes"] = dl.TotalKnown ? total.ToString() : null,
         // Real yt-dlp (2026.10.21): estimate is NA when the total is known; speed is a float, also on "finished".
-        ["progress.total_bytes_estimate"] = dl.TotalKnown ? null : dl.TotalBytes.ToString(),
+        ["progress.total_bytes_estimate"] = dl.TotalKnown ? null : total.ToString(),
         ["progress.speed"] = dl.SpeedBytesPerSecond.ToString() + ".5",
         ["progress.eta"] = status == "downloading" ? "1" : null,
         ["progress.filename"] = partPath,
@@ -79,20 +80,30 @@ void Progress(string status, long downloaded)
     if (cli.ProgressTemplate is { } tpl)
         stdout.WriteLine(Template.Render(tpl, fields));
     else
-        stdout.WriteLine($"[download] {100.0 * downloaded / Math.Max(1, dl.TotalBytes):0.0}% of {dl.TotalBytes}B");
+        stdout.WriteLine($"[download] {100.0 * downloaded / Math.Max(1, total):0.0}% of {total}B");
     stdout.Flush();
 }
 
+// One .part holds all streams back to back; its length is where --continue resumes.
 using (var part = new FileStream(partPath, FileMode.Append, FileAccess.Write, FileShare.ReadWrite))
 {
-    for (int i = 1; i <= steps; i++)
+    for (int s = 0; s < streams; s++)
     {
-        long target = done + remaining * i / steps;
-        if (dl.End != FakeEnd.Success && i == steps) target = done + remaining * (steps - 1) / steps; // never complete
-        long chunk = target - part.Length;
-        if (chunk > 0) { part.Write(new byte[chunk]); part.Flush(); }
-        Progress("downloading", part.Length);
-        Thread.Sleep(dl.StepDelayMs);
+        long streamStart = dl.TotalBytes * s / streams, streamEnd = dl.TotalBytes * (s + 1) / streams;
+        bool last = s == streams - 1;
+        long from = part.Length;
+        if (!last && from >= streamEnd) continue; // already fetched
+        lastStreamTotal = streamEnd - streamStart;
+        for (int i = 1; i <= steps; i++)
+        {
+            long target = from + (streamEnd - from) * i / steps;
+            if (last && dl.End != FakeEnd.Success && i == steps) target = from + (streamEnd - from) * (steps - 1) / steps; // never complete
+            long chunk = target - part.Length;
+            if (chunk > 0) { part.Write(new byte[chunk]); part.Flush(); }
+            Progress("downloading", part.Length - streamStart, lastStreamTotal);
+            Thread.Sleep(dl.StepDelayMs);
+        }
+        if (!last) Progress("finished", lastStreamTotal, lastStreamTotal);
     }
 }
 
@@ -105,7 +116,7 @@ switch (dl.End)
         return 0;
 }
 
-Progress("finished", dl.TotalBytes);
+Progress("finished", lastStreamTotal, lastStreamTotal);
 File.Move(partPath, finalPath, overwrite: true);
 foreach (var p in cli.Prints.Where(p => p.Stage is "post_process" or "after_move" or "after_video"))
     stdout.WriteLine(Template.Render(p.Template, info));

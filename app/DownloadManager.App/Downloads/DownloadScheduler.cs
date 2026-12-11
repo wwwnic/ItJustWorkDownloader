@@ -5,14 +5,15 @@ using DownloadManager.App.Settings;
 
 namespace DownloadManager.App.Downloads;
 
-/// <summary>Create Download input (HTTP API). Force: ticket 08 (duplicate warning).</summary>
+/// <summary>Create Download input (HTTP API). Duplicate check / force: ticket 08.</summary>
 public sealed record NewDownload(string? PageUrl, string? MediaUrl, string FormatId, string? FormatLabel, string? Title);
 
 /// <summary>
 /// Owns the Download state machine. Ticket 02: every new Download starts immediately
-/// (ticket 05 adds the max-3 rule + Waiting). Live progress is kept in memory and written to the
-/// store at most every <see cref="SaveInterval"/>, plus on every state change.
-/// Stopping the App cancels running Engine runs without touching their stored state.
+/// (ticket 05 adds the max-3 rule + Waiting). Live progress of running Downloads is kept in memory
+/// (<see cref="List"/> overlays it) and written to the store at most every <see cref="SaveInterval"/>,
+/// plus on every state change. Stopping the App cancels running Engine runs without touching their
+/// stored state.
 /// </summary>
 public sealed class DownloadScheduler(DownloadStore store, IEngine engine, AppSettings settings, ILogger<DownloadScheduler> log)
     : IHostedService
@@ -21,7 +22,20 @@ public sealed class DownloadScheduler(DownloadStore store, IEngine engine, AppSe
 
     readonly Lock createGate = new();
     readonly CancellationTokenSource stopping = new();
-    readonly ConcurrentDictionary<long, Task> running = new();
+    readonly ConcurrentDictionary<long, Run> running = new();
+
+    /// <summary>A Download being fetched: its live copy (guarded by Gate) and the Engine task.</summary>
+    sealed class Run(Download live)
+    {
+        public Download Live { get; } = live;
+        public Lock Gate { get; } = new();
+        public Task Task { get; set; } = Task.CompletedTask;
+        public Download Snapshot() { lock (Gate) return Live.Clone(); }
+    }
+
+    /// <summary>The whole Download List, newest first, with live progress.</summary>
+    public IReadOnlyList<Download> List() =>
+        store.All().Select(d => running.TryGetValue(d.Id, out var r) ? r.Snapshot() : d).ToList();
 
     public Download Create(NewDownload input)
     {
@@ -38,7 +52,7 @@ public sealed class DownloadScheduler(DownloadStore store, IEngine engine, AppSe
                 State = DownloadState.Downloading,
                 CreatedAt = DateTimeOffset.UtcNow,
             };
-            d.OutputStem = FileNames.FreeStem(settings.DownloadFolder, d.Title, store.IsStemTaken);
+            d.OutputStem = FileNames.FreeStem(settings.DownloadFolder, Blank(input.Title), store.IsStemTaken);
             store.Insert(d);
         }
         Start(d.Clone());
@@ -47,19 +61,22 @@ public sealed class DownloadScheduler(DownloadStore store, IEngine engine, AppSe
 
     void Start(Download d)
     {
+        var run = new Run(d);
         var ct = stopping.Token;
-        var task = Task.Run(() => RunAsync(d, ct));
-        running[d.Id] = task;
-        task.ContinueWith(_ => running.TryRemove(KeyValuePair.Create(d.Id, task)), TaskScheduler.Default);
+        lock (run.Gate) // RunAsync waits for Task to be set before it can finish
+        {
+            running[d.Id] = run;
+            run.Task = Task.Run(() => RunAsync(run, ct));
+        }
     }
 
-    async Task RunAsync(Download d, CancellationToken ct)
+    async Task RunAsync(Run run, CancellationToken ct)
     {
-        var gate = new Lock();
+        var d = run.Live;
         var lastSave = Stopwatch.StartNew();
         var progress = new SyncProgress(p =>
         {
-            lock (gate)
+            lock (run.Gate)
             {
                 d.ProgressPercent = p.Percent;
                 d.DownloadedBytes = p.DownloadedBytes;
@@ -75,33 +92,42 @@ public sealed class DownloadScheduler(DownloadStore store, IEngine engine, AppSe
         {
             var outcome = await engine.DownloadAsync(
                 new DownloadRequest(d.SourceUrl, d.FormatId, d.OutputStem), progress, ct);
-            lock (gate)
+            var size = new FileInfo(outcome.FilePath).Length;
+            Finish(run, () =>
             {
-                var size = new FileInfo(outcome.FilePath).Length;
                 d.State = DownloadState.Done;
                 d.FilePath = outcome.FilePath;
                 d.DownloadedBytes = size;
                 d.TotalBytes = size;
                 d.ProgressPercent = 100;
                 d.SpeedBytesPerSecond = null;
-                store.Update(d);
-            }
+            });
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             // App stopping: leave the stored state as is (startup turns it into Paused, ticket 06).
+            running.TryRemove(d.Id, out _);
         }
         catch (Exception e)
         {
             if (e is not EngineException) log.LogError(e, "Download {Id} crashed", d.Id);
-            lock (gate)
+            Finish(run, () =>
             {
-                if (ct.IsCancellationRequested) return;
                 d.State = DownloadState.Failed;
                 d.ErrorMessage = e.Message;
                 d.SpeedBytesPerSecond = null;
-                store.Update(d);
-            }
+            });
+        }
+    }
+
+    /// <summary>Applies the final state, saves it, then drops the live copy.</summary>
+    void Finish(Run run, Action apply)
+    {
+        lock (run.Gate)
+        {
+            apply();
+            store.Update(run.Live);
+            running.TryRemove(run.Live.Id, out _);
         }
     }
 
@@ -112,7 +138,7 @@ public sealed class DownloadScheduler(DownloadStore store, IEngine engine, AppSe
     public async Task StopAsync(CancellationToken ct)
     {
         await stopping.CancelAsync();
-        try { await Task.WhenAll(running.Values).WaitAsync(ct); }
+        try { await Task.WhenAll(running.Values.Select(r => r.Task)).WaitAsync(ct); }
         catch (OperationCanceledException) { /* host gave up waiting */ }
     }
 
