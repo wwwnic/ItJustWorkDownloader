@@ -6,7 +6,7 @@ Spec: `.scratch/video-download-v1/spec.md`
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] Create Download returns the new Download
 - [ ] Engine runs yt-dlp, parses progress (percent, bytes, speed) into the Download
