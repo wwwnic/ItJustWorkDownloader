@@ -1,0 +1,61 @@
+// Format picker logic for the popup (ticket 10). Pure: no DOM, no chrome.*, no fetch.
+
+import { HEALTH_TEXT } from './health.js';
+
+/**
+ * Failures common to both calls. r = { status?, body?, error? }
+ * (error = fetch threw: App unreachable, or our timeout aborted it).
+ */
+function failure(r) {
+  if (r.error?.name === 'AbortError') return { kind: 'error', message: 'The App took too long to answer. Try again.' };
+  if (r.error) return { kind: 'error', message: HEALTH_TEXT.offline };
+  if (r.status === 401) return { kind: 'error', message: HEALTH_TEXT['bad-token'] };
+  return { kind: 'error', message: r.body?.message ?? `The App answered with an error (${r.status}).` };
+}
+
+/** List Formats response → { kind: 'formats', listed } | { kind: 'not-supported', message } | { kind: 'error', message }. */
+export function formatsOutcome(r) {
+  if (r.status === 200 && r.body?.formats?.length > 0) return { kind: 'formats', listed: r.body };
+  if (r.status === 200 || r.status === 422)
+    return { kind: 'not-supported', message: r.body?.message ?? 'No Formats found: this video is not supported.' };
+  return failure(r);
+}
+
+/** Create Download response → { kind: 'created', download } | { kind: 'duplicate', message, download } | { kind: 'error', message }. */
+export function createOutcome(r) {
+  if (r.status === 201) return { kind: 'created', download: r.body };
+  if (r.status === 409 && r.body?.error === 'duplicate')
+    return { kind: 'duplicate', message: r.body.message, download: r.body.download };
+  return failure(r);
+}
+
+/** Approximate size → "~246 KB"; '' when unknown. */
+export function sizeText(bytes) {
+  if (bytes == null) return '';
+  const units = ['B', 'KB', 'MB', 'GB'];
+  let n = bytes;
+  let i = 0;
+  while (n >= 1024 && i < units.length - 1) {
+    n /= 1024;
+    i++;
+  }
+  const shown = n < 10 && i > 0 ? n.toFixed(1).replace(/\.0$/, '') : String(Math.round(n));
+  return `~${shown} ${units[i]}`;
+}
+
+/**
+ * Create Download body. Sends only the URL that yielded the Formats
+ * (List Formats' sourceUrl), in the field it came from.
+ * @param {{title: string, source: 'page'|'media', sourceUrl: string}} listed List Formats 200 body
+ * @param {{id: string, label: string}} format chosen Format
+ */
+export function createBody(listed, format, force) {
+  const urlField = listed.source === 'media' ? 'mediaUrl' : 'pageUrl';
+  return {
+    [urlField]: listed.sourceUrl,
+    formatId: format.id,
+    formatLabel: format.label,
+    title: listed.title,
+    force,
+  };
+}
