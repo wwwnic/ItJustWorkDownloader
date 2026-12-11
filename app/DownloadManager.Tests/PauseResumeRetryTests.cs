@@ -135,6 +135,31 @@ public class PauseResumeRetryTests
     }
 
     [Fact]
+    public async Task Pause_racing_a_clean_finish_leaves_it_done_and_is_409()
+    {
+        using var app = new AppFactory();
+        using var client = app.CreateAuthedClient();
+        var (_, id) = await Create(client, new FakeScenario
+        {
+            Download = new FakeDownload { TotalBytes = 1000, ProgressSteps = 2, StepDelayMs = 1, LingerAfterExitMs = 2000 },
+        }, "Racer");
+        // yt-dlp has written the file and exited 0; its output is still open, so the Download is still Downloading.
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (!File.Exists(Path.Combine(app.DownloadFolder, "Racer.mp4")))
+        {
+            if (DateTime.UtcNow > deadline) Assert.Fail("yt-dlp never wrote the file");
+            await Task.Delay(20);
+        }
+        await Task.Delay(300);
+        Assert.Equal("Downloading", await State(client, id));
+
+        var response = await Act(client, id, "pause");
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal("Done", await State(client, id));
+    }
+
+    [Fact]
     public async Task Pausing_a_waiting_download_keeps_it_from_starting()
     {
         using var app = new AppFactory();

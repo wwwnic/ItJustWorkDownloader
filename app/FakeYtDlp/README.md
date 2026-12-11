@@ -57,6 +57,8 @@ re-running with `--continue` resumes from it. `%` in the `-o` path must be escap
 - Unknown total: `TotalKnown = false` (total_bytes = NA, estimate given).
 - Merged Format ("video+audio"): `Streams = 2` → one progress run per stream (per-stream bytes), each
   ending in `finished`; DMFILE only after the last.
+- Clean exit before the output ends: `LingerAfterExitMs = n` → after success, a helper child (the fake
+  itself, `--fake-linger n`) keeps stdout/stderr open n ms, then exits on its own.
 
 ## Verified against real yt-dlp
 

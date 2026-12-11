@@ -67,6 +67,12 @@ public sealed class FakeDownload
     /// ProgressSteps run ending in "finished", sized TotalBytes / Streams. End applies to the last one.
     /// </summary>
     public int Streams { get; set; } = 1;
+
+    /// <summary>
+    /// On success: exit 0 at once, but a helper child keeps stdout/stderr open this long (like a lingering
+    /// ffmpeg). The Engine sees the clean exit before the output ends. 0 = off.
+    /// </summary>
+    public int LingerAfterExitMs { get; set; }
 }
 
 public static class ScenarioStore

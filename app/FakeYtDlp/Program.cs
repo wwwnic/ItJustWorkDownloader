@@ -8,6 +8,13 @@ Console.OutputEncoding = new UTF8Encoding(false);
 var stdout = Console.Out;
 var stderr = Console.Error;
 
+// Helper child (see FakeDownload.LingerAfterExitMs): holds the inherited stdout/stderr open, then exits.
+if (args is ["--fake-linger", var lingerMs])
+{
+    Thread.Sleep(int.Parse(lingerMs));
+    return 0;
+}
+
 var cli = Cli.Parse(args);
 
 if (cli.Version)
@@ -120,6 +127,14 @@ Progress("finished", lastStreamTotal, lastStreamTotal);
 File.Move(partPath, finalPath, overwrite: true);
 foreach (var p in cli.Prints.Where(p => p.Stage is "post_process" or "after_move" or "after_video"))
     stdout.WriteLine(Template.Render(p.Template, info));
+stdout.Flush();
+if (dl.LingerAfterExitMs > 0)
+    // Not redirected → the child inherits our stdout/stderr, so they stay open after we exit.
+    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Environment.ProcessPath!)
+    {
+        UseShellExecute = false,
+        ArgumentList = { "--fake-linger", dl.LingerAfterExitMs.ToString() },
+    })!.Dispose();
 return 0;
 
 int Fail(FakeFailure f)

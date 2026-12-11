@@ -18,7 +18,8 @@ public static class ProcessRunner
 
     /// <param name="onStdOutLine">Called per stdout line as it arrives. Null → stdout collected into the result.</param>
     /// <exception cref="EngineException">The program can't be started.</exception>
-    /// <exception cref="OperationCanceledException">Cancelled; the process tree has been killed.</exception>
+    /// <exception cref="OperationCanceledException">Cancelled; the process tree has been killed. Not thrown when the
+    /// process had already exited with code 0: then its result is returned.</exception>
     public static async Task<ProcessResult> RunAsync(
         string fileName, IEnumerable<string> args, Action<string>? onStdOutLine = null, CancellationToken ct = default)
     {
@@ -72,7 +73,9 @@ public static class ProcessRunner
             await process.WaitForExitAsync(CancellationToken.None);
             await Task.WhenAll(stdoutTask, stderrTask);
         }
-        ct.ThrowIfCancellationRequested();
+        // A clean exit wins over a late cancel (e.g. pause just as it finished): the work is done.
+        // A killed process never exits 0.
+        if (process.ExitCode != 0) ct.ThrowIfCancellationRequested();
 
         var err = stderr.Length > StdErrTailChars ? stderr.ToString(stderr.Length - StdErrTailChars, StdErrTailChars) : stderr.ToString();
         return new ProcessResult(process.ExitCode, collected?.ToString() ?? "", err);
