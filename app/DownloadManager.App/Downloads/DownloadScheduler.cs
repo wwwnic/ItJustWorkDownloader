@@ -74,7 +74,10 @@ public sealed class DownloadScheduler(DownloadStore store, IEngine engine, AppSe
                 throw new InvalidTransitionException($"Only a Downloading or Waiting Download can be paused (this one is {d.State}).");
         }
         await StopRunAsync(id);
-        return Get(id);
+        var after = Get(id);
+        if (after?.State is DownloadState.Done or DownloadState.Failed) // the run ended on its own first
+            throw new InvalidTransitionException($"The Download ended before it could be paused (it is {after.State}).");
+        return after;
     }
 
     /// <summary>Resume: Paused → Waiting (back of the queue; yt-dlp continues from the partial files). Null when unknown.</summary>

@@ -63,7 +63,17 @@ re-running with `--continue` resumes from it. `%` in the `-o` path must be escap
 Checked by hand with yt-dlp 2026.10.21 on Windows, 2026-12-10 (`file:///` URL + `--enable-file-urls`):
 exact Download flags above → DMPROG lines then DMFILE on stdout, exit 0, final file present;
 `-J` → one JSON object with `title` + `formats[]`. `--print` + `--progress` still shows progress.
-Not checked: Linux, HLS, partial-resume behaviour.
+Not checked: Linux, HLS.
+
+Pause/resume (ticket 06), same version, YouTube `397+251` through the App's HTTP API, Windows:
+- Pause in stream 1 → yt-dlp tree killed, `<stem>.f397.mp4.part` kept (size stable). Resume → `--continue`
+  picks it up (bytes go on from the .part size, no restart).
+- Pause in stream 2 → `<stem>.f397.mp4` complete + `<stem>.f251.webm.part`. Resume → yt-dlp reports stream 1
+  `finished` at once (bytes = its size), then fetches stream 2. Once it got `HTTP Error 403: Forbidden` (Failed);
+  Retry continued the `.part` and finished. Looks like a transient YouTube 403, not resume itself.
+- Pause during the ffmpeg merge (`<stem>.temp.webm`) → resume re-merges, Done, no leftovers. Once ffmpeg
+  outlived the kill for a few seconds and finished the merge (tree kill race); resume still fine.
+- The fake's single `.part` for all streams is a simplification (real: one `.fNNN.<ext>.part` per stream).
 
 Formats verified (2026-12-10, real yt-dlp 2026.10.21, Windows) via POST /api/formats: YouTube video →
 `395+251` 240p, `278+251` 144p, `251` audio only; direct .mp4 → one `mp4` Format, no codecs/size (generic
