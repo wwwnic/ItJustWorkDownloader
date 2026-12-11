@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { listDownloads } from './api.js'
-import { percent, size, speed } from './format.js'
+import { percent, size, speed } from './units.js'
 import RowActions from './RowActions.jsx'
 
 const POLL_MS = 1000
