@@ -70,6 +70,30 @@ public class DownloadTests
     }
 
     [Fact]
+    public async Task Media_url_only_download_fetches_the_media_url()
+    {
+        // Popup sends only mediaUrl when List Formats fell back to it.
+        using var app = new AppFactory();
+        using var client = app.CreateAuthedClient();
+        var media = YtDlpFake.UniqueUrl("media.m3u8");
+        YtDlpFake.Register(media, new FakeScenario
+        {
+            Download = new FakeDownload { Ext = "mp4", TotalBytes = 1000, ProgressSteps = 1, StepDelayMs = 1 },
+        });
+
+        var response = await client.PostAsJsonAsync("/api/downloads", new { mediaUrl = media, formatId = "best", title = "From media" });
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var created = (await response.Content.ReadFromJsonAsync<JsonObject>())!;
+
+        var done = await WaitUntilSettled(client, Id(created));
+
+        Assert.Equal("Done", (string)done["state"]!);
+        Assert.Null(done["pageUrl"]);
+        Assert.Equal(media, (string)done["mediaUrl"]!);
+        Assert.Single(YtDlpFake.Calls(media));
+    }
+
+    [Fact]
     public async Task Progress_shows_while_downloading()
     {
         using var app = new AppFactory();

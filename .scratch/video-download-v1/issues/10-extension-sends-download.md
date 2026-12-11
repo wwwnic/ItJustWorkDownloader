@@ -6,7 +6,7 @@ Spec: `.scratch/video-download-v1/spec.md`
 
 **Blocked by:** 03, 08, 09
 
-**Status:** ready-for-agent
+**Status:** ready-for-human (code done; manual Chrome check left)
 
 - [x] Click Detected Video → List Formats call, spinner shown
 - [x] Formats listed, best preselected, audio-only available
