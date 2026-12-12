@@ -250,7 +250,9 @@ public sealed class DownloadScheduler(
         else if (media && MainTrack(tracks) is { } main)
         {
             d.Playable = true;
-            d.PlayUrl = PlaybackLinks.LivePath(PlayKey(d.Id), d.Id, tracks);
+            var name = Path.GetFileName(d.FilePath ?? d.OutputStem ?? "video");
+            if (main is FileTrack ft && !Path.HasExtension(name)) name += ft.Extension;
+            d.PlayUrl = PlaybackLinks.LivePath(PlayKey(d.Id), d.Id, tracks, name);
             d.Buffered = ToArrays(main.Buffered());
         }
         else if (lastBuffered.TryGetValue(d.Id, out var kept))

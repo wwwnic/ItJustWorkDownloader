@@ -4,6 +4,7 @@ import { percent, size, speed } from './units.js'
 import RowActions from './RowActions.jsx'
 import Settings from './Settings.jsx'
 import Connections from './Connections.jsx'
+import BufferBar from './BufferBar.jsx'
 
 const POLL_MS = 1000
 
@@ -70,7 +71,7 @@ export default function DownloadList() {
                   {d.state === 'Failed' && d.errorMessage && <div className="reason">{d.errorMessage}</div>}
                 </td>
                 <td className="progress">
-                  <progress max="100" value={d.progressPercent ?? undefined} />
+                  <BufferBar download={d} />
                   <span>{percent(d.progressPercent)}</span>
                 </td>
                 <td>{speed(d.speedBytesPerSecond)}</td>

@@ -2,6 +2,7 @@ using System.Net;
 using DownloadManager.App.Downloads;
 using DownloadManager.App.Engine;
 using DownloadManager.App.Http;
+using DownloadManager.App.Playback;
 using DownloadManager.App.Settings;
 using DownloadManager.App.Startup;
 
@@ -15,6 +16,7 @@ builder.Services.AddSingleton<IFileEngine, FileEngine>();
 builder.Services.AddHostedService<StartupChecks>();
 builder.Services.AddAppCors();
 builder.Services.AddDownloads();
+builder.Services.AddPlayback();
 
 // 127.0.0.1 only, port from Settings (resolved lazily so test-host overrides apply).
 builder.Services.AddOptions<Microsoft.AspNetCore.Server.Kestrel.Core.KestrelServerOptions>()
@@ -29,6 +31,7 @@ app.MapGet("/api/health", () => Results.Ok(new { status = "ok" }));
 app.MapFormatsEndpoint();
 app.MapDownloadEndpoints();
 app.MapSettingsEndpoints();
+app.MapPlaybackEndpoints();
 app.UseWebPage();
 
 var throwStartupErrors = app.Configuration.GetValue<bool>("ThrowStartupErrors"); // read before the host is disposed

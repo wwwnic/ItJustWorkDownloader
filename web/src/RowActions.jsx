@@ -1,6 +1,6 @@
 // Per-row actions for one Download. Rendered in the "Actions" column of the Download List.
 // The App says which actions a Download allows (`download.actions`, e.g. ["pause", "delete"]):
-// pause / resume / retry / open folder as buttons, delete with an "also delete file" checkbox.
+// play / copy link / pause / resume / retry / open folder as buttons, delete with an "also delete file" checkbox.
 //
 // `onChanged` re-polls the list right away so the row updates without waiting a second.
 
@@ -35,6 +35,33 @@ export default function RowActions({ download, onChanged }) {
 
   const actions = download.actions ?? []
   const run = (action) => call(`/downloads/${download.id}/${action}`, 'POST')
+  const [note, setNote] = useState(null)
+
+  // Play: the App starts VLC (and the Download, if it was paused). Without VLC it answers the link to copy.
+  async function play() {
+    setBusy(true)
+    setError(null)
+    setNote(null)
+    try {
+      await api(`/downloads/${download.id}/play`, { method: 'POST' })
+      setNote('Opening in VLC…')
+    } catch (e) {
+      setError(e.message)
+    } finally {
+      setBusy(false)
+      onChanged()
+    }
+  }
+
+  async function copyLink() {
+    const link = `${window.location.protocol}//127.0.0.1:${window.location.port}${download.playUrl}`
+    try {
+      await navigator.clipboard.writeText(link)
+      setNote('Link copied. Paste it in VLC: Media > Open Network Stream.')
+    } catch {
+      window.prompt('Copy this link into your player:', link)
+    }
+  }
 
   async function remove() {
     const result = await call(`/downloads/${download.id}?deleteFile=${alsoFile}`, 'DELETE')
@@ -45,6 +72,12 @@ export default function RowActions({ download, onChanged }) {
 
   return (
     <div className="row-actions">
+      {actions.includes('play') && (
+        <button type="button" className="play" disabled={busy} onClick={play} title="Watch in VLC while it downloads">▶ Play</button>
+      )}
+      {download.playUrl && (
+        <button type="button" disabled={busy} onClick={copyLink} title="Link for any video player">Copy link</button>
+      )}
       {actions.filter((a) => a in LABELS).map((action) => (
         <button key={action} type="button" disabled={busy} onClick={() => run(action)}>{LABELS[action]}</button>
       ))}
@@ -57,6 +90,7 @@ export default function RowActions({ download, onChanged }) {
           </label>
         </>
       )}
+      {note && <div className="muted">{note}</div>}
       {error && <div className="reason">{error}</div>}
     </div>
   )

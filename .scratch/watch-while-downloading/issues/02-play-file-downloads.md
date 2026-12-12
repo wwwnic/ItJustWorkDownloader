@@ -6,7 +6,7 @@ Spec: `.scratch/watch-while-downloading/spec.md`
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] Ranges served while downloading, waiting for missing bytes; served from the final file when Done
 - [ ] A read far ahead moves the connections there, then the rest is filled

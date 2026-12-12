@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using DownloadManager.App.Downloads;
+using DownloadManager.App.Playback;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -74,7 +75,11 @@ public sealed class AppFactory : WebApplicationFactory<Program>
         builder.UseSetting("SettingsPath", SettingsPath);
         builder.UseSetting("ThrowStartupErrors", "true");
         builder.UseSetting("WebPageDir", WebPageDir);
-        builder.ConfigureTestServices(s => s.AddSingleton<IFolderOpener>(FolderOpener)); // never open real windows
+        builder.ConfigureTestServices(s =>
+        {
+            s.AddSingleton<IFolderOpener>(FolderOpener); // never open real windows
+            s.AddSingleton<IPlayerLauncher>(Player); // never start a real player
+        });
     }
 
     /// <summary>Records open-folder requests instead of launching Explorer / xdg-open.</summary>
@@ -90,6 +95,22 @@ public sealed class AppFactory : WebApplicationFactory<Program>
         {
             if (Fail is { } e) throw e;
             lock (shown) shown.Add(filePath);
+        }
+    }
+
+    /// <summary>Records Play requests instead of starting VLC.</summary>
+    public RecordingPlayer Player { get; } = new();
+
+    public sealed class RecordingPlayer : IPlayerLauncher
+    {
+        readonly List<(string Url, string? Slave, string? Title)> opened = [];
+        public IReadOnlyList<(string Url, string? Slave, string? Title)> Opened { get { lock (opened) return opened.ToList(); } }
+        /// <summary>False: VLC "not installed".</summary>
+        public bool Installed { get; set; } = true;
+        public string? Find() => Installed ? "/fake/vlc" : null;
+        public void Open(string player, string url, string? slaveUrl, string? title)
+        {
+            lock (opened) opened.Add((url, slaveUrl, title));
         }
     }
 

@@ -32,14 +32,16 @@ public static class PlaybackLinks
     public static string HlsPath(string key, long id) => $"{Root(key, id)}/index.m3u8";
 
     /// <summary>
-    /// What the player opens while the Download runs: the plain file when there is one Track (or the picture Track
-    /// of two plain Tracks, the sound then going to VLC as an extra input), else the local HLS playlist.
+    /// What the player opens while the Download runs: with one plain-file Track, the same link as the finished file
+    /// (<paramref name="fileName"/>), so a copied link keeps working; with two plain Tracks, the picture one (the sound
+    /// goes to VLC as an extra input); else the local HLS playlist.
     /// </summary>
-    public static string LivePath(string key, long id, IReadOnlyList<PlaybackTrack> tracks)
+    public static string LivePath(string key, long id, IReadOnlyList<PlaybackTrack> tracks, string fileName)
     {
+        if (tracks is [FileTrack]) return FilePath(key, id, fileName);
         if (tracks.All(t => t is FileTrack))
         {
-            var index = tracks.Count == 1 ? 0 : Math.Max(0, IndexOf(tracks, TrackContent.Video));
+            var index = Math.Max(0, IndexOf(tracks, TrackContent.Video));
             return TrackPath(key, id, index, (FileTrack)tracks[index]);
         }
         return HlsPath(key, id);
