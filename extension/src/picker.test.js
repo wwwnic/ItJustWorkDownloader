@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createBody, formatsOutcome, createOutcome, listText, sizeText } from './picker.js';
+import { createBody, formatsOutcome, createOutcome, listText, sizeText, playOutcome } from './picker.js';
 
 test('the list names a media entry by its page title, with the file name as detail', () => {
   const video = { mediaUrl: 'https://cdn.example/master.m3u8', kind: 'hls', label: 'master.m3u8', pageTitle: ' My film ' };
@@ -131,4 +131,30 @@ test('Create Download carries the player headers when it works from the media UR
   const page = createBody(listed('page', 'https://site/watch'), listed().formats[0], false, headers);
   assert.equal(page.referrer, undefined);
   assert.equal(page.cookies, undefined);
+});
+
+test('Play 200: VLC is starting', () => {
+  assert.equal(playOutcome({ status: 200, body: { playUrl: 'http://127.0.0.1:5179/play/k/1/index.m3u8' } }).kind, 'playing');
+});
+
+test('Play 422 vlc_not_found: the link to copy', () => {
+  const body = { error: 'vlc_not_found', message: 'VLC was not found.', playUrl: 'http://127.0.0.1:5179/play/k/1/file/a.mp4' };
+  assert.deepEqual(playOutcome({ status: 422, body }), { kind: 'link', message: 'VLC was not found.', url: body.playUrl });
+});
+
+test('Play 500 play_failed: the link to copy too', () => {
+  const body = { error: 'play_failed', message: 'Could not start VLC: boom', playUrl: 'http://127.0.0.1:5179/play/k/1/t0.mp4' };
+  assert.equal(playOutcome({ status: 500, body }).kind, 'link');
+});
+
+test('Play 409 not_playable_yet: says it can be watched once downloaded', () => {
+  const body = { error: 'not_playable_yet', message: 'This video can be watched once it is downloaded' };
+  assert.deepEqual(playOutcome({ status: 409, body }), { kind: 'not-yet', message: body.message });
+});
+
+test('Play: other failures as for Create', () => {
+  assert.equal(playOutcome({ status: 409, body: { error: 'not_playable', message: 'Not a video' } }).message, 'Not a video');
+  assert.equal(playOutcome({ status: 401 }).kind, 'error');
+  const timedOut = playOutcome({ error: Object.assign(new Error('x'), { name: 'AbortError' }) });
+  assert.match(timedOut.message, /keeps downloading/);
 });

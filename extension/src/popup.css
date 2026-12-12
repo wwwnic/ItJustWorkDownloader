@@ -24,3 +24,6 @@ button { margin-top: 8px; padding: 5px 12px; cursor: pointer; }
 .spinner { width: 14px; height: 14px; border: 2px solid #c6dafc; border-top-color: #1a73e8; border-radius: 50%; animation: spin 0.8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .capture { display: flex; gap: 6px; align-items: center; margin: 0 0 8px; color: #444; cursor: pointer; }
+.actions { display: flex; gap: 8px; flex-wrap: wrap; }
+button.primary { font-weight: 600; }
+.play-link { width: 100%; box-sizing: border-box; margin-top: 4px; font-size: 11px; }

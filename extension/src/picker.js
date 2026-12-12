@@ -50,6 +50,21 @@ export function createOutcome(r) {
   return failure(r);
 }
 
+/**
+ * Play response (POST /downloads/{id}/play) → what the popup says:
+ * { kind: 'playing', message } | { kind: 'link', message, url } (VLC missing or failed: the link to copy)
+ * | { kind: 'not-yet', message } | { kind: 'error', message }.
+ */
+export function playOutcome(r) {
+  if (r.status === 200) return { kind: 'playing', message: 'VLC is starting. The video keeps downloading while you watch.' };
+  if (r.body?.playUrl && (r.status === 422 || r.status === 500))
+    return { kind: 'link', message: r.body.message ?? 'VLC could not be started.', url: r.body.playUrl };
+  if (r.status === 409 && r.body?.error === 'not_playable_yet') return { kind: 'not-yet', message: r.body.message };
+  if (r.error?.name === 'AbortError')
+    return { kind: 'error', message: 'The video did not start in time. It keeps downloading: try Watch again in a moment.' };
+  return failure(r);
+}
+
 /** Approximate size → "~246 KB"; '' when unknown. */
 export function sizeText(bytes) {
   if (bytes == null) return '';

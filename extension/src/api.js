@@ -69,6 +69,14 @@ export function createDownload(body) {
   return postJson('/downloads', body, CREATE_TIMEOUT_MS);
 }
 
+// The App waits up to 30 s for the first bytes before it starts VLC.
+const PLAY_TIMEOUT_MS = 40_000;
+
+/** Play: starts VLC on the Download (it keeps downloading). Feed the result to picker.playOutcome. */
+export function playDownload(id) {
+  return postJson(`/downloads/${encodeURIComponent(id)}/play`, {}, PLAY_TIMEOUT_MS);
+}
+
 // The App probes the file (up to 15 s) before answering.
 const CREATE_FILE_TIMEOUT_MS = 20_000;
 

@@ -1,6 +1,6 @@
 import { HEALTH_TEXT } from './health.js';
-import { listFormats, createDownload } from './api.js';
-import { formatsOutcome, createOutcome, createBody, listText, sizeText } from './picker.js';
+import { listFormats, createDownload, playDownload } from './api.js';
+import { formatsOutcome, createOutcome, playOutcome, createBody, listText, sizeText } from './picker.js';
 import { CAPTURE_DEFAULT, cookieHeader } from './capture.js';
 import { playerHeaders } from './player.js';
 
@@ -58,36 +58,83 @@ function renderPicker(listed, seq, headers) {
       el('span', { className: 'muted', textContent: sizeText(f.approxSizeBytes) }),
     ),
   );
-  const button = el('button', { type: 'submit', textContent: 'Download' });
+  const button = el('button', { type: 'submit', value: 'download', textContent: 'Download' });
+  const watch = el('button', { type: 'submit', value: 'watch', className: 'primary', textContent: 'Download & watch' });
+  const buttons = [button, watch];
   const result = el('div');
-  const form = el('form', {}, el('p', { className: 'title', textContent: listed.title }), ...options, button, result);
+  const form = el(
+    'form',
+    {},
+    el('p', { className: 'title', textContent: listed.title }),
+    ...options,
+    el('div', { className: 'actions' }, button, watch),
+    result,
+  );
   form.addEventListener('submit', (e) => {
     e.preventDefault();
     const chosen = listed.formats[Number(new FormData(form).get('format'))];
-    send(createBody(listed, chosen, false, headers), button, result, seq);
+    send(createBody(listed, chosen, false, headers), buttons, result, seq, e.submitter === watch);
   });
   showPanel(form);
 }
 
-async function send(body, button, result, seq) {
-  button.disabled = true;
-  result.replaceChildren(el('p', { className: 'loading' }, el('span', { className: 'spinner' }), 'Sending to the App…'));
+function spinner(text) {
+  return el('p', { className: 'loading' }, el('span', { className: 'spinner' }), text);
+}
+
+async function send(body, buttons, result, seq, andWatch) {
+  for (const b of buttons) b.disabled = true;
+  result.replaceChildren(spinner('Sending to the App…'));
   const out = createOutcome(await createDownload(body));
   if (seq !== pickSeq) return;
   if (out.kind === 'created') {
+    if (andWatch) return play(out.download, seq);
     showMessage(`Download accepted: "${out.download.title}" (${out.download.state}). You can close this popup.`, 'note ok');
   } else if (out.kind === 'duplicate') {
     const again = el('button', { type: 'button', textContent: 'Download anyway' });
     again.addEventListener('click', () => {
       again.disabled = true;
-      send({ ...body, force: true }, button, result, seq);
+      send({ ...body, force: true }, buttons, result, seq, andWatch);
     });
+    const actions = [again];
+    if (out.download?.id != null) {
+      const watchIt = el('button', { type: 'button', className: andWatch ? 'primary' : '', textContent: 'Watch it' });
+      watchIt.addEventListener('click', () => play(out.download, seq));
+      actions.unshift(watchIt);
+    }
     const state = out.download?.state ? ` (${out.download.state})` : '';
-    result.replaceChildren(el('p', { className: 'note warn', textContent: `${out.message}${state}.` }), again);
+    result.replaceChildren(
+      el('p', { className: 'note warn', textContent: `${out.message}${state}.` }),
+      el('div', { className: 'actions' }, ...actions),
+    );
   } else {
-    button.disabled = false;
+    for (const b of buttons) b.disabled = false;
     result.replaceChildren(el('p', { className: 'note error', textContent: out.message }));
   }
+}
+
+/** Play the Download in VLC (it keeps downloading); shows the link to copy when VLC can't be started. */
+async function play(download, seq) {
+  showPanel(spinner(`Starting "${download.title}" in VLC…`));
+  const out = playOutcome(await playDownload(download.id));
+  if (seq !== pickSeq) return;
+  if (out.kind === 'playing') showMessage(`${out.message} You can close this popup.`, 'note ok');
+  else if (out.kind === 'link') {
+    const link = el('input', { type: 'text', readOnly: true, value: out.url, className: 'play-link' });
+    const copy = el('button', { type: 'button', textContent: 'Copy link' });
+    copy.addEventListener('click', async () => {
+      link.select();
+      await navigator.clipboard.writeText(out.url).catch(() => document.execCommand('copy'));
+      copy.textContent = 'Copied';
+    });
+    showPanel(
+      el('p', { className: 'note warn', textContent: out.message }),
+      el('p', { className: 'muted', textContent: 'The Download is going. Open this link in a player while it downloads:' }),
+      link,
+      copy,
+    );
+  } else if (out.kind === 'not-yet') showMessage(`Download accepted. ${out.message}.`, 'note warn');
+  else showMessage(out.message, 'note error');
 }
 
 function renderStatus(health) {

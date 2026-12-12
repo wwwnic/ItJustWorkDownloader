@@ -6,7 +6,7 @@ Spec: `.scratch/watch-while-downloading/spec.md`
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Button, create + play, messages
-- [ ] node --test for the request flow
+- [x] Button, create + play, messages
+- [x] node --test for the request flow
