@@ -154,7 +154,7 @@ sealed class Cli
     {
         "-o", "--output", "-f", "--format", "--progress-template", "--print", "-O",
         "--ffmpeg-location", "-P", "--paths", "--encoding",
-        "--referer", "--user-agent", "--add-headers", "--cookies",
+        "--referer", "--user-agent", "--add-headers", "--cookies", "--plugin-dirs",
     };
     static readonly HashSet<string> Stages = new(StringComparer.Ordinal)
     {

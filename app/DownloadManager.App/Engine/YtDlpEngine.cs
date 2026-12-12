@@ -7,8 +7,17 @@ namespace DownloadManager.App.Engine;
 /// YtDlpEngine.Formats.cs (list Formats), YtDlpEngine.Download.cs (run a Download).
 /// Flags + output shapes are documented in app/FakeYtDlp/README.md.
 /// </summary>
-public sealed partial class YtDlpEngine(AppSettings settings) : IEngine
+public sealed partial class YtDlpEngine : IEngine
 {
+    readonly AppSettings settings;
+
+    public YtDlpEngine(SettingsStore store)
+    {
+        settings = store.Current;
+        WorkDir = Path.Combine(Path.GetDirectoryName(store.FilePath)!, "yt-dlp");
+        DeleteLeftoverCookieFiles();
+    }
+
     /// <summary>yt-dlp executable to run (resolved on PATH when a bare name).</summary>
     string YtDlp => ToolLocator.Resolve(settings.YtDlpPath) ?? settings.YtDlpPath;
 

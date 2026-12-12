@@ -15,7 +15,7 @@ public sealed partial class YtDlpEngine
     /// <summary>
     /// MPEG-TS / FLV result → the same streams in "stem.mp4", else "stem.mkv" (stream copy, no re-encoding); the
     /// source is deleted once the new file is complete. Any other file, or both remuxes failing (e.g. ffmpeg can't
-    /// run), → <paramref name="file"/> unchanged: a finished download is never lost.
+    /// run, or a pause or App stop cuts it short), → <paramref name="file"/> unchanged: a finished download is never lost.
     /// </summary>
     async Task<string> RemuxToPlayableAsync(string file, CancellationToken ct)
     {
@@ -37,6 +37,9 @@ public sealed partial class YtDlpEngine
                     return target;
                 }
             }
+            // Pause or App stop during the remux: the download itself is complete, and resuming it would need the
+            // media URL again (hosting sites' links expire). Keep the original file; the Download ends Done.
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { return file; }
             catch (EngineException) { /* ffmpeg can't run: keep the original */ }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }

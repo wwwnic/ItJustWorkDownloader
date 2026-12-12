@@ -18,3 +18,10 @@ Spec: `.scratch/host-players/spec.md`
 ## Answer
 
 API: `POST /api/formats` and `POST /api/downloads` take optional `referrer`, `origin`, `userAgent`, `cookies` (blank values are dropped). They are used only for the media URL; a page URL is always tried bare. yt-dlp gets `--referer`, `--user-agent`, `--add-headers Origin:…` and `--cookies <temp file>` (Netscape format, scoped to the media URL's host, Secure when https, mode 0600, deleted in a `finally`). Video Downloads store Referrer, Origin, UserAgent and Cookies only when created from the media URL (new `origin` column); Cookies are cleared at Done. Tests: `HostPlayerTests` (fake yt-dlp logs argv and the cookie file contents).
+
+Code review fixes (host-only cookies, cookies cleared on Fail, header checks, leftover files):
+- yt-dlp's cookie jar sends a cookie that names no domain to every subdomain of its host. The App now passes `--plugin-dirs <settings dir>/yt-dlp/plugins` with a small plugin that makes such cookies host-only (Python's `DomainStrictNonDomain`), as Chrome does. Checked with real yt-dlp 2026.12.6 through the App: a redirect from `media.test` to `sub.media.test` no longer carries the cookie. Needs a yt-dlp with `--plugin-dirs` (2025 or later).
+- Cookie files are written in `<settings dir>/yt-dlp/cookies` (0700), and any left there by a killed App are deleted at start, along with the old `dm-cookies-*.txt` in the temp folder.
+- A Failed video forgets its cookies (a new click in the Extension sends fresh ones); Paused keeps them to resume. SQLite runs with `secure_delete` so cleared values are overwritten.
+- `RequestHeaders.From` drops values with control characters, a Referer that isn't an absolute http(s) URL and an Origin that isn't `scheme://host[:port]`.
+

@@ -212,6 +212,12 @@ public sealed class DownloadStore
     {
         var c = new SqliteConnection(connectionString);
         c.Open();
+        // Cleared or deleted values (cookies) are overwritten on disk, not left in free pages.
+        using (var cmd = c.CreateCommand())
+        {
+            cmd.CommandText = "PRAGMA secure_delete = ON";
+            cmd.ExecuteNonQuery();
+        }
         return c;
     }
 }

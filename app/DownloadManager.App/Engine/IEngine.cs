@@ -37,13 +37,25 @@ public sealed record DownloadRequest(string Url, string FormatId, string OutputP
 /// </summary>
 public sealed record RequestHeaders(string? Referrer, string? Origin, string? UserAgent, string? Cookies)
 {
-    /// <summary>Trimmed copy, or null when every header is blank.</summary>
+    /// <summary>
+    /// Trimmed copy, or null when every header is blank. A value holding a control character (CR/LF could add a
+    /// header where yt-dlp hands the request to ffmpeg) is dropped, and so are a Referer that isn't an absolute
+    /// http(s) URL and an Origin that isn't "scheme://host[:port]": Chrome never sends those.
+    /// </summary>
     public static RequestHeaders? From(string? referrer, string? origin, string? userAgent, string? cookies)
     {
-        static string? T(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
-        var h = new RequestHeaders(T(referrer), T(origin), T(userAgent), T(cookies));
+        static string? T(string? s) => string.IsNullOrWhiteSpace(s) || s.Trim().Any(char.IsControl) ? null : s.Trim();
+        var h = new RequestHeaders(HttpUrl(T(referrer)), OriginOf(T(origin)), T(userAgent), T(cookies));
         return h is { Referrer: null, Origin: null, UserAgent: null, Cookies: null } ? null : h;
     }
+
+    static string? HttpUrl(string? s) =>
+        s is not null && Uri.TryCreate(s, UriKind.Absolute, out var u) && (u.Scheme == Uri.UriSchemeHttp || u.Scheme == Uri.UriSchemeHttps)
+            ? s : null;
+
+    static string? OriginOf(string? s) =>
+        HttpUrl(s) is { } url && new Uri(url).GetLeftPart(UriPartial.Authority) == url
+            ? url : null;
 }
 
 /// <param name="Connections">File Downloads: how many connections fetch it (Segments, or 1). Null for videos.</param>

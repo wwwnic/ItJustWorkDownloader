@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json.Nodes;
 using DownloadManager.App.Downloads;
+using DownloadManager.App.Engine;
 using DownloadManager.Tests.Support;
 using FakeYtDlp;
 using Microsoft.Extensions.DependencyInjection;
@@ -289,5 +290,157 @@ public class HostPlayerTests
 
         Assert.Equal(Path.Combine(app.DownloadFolder, "Untouched." + ext), (string)done["filePath"]!);
         Assert.Equal(1000, new FileInfo((string)done["filePath"]!).Length);
+    }
+    // ---- code review fixes ----
+
+    [Fact]
+    public async Task Cookies_go_through_the_apps_own_folder_with_the_host_only_plugin()
+    {
+        using var app = new AppFactory();
+        using var client = app.CreateAuthedClient();
+        var media = YtDlpFake.UniqueUrl("media.m3u8");
+        YtDlpFake.Register(media, Success());
+
+        await WaitForState(client, Id(await Create(client, MediaBody(media))), "Done");
+
+        var argv = YtDlpFake.Calls(media).Single();
+        var work = Path.Combine(app.RootDir, "yt-dlp");
+        Assert.Equal(Path.Combine(work, "cookies"), Path.GetDirectoryName(Flag(argv, "--cookies")));
+        var pluginDir = Flag(argv, "--plugin-dirs");
+        Assert.Equal(Path.Combine(work, "plugins"), pluginDir);
+        Assert.True(Array.IndexOf(argv, "--plugin-dirs") < Array.IndexOf(argv, "--"));
+        var plugin = Path.Combine(pluginDir!, "itjustwork", "yt_dlp_plugins", "extractor", YtDlpEngine.PluginFileName);
+        Assert.Equal(YtDlpEngine.PluginSource, File.ReadAllText(plugin));
+        if (!OperatingSystem.IsWindows())
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute,
+                File.GetUnixFileMode(Path.Combine(work, "cookies")));
+    }
+
+    [Fact]
+    public async Task No_cookies_means_no_plugin_flag()
+    {
+        using var app = new AppFactory();
+        using var client = app.CreateAuthedClient();
+        var media = YtDlpFake.UniqueUrl("media.m3u8");
+        YtDlpFake.Register(media, Success());
+
+        await WaitForState(client, Id(await Create(client,
+            new { mediaUrl = media, formatId = "0", title = "No cookies", referrer = Referrer })), "Done");
+
+        var argv = YtDlpFake.Calls(media).Single();
+        Assert.Equal(Referrer, Flag(argv, "--referer"));
+        Assert.DoesNotContain("--plugin-dirs", argv);
+        Assert.DoesNotContain("--cookies", argv);
+    }
+
+    [Fact]
+    public async Task Leftover_cookie_files_are_deleted_at_start()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "dm-tests", Guid.NewGuid().ToString("N"));
+        var leftover = Path.Combine(root, "yt-dlp", "cookies", "cookies-left.txt");
+        Directory.CreateDirectory(Path.GetDirectoryName(leftover)!);
+        File.WriteAllText(leftover, "secret");
+        try
+        {
+            using var app = new AppFactory(rootDir: root);
+            using var client = app.CreateAuthedClient();
+            Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/health")).StatusCode);
+            Assert.False(File.Exists(leftover));
+        }
+        finally
+        {
+            try { Directory.Delete(root, true); } catch { }
+        }
+    }
+
+    [Fact]
+    public async Task Failed_video_forgets_its_player_cookies()
+    {
+        using var app = new AppFactory();
+        using var client = app.CreateAuthedClient();
+        var media = YtDlpFake.UniqueUrl("media.m3u8");
+        YtDlpFake.Register(media, new FakeScenario
+        {
+            Download = new FakeDownload { TotalBytes = 1000, ProgressSteps = 1, StepDelayMs = 1, End = FakeEnd.Failure, Failure = new FakeFailure { Stderr = "ERROR: HTTP Error 403: Forbidden" } },
+        });
+
+        var created = await Create(client, MediaBody(media));
+        await WaitForState(client, Id(created), "Failed");
+
+        var stored = app.Services.GetRequiredService<DownloadStore>().Get(Id(created))!;
+        Assert.Null(stored.Cookies);
+        Assert.Equal(Referrer, stored.Referrer); // the rest stays for a Retry
+    }
+
+    [Theory]
+    [InlineData("https://player.example/e/1\r\nX-Evil: 1", Origin, UserAgent)]
+    [InlineData(Referrer, "https://player.example\nX-Evil: 1", UserAgent)]
+    [InlineData(Referrer, Origin, "Chrome/160\r\nX-Evil: 1")]
+    public async Task Header_values_with_line_breaks_are_dropped(string referrer, string origin, string userAgent)
+    {
+        using var app = new AppFactory();
+        using var client = app.CreateAuthedClient();
+        var media = YtDlpFake.UniqueUrl("media.m3u8");
+        YtDlpFake.Register(media, Success());
+
+        await WaitForState(client, Id(await Create(client,
+            new { mediaUrl = media, formatId = "0", title = "Breaks", referrer, origin, userAgent })), "Done");
+
+        var argv = YtDlpFake.Calls(media).Single();
+        Assert.DoesNotContain(argv, a => a.Contains('\n') || a.Contains('\r'));
+        Assert.DoesNotContain(argv, a => a.Contains("X-Evil"));
+    }
+
+    [Theory]
+    [InlineData("javascript:alert(1)", null)]
+    [InlineData("/relative/page", null)]
+    [InlineData(null, "https://player.example/path")]
+    [InlineData(null, "https://player.example/")]
+    [InlineData(null, "file://player.example")]
+    public async Task Referrer_and_origin_must_look_like_what_chrome_sends(string? referrer, string? origin)
+    {
+        using var app = new AppFactory();
+        using var client = app.CreateAuthedClient();
+        var media = YtDlpFake.UniqueUrl("media.m3u8");
+        YtDlpFake.Register(media, Success());
+
+        await WaitForState(client, Id(await Create(client,
+            new { mediaUrl = media, formatId = "0", title = "Odd headers", referrer, origin })), "Done");
+
+        AssertNoHeaders(YtDlpFake.Calls(media).Single());
+    }
+
+    [Fact]
+    public async Task Pausing_during_the_remux_keeps_the_finished_file_and_ends_done()
+    {
+        if (OperatingSystem.IsWindows()) return; // the slow ffmpeg below is a shell script
+        var root = Path.Combine(Path.GetTempPath(), "dm-tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var started = Path.Combine(root, "remux-started");
+        var slowFfmpeg = Path.Combine(root, "slow-ffmpeg");
+        File.WriteAllText(slowFfmpeg, $"#!/bin/sh\ntouch '{started}'\nexec sleep 60\n");
+        File.SetUnixFileMode(slowFfmpeg, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        try
+        {
+            using var app = new AppFactory(s => s["FfmpegPath"] = slowFfmpeg, rootDir: root);
+            using var client = app.CreateAuthedClient();
+            var media = YtDlpFake.UniqueUrl("stream.ts");
+            YtDlpFake.Register(media, Success("ts"));
+
+            var id = Id(await Create(client, MediaBody(media, "Remux paused")));
+            var deadline = DateTime.UtcNow.AddSeconds(30);
+            while (!File.Exists(started) && DateTime.UtcNow < deadline) await Task.Delay(30);
+            Assert.True(File.Exists(started), "remux never started");
+            // The file is complete: the remux stops, the Download ends Done ("ended before it could be paused").
+            Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsync($"/api/downloads/{id}/pause", null)).StatusCode);
+
+            var done = await WaitForState(client, id, "Done");
+            Assert.Equal(Path.Combine(app.DownloadFolder, "Remux paused.ts"), (string)done["filePath"]!);
+            Assert.Equal(["Remux paused.ts"], Directory.GetFiles(app.DownloadFolder).Select(Path.GetFileName));
+        }
+        finally
+        {
+            try { Directory.Delete(root, true); } catch { }
+        }
     }
 }

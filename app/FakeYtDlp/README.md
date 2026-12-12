@@ -99,7 +99,10 @@ switch). Merged partials are expected as `<stem>.fNNN.<ext>.part` (not checked).
 
 List Formats and Download may also carry, before `--`:
 
-    --referer <url> --user-agent <ua> --add-headers "Origin:<origin>" --cookies <netscape cookie file>
+    --referer <url> --user-agent <ua> --add-headers "Origin:<origin>" --plugin-dirs <dir> --cookies <netscape cookie file>
+
+`--plugin-dirs` comes only with `--cookies`: it loads the App's plugin that keeps the cookies on their exact host
+(the fake ignores it).
 
 The fake records each call's cookie file contents in `<dir>/<key(url)>.cookies.txt` (the App deletes the file once
 yt-dlp exits) → `YtDlpFake.CookieFiles(url)`. `FakeDownload.ContentFrom` copies a real file (e.g. an MPEG-TS) into

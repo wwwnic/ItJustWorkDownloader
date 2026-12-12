@@ -394,7 +394,13 @@ public sealed class DownloadScheduler(
         catch (Exception e)
         {
             if (e is not EngineException) log.LogError(e, "Download {Id} crashed", d.Id);
-            Finish(fetch, () => d.Fail(e.Message));
+            Finish(fetch, () =>
+            {
+                d.Fail(e.Message);
+                // A video's player cookies aren't kept for a Retry: the hosting site's link has usually expired, and a
+                // new click in the Extension sends fresh ones. (File Downloads keep theirs: Chrome handed them over.)
+                if (d.Kind == DownloadKind.Video) d.Cookies = null;
+            });
         }
     }
 
