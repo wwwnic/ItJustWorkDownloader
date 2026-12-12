@@ -3,8 +3,10 @@ using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
+using DownloadManager.App.Downloads;
 using DownloadManager.Tests.Support;
 using FakeYtDlp;
+using Microsoft.Extensions.DependencyInjection;
 using static DownloadManager.Tests.FileDownloadTests;
 
 namespace DownloadManager.Tests;
@@ -127,8 +129,19 @@ public class StreamTests
         Assert.InRange(duration, 7.5, 8.6);
     }
 
-    AppFactory NewApp(int streamConnections = 3) =>
-        new(s => { s["FfmpegPath"] = Ffmpeg; s["StreamConnections"] = streamConnections; });
+    /// <summary>An App whose finished streams' work files go as soon as no player reads them (<paramref name="keep"/>).</summary>
+    static AppFactory NewApp(int streamConnections = 3, TimeSpan? keep = null)
+    {
+        var app = new AppFactory(s => { s["FfmpegPath"] = Ffmpeg; s["StreamConnections"] = streamConnections; });
+        app.Services.GetRequiredService<DownloadScheduler>().PlaybackKeep = keep ?? TimeSpan.Zero;
+        return app;
+    }
+
+    static async Task WaitGone(string dir)
+    {
+        for (int i = 0; i < 100 && Directory.Exists(dir); i++) await Task.Delay(50);
+        Assert.False(Directory.Exists(dir), dir + " is still there");
+    }
 
     [Fact]
     public async Task Hls_stream_is_fetched_by_the_app_and_joined_into_an_mp4()
@@ -146,6 +159,7 @@ public class StreamTests
         var file = (string)done["filePath"]!;
         Assert.Equal(Path.Combine(app.DownloadFolder, "Hls video.mp4"), file);
         AssertPlays(file);
+        await WaitGone(Path.Combine(app.DownloadFolder, "Hls video.parts"));
         Assert.Equal(["Hls video.mp4"], Directory.GetFileSystemEntries(app.DownloadFolder).Select(Path.GetFileName));
         Assert.Empty(YtDlpFake.Calls(url)); // yt-dlp never downloaded it
         var resolve = Assert.Single(YtDlpFake.ResolveCalls(url));
@@ -258,7 +272,7 @@ public class StreamTests
         Assert.Equal(new FileInfo((string)done["filePath"]!).Length, (long)done["totalBytes"]!);
         Assert.NotEmpty(server.Requests("/v.mp4"));
         Assert.All(server.Requests("/a.m4a"), r => Assert.Equal(Ua, r.UserAgent));
-        Assert.False(Directory.Exists(Path.Combine(app.DownloadFolder, "Split.parts")));
+        await WaitGone(Path.Combine(app.DownloadFolder, "Split.parts"));
         Assert.Contains("/t0.mp4", (string)downloading["playUrl"]!); // picture track, with the sound beside it
     }
 

@@ -8,7 +8,8 @@ namespace DownloadManager.App.Engine;
 /// Fetches a Stream Download itself (instead of yt-dlp), so it fills in order from the Play Position like a player's
 /// buffer, with every connection asked for, and a player can read it while it downloads: plain files (Segments, as
 /// File Downloads), VOD HLS and DASH (Fragments, each saved as its own file). Picture and sound Tracks are fetched side
-/// by side, then joined with ffmpeg. Work files live in "stem.parts/" so a pause or restart continues where it was.
+/// by side, then joined with ffmpeg. Work files live in "stem.parts/" so a pause or restart continues where it was; the
+/// App deletes that folder once no player reads it any more (<see cref="Downloads.DownloadScheduler.PlaybackKeep"/>).
 /// </summary>
 public sealed class StreamEngine(FileEngine files, Func<string> ffmpeg, Func<string, CancellationToken, Task<string>> remux)
 {
@@ -36,7 +37,24 @@ public sealed class StreamEngine(FileEngine files, Func<string> ffmpeg, Func<str
                 job.Tracks.Add(plan.Tracks[i].Protocol == "http"
                     ? await PreparePlainAsync(job, i, ct)
                     : await PrepareFragmentsAsync(job, i, ct));
-            job.Publish();
+            job.Publish(); // a player can start now: the first Fragments below are the ones it asks for first
+            try
+            {
+                // The first missing Fragment of each Track proves the App can fetch them (else yt-dlp, which may know
+                // the site's tricks).
+                await Task.WhenAll(job.Tracks.Where(t => t.Queue is not null).Select(async t =>
+                {
+                    var first = Enumerable.Range(0, t.Pieces!.Count).FirstOrDefault(idx => !t.Queue!.IsDone(idx), -1);
+                    if (first < 0) return;
+                    await FetchFragmentAsync(job, t, first, ct);
+                    t.Queue!.Complete(first);
+                }));
+            }
+            catch
+            {
+                control.SetTracks([]);
+                throw;
+            }
             return job;
         }
         catch (Exception e) when (!ct.IsCancellationRequested && e is EngineException or StreamUnsupportedException
@@ -99,13 +117,6 @@ public sealed class StreamEngine(FileEngine files, Func<string> ffmpeg, Func<str
             t.DoneCount++;
         }
         t.MeterKey = job.Meter.AddTrack(t.Estimate(), t.DoneBytes);
-        // The first missing Fragment proves the App can fetch them (else yt-dlp, which may know the site's tricks).
-        var first = Enumerable.Range(0, pieces.Count).FirstOrDefault(idx => !t.Queue.IsDone(idx), -1);
-        if (first >= 0)
-        {
-            await FetchFragmentAsync(job, t, first, ct);
-            t.Queue.Complete(first);
-        }
         t.Playback = new FragmentTrack(track.Content, t.Queue, pieces.Select(p => p.Duration).ToList(),
             pieces.Select(p => p.Discontinuity).ToList(), t.InitPath, t.FragmentPath, init is not null);
         return t;
@@ -200,7 +211,9 @@ public sealed class StreamEngine(FileEngine files, Func<string> ffmpeg, Func<str
         finally { job.Meter.Report(force: true); }
 
         var final = await AssembleAsync(job, ct);
-        TryDeleteDir(PartsDir(job.Stem));
+        // The Fragments and Tracks stay while a player may still be reading them (the App deletes "stem.parts" later).
+        foreach (var joined in Directory.EnumerateFiles(PartsDir(job.Stem), "t*.joined.*"))
+            try { File.Delete(joined); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         return new DownloadOutcome(final);
     }
 

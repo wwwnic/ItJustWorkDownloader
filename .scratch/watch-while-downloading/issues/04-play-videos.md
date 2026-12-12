@@ -6,8 +6,8 @@ Spec: `.scratch/watch-while-downloading/spec.md`
 
 **Blocked by:** 02, 03
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] HLS (TS, fMP4, separate audio) plays in VLC while downloading, sound from the start
-- [ ] A jump moves the Fragment connections
-- [ ] Finished Downloads keep playing through the end; `.parts` cleaned up
+- [x] HLS (TS, fMP4, separate audio) plays in VLC while downloading, sound from the start
+- [x] A jump moves the Fragment connections
+- [x] Finished Downloads keep playing through the end; `.parts` cleaned up

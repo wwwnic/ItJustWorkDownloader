@@ -96,6 +96,7 @@ public static class PlaybackEndpoints
     {
         ctx.Response.Headers.CacheControl = "no-store";
         if (!KeyMatches(s, key, id) || s.Get(id) is null) { ctx.Response.StatusCode = 404; return; }
+        s.TouchPlayback(id); // a finished stream's work files stay while a player reads them
 
         if (rest == "file" || rest.StartsWith("file/", StringComparison.Ordinal))
         {
@@ -213,8 +214,10 @@ public static class PlaybackEndpoints
         }
     }
 
-    static bool StillServed(DownloadScheduler s, long id, PlaybackTrack track) =>
-        s.PlaybackOf(id) is { } p && (p.Tracks.Contains(track) || p.Download.State == DownloadState.Done);
+    /// <summary>True while what a player waits for can still arrive: the Download runs with this Track, or it is Done.</summary>
+    internal static bool StillServed(DownloadScheduler s, long id, PlaybackTrack track) =>
+        s.PlaybackOf(id) is { } p
+        && (p.Download.State == DownloadState.Done || (p.Download.State == DownloadState.Downloading && p.Tracks.Contains(track)));
 
     /// <summary>Opens a file that the engine keeps writing and later renames (all sharing allowed). Null if gone.</summary>
     internal static FileStream? OpenShared(string path)

@@ -154,6 +154,7 @@ public sealed class DownloadScheduler(
                 if (d is null) return null;
                 if (downloading.ContainsKey(id)) continue; // resumed and restarted in between: stop again
                 store.Delete(id);
+                retained.TryRemove(id, out _);
                 // Listed now, while the row's stem is still known; a new Download can't take this stem
                 // while these files exist (FileNames.FreeStem checks the disk).
                 files = !deleteFile ? []
@@ -289,10 +290,65 @@ public sealed class DownloadScheduler(
         return (Decorate(d, null), retained.TryGetValue(id, out var r) ? r.Tracks : []);
     }
 
-    /// <summary>Tracks of Downloads that ended while a player may still read them (see ticket 04), by id.</summary>
+    /// <summary>
+    /// Tracks of Downloads that stopped (Done or Paused) while a player may still read them, by id: a player that was
+    /// watching a stream keeps going to the end after it finishes. A Done stream's work files ("stem.parts") are
+    /// deleted once no player asked for them for <see cref="PlaybackKeep"/>.
+    /// </summary>
     readonly ConcurrentDictionary<long, Retained> retained = new();
 
-    sealed record Retained(IReadOnlyList<PlaybackTrack> Tracks);
+    sealed class Retained(IReadOnlyList<PlaybackTrack> tracks, string? partsDir)
+    {
+        public IReadOnlyList<PlaybackTrack> Tracks { get; } = tracks;
+        /// <summary>Work folder to delete when no player needs it any more (Done streams), else null.</summary>
+        public string? PartsDir { get; } = partsDir;
+        public long LastUsed = Environment.TickCount64;
+    }
+
+    /// <summary>How long a finished stream's work files stay after a player last read them.</summary>
+    public TimeSpan PlaybackKeep { get; set; } = TimeSpan.FromMinutes(1);
+
+    Timer? sweeper;
+
+    /// <summary>A player read Download <paramref name="id"/>'s Tracks: its work files stay a while longer.</summary>
+    public void TouchPlayback(long id)
+    {
+        if (retained.TryGetValue(id, out var r)) Interlocked.Exchange(ref r.LastUsed, Environment.TickCount64);
+    }
+
+    /// <summary>On Finish: keeps a stopped Download's Tracks readable (called under fetch.Gate).</summary>
+    void Retain(Fetch fetch)
+    {
+        var d = fetch.Live;
+        retained.TryRemove(d.Id, out _);
+        if (fetch.Control.Tracks is not { Count: > 0 } tracks) return;
+        if (d.State == DownloadState.Done)
+        {
+            if (d.Kind == DownloadKind.Video) retained[d.Id] = new Retained(tracks, StreamEngine.PartsDir(d.OutputStem));
+        }
+        else if (d.State == DownloadState.Paused) retained[d.Id] = new Retained(tracks, null);
+    }
+
+    /// <summary>Deletes the work files of finished streams that no player read for <see cref="PlaybackKeep"/>.</summary>
+    void Sweep()
+    {
+        var now = Environment.TickCount64;
+        foreach (var (id, r) in retained)
+        {
+            if (r.PartsDir is null || now - Interlocked.Read(ref r.LastUsed) < PlaybackKeep.TotalMilliseconds) continue;
+            if (!retained.TryRemove(KeyValuePair.Create(id, r))) continue;
+            DeletePartsDir(r.PartsDir);
+        }
+    }
+
+    void DeletePartsDir(string dir)
+    {
+        try { if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            log.LogWarning(e, "Could not delete {Folder}", dir);
+        }
+    }
 
     /// <summary>
     /// Sets (or clears, null) the Download's own connection count; a running Download uses it at once.
@@ -471,6 +527,7 @@ public sealed class DownloadScheduler(
     void Start(Download d)
     {
         var fetch = new Fetch(d, stopping.Token, settings);
+        retained.TryRemove(d.Id, out _); // its new run publishes new Tracks
         lock (fetch.Gate) // FetchAsync waits for Task to be set before it can finish
         {
             downloading[d.Id] = fetch;
@@ -554,6 +611,7 @@ public sealed class DownloadScheduler(
                 KeepBuffered(fetch);
                 fetch.Live.Connections = null;
                 apply();
+                Retain(fetch);
                 store.Update(fetch.Live);
                 Drop(fetch);
             }
@@ -580,13 +638,18 @@ public sealed class DownloadScheduler(
                 d.Pause();
                 store.Update(d);
             }
+            // Finished streams' work files left by an App stop (no player can be reading them now).
+            foreach (var d in store.All().Where(d => d is { State: DownloadState.Done, Kind: DownloadKind.Video }))
+                DeletePartsDir(StreamEngine.PartsDir(d.OutputStem));
         }
+        sweeper = new Timer(_ => Sweep(), null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
         return Task.CompletedTask;
     }
 
     public async Task StopAsync(CancellationToken ct)
     {
         lock (gate) stopping.Cancel(); // no fetch can start after this
+        sweeper?.Dispose();
         try { await Task.WhenAll(downloading.Values.Select(r => r.Task)).WaitAsync(ct); }
         catch (OperationCanceledException) { /* host gave up waiting */ }
     }
