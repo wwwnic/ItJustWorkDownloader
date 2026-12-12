@@ -66,7 +66,9 @@ public class DownloadTests
         Assert.Equal(4000, (long)done["downloadedBytes"]!);
         Assert.Equal(4000, (long)done["totalBytes"]!);
         Assert.Null(done["speedBytesPerSecond"]);
-        Assert.Equal("18", YtDlpFake.Calls(url).Single()[Array.IndexOf(YtDlpFake.Calls(url).Single(), "-f") + 1]);
+        var argv = YtDlpFake.Calls(url).Single();
+        Assert.Equal("18", argv[Array.IndexOf(argv, "-f") + 1]);
+        Assert.Equal("3", argv[Array.IndexOf(argv, "--concurrent-fragments") + 1]); // stream pieces fetched at once
     }
 
     [Fact]

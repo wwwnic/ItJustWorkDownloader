@@ -1,6 +1,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createBody, formatsOutcome, createOutcome, sizeText } from './picker.js';
+import { createBody, formatsOutcome, createOutcome, listText, sizeText } from './picker.js';
+
+test('the list names a media entry by its page title, with the file name as detail', () => {
+  const video = { mediaUrl: 'https://cdn.example/master.m3u8', kind: 'hls', label: 'master.m3u8', pageTitle: ' My film ' };
+  assert.deepEqual(listText(video), { name: 'My film', detail: 'Stream · master.m3u8' });
+  assert.deepEqual(listText({ ...video, kind: 'mkv', label: 'a.mkv' }), { name: 'My film', detail: 'File · a.mkv' });
+  assert.equal(listText({ ...video, pageTitle: '' }).name, 'master.m3u8');
+});
+
+test('the list names the page entry by its label', () => {
+  assert.deepEqual(listText({ mediaUrl: null, kind: 'page', label: 'My film' }), { name: 'My film', detail: 'From the page address' });
+});
 
 test('approximate size: human text, empty when unknown', () => {
   assert.equal(sizeText(null), '');

@@ -1,6 +1,6 @@
 import { HEALTH_TEXT } from './health.js';
 import { listFormats, createDownload } from './api.js';
-import { formatsOutcome, createOutcome, createBody, sizeText } from './picker.js';
+import { formatsOutcome, createOutcome, createBody, listText, sizeText } from './picker.js';
 import { CAPTURE_DEFAULT, cookieHeader } from './capture.js';
 import { playerHeaders } from './player.js';
 
@@ -106,15 +106,19 @@ function renderVideos(videos) {
   list.replaceChildren();
   document.getElementById('empty').hidden = videos.length > 0;
   for (const video of videos) {
+    const { name, detail } = listText(video);
     const li = document.createElement('li');
-    li.title = video.mediaUrl ?? video.pageUrl;
+    li.title = `${name}\n${video.mediaUrl ?? video.pageUrl}`;
     const kind = document.createElement('span');
     kind.className = 'kind';
     kind.textContent = KIND_TEXT[video.kind] ?? video.kind;
-    const label = document.createElement('span');
-    label.className = 'label';
-    label.textContent = video.label;
-    li.append(kind, label);
+    const text = el(
+      'div',
+      { className: 'video-text' },
+      el('div', { className: 'name', textContent: name }),
+      el('div', { className: 'detail muted', textContent: detail }),
+    );
+    li.append(kind, text);
     li.addEventListener('click', () => onDetectedVideoClick(video));
     list.append(li);
   }

@@ -14,6 +14,18 @@ function failure(r) {
 }
 
 /**
+ * What the popup's list shows for a Detected Video: the page's title, as the picker will (media file names are
+ * often just "master.m3u8"), with the file name below to tell several videos of one page apart.
+ * @param {{mediaUrl: string|null, kind: string, label: string, pageTitle?: string}} video
+ * @returns {{name: string, detail: string}}
+ */
+export function listText(video) {
+  if (!video.mediaUrl) return { name: video.label, detail: 'From the page address' };
+  const what = video.kind === 'hls' || video.kind === 'dash' ? 'Stream' : 'File';
+  return { name: video.pageTitle?.trim() || video.label, detail: `${what} · ${video.label}` };
+}
+
+/**
  * List Formats response → { kind: 'formats', listed } | { kind: 'not-supported', message } | { kind: 'error', message }.
  * When the Formats came from the media URL, yt-dlp's title is only the file name ("index" for most HLS
  * playlists), so the page's title is used instead when the tab has one.

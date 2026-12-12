@@ -26,10 +26,17 @@ public sealed partial class YtDlpEngine
     /// </summary>
     internal const string ExtractedAudioFormatId = "dm:extract-audio";
 
+    /// <summary>
+    /// Pieces of an HLS / DASH stream fetched at the same time: servers often limit each connection's speed.
+    /// Kept low so hosting sites don't refuse us. No effect on a video that is one plain file.
+    /// </summary>
+    internal const int ConcurrentFragments = 3;
+
     /// <summary>Args for one Download into OutputPathWithoutExtension + ".<ext>".</summary>
     internal IReadOnlyList<string> DownloadArgs(DownloadRequest r, IReadOnlyList<string>? headerArgs = null) =>
     [
         "--newline", "--no-playlist", "--no-warnings", "--continue",
+        "--concurrent-fragments", ConcurrentFragments.ToString(CultureInfo.InvariantCulture),
         "--progress", "--progress-template", ProgressTemplate,
         "--print", "after_move:" + FilePrefix + "%(filepath)s",
         "--ffmpeg-location", Ffmpeg,

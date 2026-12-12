@@ -153,7 +153,7 @@ sealed class Cli
     static readonly HashSet<string> WithValue = new(StringComparer.Ordinal)
     {
         "-o", "--output", "-f", "--format", "--progress-template", "--print", "-O",
-        "--ffmpeg-location", "-P", "--paths", "--encoding",
+        "--ffmpeg-location", "-P", "--paths", "--encoding", "-N", "--concurrent-fragments",
         "--referer", "--user-agent", "--add-headers", "--cookies", "--plugin-dirs",
     };
     static readonly HashSet<string> Stages = new(StringComparer.Ordinal)

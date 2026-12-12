@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { pageChanged, titleChanged, tabUpdated, videoDetected, tabClosed, videosFor } from './tabs.js';
+import { pageChanged, pageLoaded, titleChanged, tabUpdated, videoDetected, tabClosed, videosFor } from './tabs.js';
 
 const TAB = 7;
 
@@ -76,6 +76,45 @@ test('a same-URL navigation event (hash change, duplicate event) keeps the list'
   s = pageChanged(s, TAB, { url: 'https://example.com/1#comments' });
   assert.equal(videosFor(s, TAB).length, 2);
   assert.equal(videosFor(s, TAB)[0].label, 'One');
+});
+
+const watching = () =>
+  videoDetected(pageLoaded({}, TAB, { url: 'https://example.com/watch?v=1' }), TAB, { url: 'https://cdn.example.com/1.m3u8', kind: 'hls' });
+
+test('a query change without loading a page keeps the Detected Videos, with the page they were spotted on', () => {
+  let s = titleChanged(watching(), TAB, 'One');
+  s = pageChanged(s, TAB, { url: 'https://example.com/watch?v=2' }); // history API
+  s = tabUpdated(s, TAB, { url: 'https://example.com/watch?v=2' }, { url: 'https://example.com/watch?v=2', title: 'One' });
+  s = titleChanged(s, TAB, 'Two');
+  s = videoDetected(s, TAB, { url: 'https://cdn.example.com/2.m3u8', kind: 'hls' });
+  assert.deepEqual(videosFor(s, TAB).map((v) => [v.label, v.pageUrl, v.pageTitle]), [
+    ['Two', 'https://example.com/watch?v=2', 'Two'],
+    ['1.m3u8', 'https://example.com/watch?v=1', 'One'],
+    ['2.m3u8', 'https://example.com/watch?v=2', 'Two'],
+  ]);
+});
+
+test('loading a page with another query clears the Detected Videos, whichever event comes first', () => {
+  const url = 'https://example.com/watch?v=2';
+  const updated = (s) => tabUpdated(s, TAB, { url }, { url, title: 'Two' });
+  const loaded = (s) => pageLoaded(s, TAB, { url });
+  assert.deepEqual(videosFor(loaded(updated(watching())), TAB).map((v) => v.label), ['Two']);
+  assert.deepEqual(videosFor(updated(loaded(watching())), TAB).map((v) => v.label), ['Two']);
+});
+
+test('reloading the same page keeps the list', () => {
+  assert.equal(videosFor(pageLoaded(watching(), TAB, { url: 'https://example.com/watch?v=1' }), TAB).length, 2);
+});
+
+test('a full list makes room for new videos by dropping those from before the query change', () => {
+  let s = watching();
+  for (let i = 0; i < 80; i++) s = videoDetected(s, TAB, { url: `https://cdn.example.com/${i}.mp4`, kind: 'mp4' });
+  s = pageChanged(s, TAB, { url: 'https://example.com/watch?v=2' });
+  s = videoDetected(s, TAB, { url: 'https://cdn.example.com/new.m3u8', kind: 'hls' });
+  const labels = videosFor(s, TAB).map((v) => v.label);
+  assert.equal(labels.length, 50);
+  assert.equal(labels.at(-1), 'new.m3u8');
+  assert.ok(!labels.includes('1.m3u8'));
 });
 
 test('tabs are kept apart', () => {

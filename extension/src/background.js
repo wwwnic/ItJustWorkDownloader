@@ -3,7 +3,7 @@
 // All listeners are registered synchronously at top level (MV3 requirement).
 
 import { detectedVideoKind } from './detection.js';
-import { pageChanged, tabUpdated, videoDetected, tabClosed, videosFor } from './tabs.js';
+import { pageChanged, pageLoaded, tabUpdated, videoDetected, tabClosed, videosFor } from './tabs.js';
 import { badgeFor } from './health.js';
 import { noteSentHeaders, sentHeadersFor } from './player.js';
 import { checkHealth, createFileDownload, getSettings } from './api.js';
@@ -105,12 +105,12 @@ chrome.runtime.onStartup.addListener(() => {
 
 // ---- navigation: a new page resets the tab's Detected Videos ----
 
-function onNavigated({ tabId, frameId, url }) {
+const onNavigated = (change) => ({ tabId, frameId, url }) => {
   if (frameId !== 0 || tabId < 0) return;
-  changeTab(tabId, (s) => pageChanged(s, tabId, { url }));
-}
-chrome.webNavigation.onCommitted.addListener(onNavigated);
-chrome.webNavigation.onHistoryStateUpdated.addListener(onNavigated); // SPA (YouTube)
+  changeTab(tabId, (s) => change(s, tabId, { url }));
+};
+chrome.webNavigation.onCommitted.addListener(onNavigated(pageLoaded));
+chrome.webNavigation.onHistoryStateUpdated.addListener(onNavigated(pageChanged)); // SPA (YouTube)
 
 chrome.tabs.onUpdated.addListener((tabId, info, tab) => {
   // A new URL resets the tab (also error pages, which fire no onCommitted); a new title relabels it.
@@ -144,7 +144,11 @@ chrome.webRequest.onSendHeaders.addListener(
 chrome.webRequest.onResponseStarted.addListener(
   (details) => {
     if (details.tabId < 0) return;
-    const kind = detectedVideoKind({ url: details.url, contentType: headerValue(details.responseHeaders, 'content-type') });
+    const kind = detectedVideoKind({
+      url: details.url,
+      contentType: headerValue(details.responseHeaders, 'content-type'),
+      disposition: headerValue(details.responseHeaders, 'content-disposition'),
+    });
     if (!kind) return;
     const { tabId } = details;
     const { referrer, origin } = sentHeadersFor(sentHeaders, details);
