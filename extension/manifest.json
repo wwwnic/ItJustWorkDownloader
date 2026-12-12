@@ -6,6 +6,12 @@
   "icons": { "128": "icons/icon128.png" },
   "background": { "service_worker": "src/background.js", "type": "module" },
   "action": { "default_popup": "src/popup.html", "default_title": "Download Manager" },
+  "commands": {
+    "open-download-list": {
+      "suggested_key": { "default": "Alt+Shift+L" },
+      "description": "Open the download list"
+    }
+  },
   "options_ui": { "page": "src/options.html", "open_in_tab": true },
   "permissions": ["webRequest", "webNavigation", "tabs", "storage", "alarms", "downloads", "cookies", "notifications"],
   "host_permissions": ["<all_urls>"]

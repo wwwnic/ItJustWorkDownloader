@@ -49,13 +49,18 @@ public static class WebPage
     /// The token-bearing page is only for a browser tab opened on the App itself.
     /// Host must be loopback (blocks DNS rebinding); a fetch from any other page (e.g. the
     /// Extension, which CORS lets through) is refused via Sec-Fetch-Site / Origin.
+    /// A top-level navigation started elsewhere is allowed: the Extension's "Open download list"
+    /// opens the tab through Chrome's tabs API, which Chrome reports as cross-site. The page then
+    /// loads in its own tab and the page that started the navigation can't read it; frames
+    /// (Sec-Fetch-Dest iframe) and fetches stay refused.
     /// </summary>
     static bool IsOwnPageRequest(HttpRequest req)
     {
         if (req.Host.Host is not ("127.0.0.1" or "localhost" or "[::1]")) return false;
 
         var site = req.Headers["Sec-Fetch-Site"].ToString();
-        if (site.Length > 0 && site is not ("none" or "same-origin")) return false;
+        var topLevelNavigation = req.Headers["Sec-Fetch-Mode"] == "navigate" && req.Headers["Sec-Fetch-Dest"] == "document";
+        if (site.Length > 0 && site is not ("none" or "same-origin") && !topLevelNavigation) return false;
 
         var origin = req.Headers.Origin.ToString();
         if (origin.Length > 0 && origin != $"{req.Scheme}://{req.Host}") return false;

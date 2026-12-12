@@ -7,6 +7,7 @@ import { pageChanged, pageLoaded, tabUpdated, videoDetected, tabClosed, videosFo
 import { badgeFor } from './health.js';
 import { noteSentHeaders, sentHeadersFor } from './player.js';
 import { checkHealth, createFileDownload, getSettings } from './api.js';
+import { openList, OFFLINE_TEXT } from './applist.js';
 import { shouldCapture, fileBody, captureOutcome, capturedMessage, notePost, wasPosted, CAPTURE_DEFAULT } from './capture.js';
 
 const HEALTH_ALARM = 'health';
@@ -246,9 +247,21 @@ function notify(id, title, message) {
 
 chrome.notifications.onClicked.addListener(async (id) => {
   if (!id.startsWith(NOTIFICATION_PREFIX)) return;
-  const { port } = await getSettings();
-  await chrome.tabs.create({ url: `http://127.0.0.1:${port}/` });
   chrome.notifications.clear(id);
+  await showList();
+});
+
+// ---- download list: keyboard shortcut (manifest "commands") ----
+
+/** Bring the App's page forward (or open it); a notification says so when the App isn't running. */
+async function showList() {
+  const { port } = await getSettings();
+  const win = await chrome.windows.getLastFocused().catch(() => null);
+  if ((await openList({ port, windowId: win?.id })) === 'offline') notify(`list-offline-${Date.now()}`, 'Download list', OFFLINE_TEXT);
+}
+
+chrome.commands.onCommand.addListener((command) => {
+  if (command === 'open-download-list') showList().catch((e) => console.error('could not open the download list', e));
 });
 
 ensureAlarm();

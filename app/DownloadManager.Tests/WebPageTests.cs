@@ -82,6 +82,63 @@ public class WebPageTests
         Assert.Contains(app.Token, await response.Content.ReadAsStringAsync());
     }
 
+    // The Extension's "Open download list" opens a tab with chrome.tabs.create: Chrome sends Sec-Fetch-Site cross-site.
+    [Theory]
+    [InlineData("cross-site")]
+    [InlineData("same-site")]
+    public async Task Page_opened_in_its_own_tab_from_elsewhere_gets_token(string secFetchSite)
+    {
+        using var app = AppWithBuiltPage();
+        using var client = app.CreateClient();
+        var request = new HttpRequestMessage(HttpMethod.Get, "/");
+        request.Headers.Add("Sec-Fetch-Site", secFetchSite);
+        request.Headers.Add("Sec-Fetch-Mode", "navigate");
+        request.Headers.Add("Sec-Fetch-Dest", "document");
+
+        var response = await client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains(app.Token, await response.Content.ReadAsStringAsync());
+    }
+
+    // Framed by another site, or fetched (cors / no-cors) by it: still refused.
+    [Theory]
+    [InlineData("navigate", "iframe")]
+    [InlineData("navigate", "frame")]
+    [InlineData("cors", "empty")]
+    [InlineData("no-cors", "empty")]
+    [InlineData("navigate", "")]
+    public async Task Page_framed_or_fetched_by_another_site_is_403_without_token(string mode, string dest)
+    {
+        using var app = AppWithBuiltPage();
+        using var client = app.CreateClient();
+        var request = new HttpRequestMessage(HttpMethod.Get, "/");
+        request.Headers.Add("Sec-Fetch-Site", "cross-site");
+        request.Headers.Add("Sec-Fetch-Mode", mode);
+        if (dest.Length > 0) request.Headers.Add("Sec-Fetch-Dest", dest);
+
+        var response = await client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.DoesNotContain(app.Token, await response.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task Page_navigated_to_from_another_origin_is_still_403_under_foreign_host()
+    {
+        using var app = AppWithBuiltPage();
+        using var client = app.CreateClient();
+        var request = new HttpRequestMessage(HttpMethod.Get, "/");
+        request.Headers.Host = "evil.example";
+        request.Headers.Add("Sec-Fetch-Site", "cross-site");
+        request.Headers.Add("Sec-Fetch-Mode", "navigate");
+        request.Headers.Add("Sec-Fetch-Dest", "document");
+
+        var response = await client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
     [Fact]
     public async Task Page_not_built_is_404_with_build_hint()
     {

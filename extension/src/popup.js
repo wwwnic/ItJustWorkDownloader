@@ -1,5 +1,6 @@
 import { HEALTH_TEXT } from './health.js';
-import { listFormats, createDownload, playDownload } from './api.js';
+import { listFormats, createDownload, playDownload, getSettings } from './api.js';
+import { openList, OFFLINE_TEXT } from './applist.js';
 import { formatsOutcome, createOutcome, playOutcome, createBody, listText, sizeText } from './picker.js';
 import { CAPTURE_DEFAULT, cookieHeader } from './capture.js';
 import { playerHeaders } from './player.js';
@@ -170,6 +171,28 @@ function renderVideos(videos) {
     list.append(li);
   }
 }
+
+// "Open download list": brings the App's page forward (or opens it); says so when the App isn't running.
+const openListButton = document.getElementById('open-list');
+chrome.commands
+  .getAll()
+  .then((cmds) => {
+    const key = cmds.find((c) => c.name === 'open-download-list')?.shortcut;
+    if (key) openListButton.title = `Shortcut: ${key}`;
+  })
+  .catch(() => {});
+openListButton.addEventListener('click', async () => {
+  openListButton.disabled = true;
+  const { port } = await getSettings();
+  const { id: windowId } = await chrome.windows.getCurrent();
+  const out = await openList({ port, windowId });
+  if (out !== 'offline') return window.close();
+  openListButton.disabled = false;
+  const status = document.getElementById('status');
+  status.hidden = false;
+  status.className = 'status offline';
+  status.textContent = OFFLINE_TEXT;
+});
 
 document.getElementById('open-settings').addEventListener('click', (e) => {
   e.preventDefault();
