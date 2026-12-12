@@ -1,0 +1,100 @@
+using DownloadManager.Tests.Support;
+using static DownloadManager.Tests.FileDownloadTests;
+
+namespace DownloadManager.Tests;
+
+/// <summary>File Downloads split into Segments over several connections (file-downloads 02).</summary>
+public class SegmentTests
+{
+    const int MiB = 1024 * 1024;
+
+    /// <summary>Body range requests (not the first-byte probe) as (from, to).</summary>
+    internal static List<(long From, long To)> BodyRanges(IEnumerable<SeenRequest> requests) =>
+        requests.Where(r => r.Range is { } x && x != "bytes=0-0")
+            .Select(r =>
+            {
+                var p = r.Range!["bytes=".Length..].Split('-');
+                return (long.Parse(p[0]), long.Parse(p[1]));
+            }).ToList();
+
+    [Fact]
+    public async Task Range_support_splits_into_eight_segments_fetched_at_once()
+    {
+        await using var server = new FileServer();
+        var content = FileServer.RandomBytes(8 * MiB + 12345);
+        var file = new ServedFile { Content = content, BytesPerSecond = MiB };
+        var url = server.Serve("/big.iso", file);
+        using var app = new AppFactory();
+        using var client = app.CreateAuthedClient();
+
+        var id = Id(await CreateFile(client, url));
+        var running = await WaitFor(client, id, d => (long)d["downloadedBytes"]! > 0 && d["speedBytesPerSecond"] is not null, "showed speed");
+        Assert.Equal("8 connections", (string)running["formatLabel"]!);
+        Assert.InRange((double)running["progressPercent"]!, 0.0, 99.9);
+        Assert.Equal(content.Length, (long)running["totalBytes"]!);
+
+        var done = await WaitSettled(client, id);
+        Assert.Equal("Done", State(done));
+        Assert.Equal(content, await File.ReadAllBytesAsync((string)done["filePath"]!));
+        Assert.Equal(8, server.MaxInFlight("/big.iso"));
+        var ranges = BodyRanges(server.Requests("/big.iso")).OrderBy(r => r.From).ToList();
+        Assert.Equal(8, ranges.Count);
+        Assert.Equal(0, ranges[0].From);
+        Assert.Equal(content.Length - 1, ranges[^1].To);
+        for (int i = 1; i < ranges.Count; i++) Assert.Equal(ranges[i - 1].To + 1, ranges[i].From); // no gap, no overlap
+        Assert.Empty(Directory.GetFiles(app.DownloadFolder, "*.part*"));
+    }
+
+    [Theory]
+    [InlineData(100_000, 1)]
+    [InlineData(MiB, 1)]
+    [InlineData(MiB + 1, 2)]
+    [InlineData(5 * MiB / 2, 3)]
+    [InlineData(20 * MiB, 8)]
+    public async Task Small_files_get_fewer_segments_of_at_least_one_MiB(int size, int segments)
+    {
+        await using var server = new FileServer();
+        var content = FileServer.RandomBytes(size);
+        var url = server.Serve("/f.bin", new ServedFile { Content = content });
+        using var app = new AppFactory();
+        using var client = app.CreateAuthedClient();
+
+        var done = await WaitSettled(client, Id(await CreateFile(client, url)));
+
+        Assert.Equal("Done", State(done));
+        Assert.Equal(content, await File.ReadAllBytesAsync((string)done["filePath"]!));
+        Assert.Equal(segments, BodyRanges(server.Requests("/f.bin")).Count);
+        Assert.Equal(segments == 1 ? "1 connection" : $"{segments} connections", (string)done["formatLabel"]!);
+    }
+
+    [Fact]
+    public async Task No_range_support_uses_one_connection()
+    {
+        await using var server = new FileServer();
+        var content = FileServer.RandomBytes(4 * MiB);
+        var url = server.Serve("/f.bin", new ServedFile { Content = content, AcceptRanges = false, BytesPerSecond = 8 * MiB });
+        using var app = new AppFactory();
+        using var client = app.CreateAuthedClient();
+
+        var done = await WaitSettled(client, Id(await CreateFile(client, url)));
+
+        Assert.Equal("Done", State(done));
+        Assert.Equal(content, await File.ReadAllBytesAsync((string)done["filePath"]!));
+        Assert.Equal(1, server.MaxInFlight("/f.bin"));
+        Assert.Equal("1 connection", (string)done["formatLabel"]!);
+    }
+
+    [Fact]
+    public async Task Server_not_sending_the_asked_range_fails_with_a_clear_message()
+    {
+        await using var server = new FileServer();
+        var url = server.Serve("/liar.bin", new ServedFile { Content = FileServer.RandomBytes(3 * MiB), RangeOnlyForProbe = true });
+        using var app = new AppFactory();
+        using var client = app.CreateAuthedClient();
+
+        var failed = await WaitSettled(client, Id(await CreateFile(client, url)));
+
+        Assert.Equal("Failed", State(failed));
+        Assert.Contains("part of the file", (string)failed["errorMessage"]!);
+    }
+}

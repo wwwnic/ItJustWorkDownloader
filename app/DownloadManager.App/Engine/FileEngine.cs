@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Text.Json;
+using Microsoft.Win32.SafeHandles;
 
 namespace DownloadManager.App.Engine;
 
@@ -12,6 +14,14 @@ public sealed class FileEngine : IFileEngine, IDisposable
 {
     public static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(15);
     const int MaxRedirects = 10;
+    /// <summary>Most Segments (connections) per File Download.</summary>
+    public const int MaxSegments = 8;
+    /// <summary>Smallest Segment: smaller files get fewer Segments.</summary>
+    public const long MinSegmentBytes = 1024 * 1024;
+    /// <summary>Retries of one Segment (network error, 5xx, dropped connection) before the File Download fails.</summary>
+    const int SegmentRetries = 3;
+    static readonly TimeSpan IdleTimeout = TimeSpan.FromSeconds(30);
+    static readonly TimeSpan SaveInterval = TimeSpan.FromSeconds(1);
     const int BufferSize = 64 * 1024;
     static readonly TimeSpan ReportInterval = TimeSpan.FromMilliseconds(250);
 
@@ -75,10 +85,18 @@ public sealed class FileEngine : IFileEngine, IDisposable
         IProgress<DownloadProgress> progress, CancellationToken ct = default)
     {
         var part = PartPath(targetPath);
+        var ctrl = ControlPath(targetPath);
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(targetPath))!);
+        var probe = await ProbeAsync(request, ct);
         try
         {
-            await RunSingleAsync(request, part, progress, ct);
+            if (probe is { AcceptsRanges: true, Size: > 0 })
+                await RunSegmentedAsync(request, probe, part, ctrl, progress, ct);
+            else
+            {
+                File.Delete(ctrl);
+                await RunSingleAsync(request, part, progress, ct);
+            }
         }
         catch (HttpRequestException e)
         {
@@ -89,6 +107,7 @@ public sealed class FileEngine : IFileEngine, IDisposable
             throw new EngineException($"The connection broke: {e.Message}", e);
         }
         File.Move(part, targetPath);
+        File.Delete(ctrl);
         return new DownloadOutcome(targetPath);
     }
 
@@ -96,7 +115,11 @@ public sealed class FileEngine : IFileEngine, IDisposable
     public static string PartPath(string targetPath) => targetPath + ".part";
 
     /// <summary>Every file a File Download may leave beside its target (for delete).</summary>
-    public static IReadOnlyList<string> WorkFiles(string targetPath) => [PartPath(targetPath)];
+    public static IReadOnlyList<string> WorkFiles(string targetPath) =>
+        [PartPath(targetPath), ControlPath(targetPath), ControlPath(targetPath) + ".tmp"];
+
+    /// <summary>Segment progress of a File Download, beside its partial file.</summary>
+    static string ControlPath(string targetPath) => PartPath(targetPath) + ".ctrl";
 
     /// <summary>One connection, from the start (no range support, unknown size, or a resume we can't trust).</summary>
     async Task RunSingleAsync(FileRequest request, string part, IProgress<DownloadProgress> progress, CancellationToken ct)
@@ -111,7 +134,7 @@ public sealed class FileEngine : IFileEngine, IDisposable
         {
             var buffer = new byte[BufferSize];
             int n;
-            while ((n = await body.ReadAsync(buffer, ct)) > 0)
+            while ((n = await ReadAsync(body, buffer, ct)) > 0)
             {
                 await file.WriteAsync(buffer.AsMemory(0, n), ct);
                 meter.Add(n);
@@ -120,6 +143,190 @@ public sealed class FileEngine : IFileEngine, IDisposable
         if (total is { } t && meter.Done != t)
             throw new EngineException($"The connection closed early ({meter.Done} of {t} bytes)");
         meter.Report(force: true);
+    }
+
+    // ---- Segments ----
+
+    /// <summary>One byte range [Start, End] and how many of its bytes are on disk. Mutated under the run's lock.</summary>
+    sealed class Segment
+    {
+        public long Start { get; set; }
+        public long End { get; set; }
+        public long Done { get; set; }
+        public long Length => End - Start + 1;
+    }
+
+    /// <summary>What a later run needs to continue: which file (size + validators) and each Segment's progress.</summary>
+    sealed class Control
+    {
+        public string Url { get; set; } = "";
+        public long Size { get; set; }
+        public string? ETag { get; set; }
+        public string? LastModified { get; set; }
+        public List<Segment> Segments { get; set; } = [];
+    }
+
+    static List<Segment> Plan(long size)
+    {
+        var count = (int)Math.Clamp((size + MinSegmentBytes - 1) / MinSegmentBytes, 1, MaxSegments);
+        var length = size / count;
+        return Enumerable.Range(0, count)
+            .Select(i => new Segment { Start = i * length, End = i == count - 1 ? size - 1 : (i + 1) * length - 1 })
+            .ToList();
+    }
+
+    /// <summary>The saved Control if it describes this same file and its partial file is there; else null (start over).</summary>
+    static Control? LoadControl(string ctrl, string part, FileProbe probe)
+    {
+        try
+        {
+            if (!File.Exists(ctrl) || !File.Exists(part)) return null;
+            var c = JsonSerializer.Deserialize<Control>(File.ReadAllText(ctrl));
+            if (c is null || c.Size != probe.Size || c.ETag != probe.ETag || c.LastModified != probe.LastModified) return null;
+            if (new FileInfo(part).Length != c.Size || c.Segments.Count == 0) return null;
+            if (c.Segments.Any(s => s.Done < 0 || s.Done > s.Length)) return null;
+            return c;
+        }
+        catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    static void SaveControl(string ctrl, Control c, Lock gate)
+    {
+        string json;
+        lock (gate) json = JsonSerializer.Serialize(c);
+        var tmp = ctrl + ".tmp";
+        File.WriteAllText(tmp, json);
+        File.Move(tmp, ctrl, overwrite: true);
+    }
+
+    /// <summary>
+    /// Range support + size: one connection per unfinished Segment, each writing at its own offset of the
+    /// preallocated partial file. Continues the saved Segments when the file is unchanged on the server.
+    /// </summary>
+    async Task RunSegmentedAsync(FileRequest request, FileProbe probe, string part, string ctrl,
+        IProgress<DownloadProgress> progress, CancellationToken ct)
+    {
+        var size = probe.Size!.Value;
+        var control = LoadControl(ctrl, part, probe);
+        var fresh = control is null;
+        control ??= new Control
+        {
+            Url = request.Url, Size = size, ETag = probe.ETag, LastModified = probe.LastModified, Segments = Plan(size),
+        };
+        var gate = new Lock();
+        var meter = new Meter(size, control.Segments.Count, progress, control.Segments.Sum(s => s.Done));
+        meter.Report(force: true);
+
+        using (var handle = File.OpenHandle(part, fresh ? FileMode.Create : FileMode.Open, FileAccess.ReadWrite,
+                   FileShare.Read, FileOptions.Asynchronous))
+        {
+            if (fresh) RandomAccess.SetLength(handle, size);
+            SaveControl(ctrl, control, gate);
+
+            using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            var workers = control.Segments.Where(s => s.Done < s.Length)
+                .Select(s => Task.Run(() => FetchSegmentAsync(request, s, handle, gate, meter, stop.Token))).ToList();
+            var saver = Task.Run(async () =>
+            {
+                try
+                {
+                    while (true)
+                    {
+                        await Task.Delay(SaveInterval, stop.Token);
+                        SaveControl(ctrl, control, gate);
+                    }
+                }
+                catch (OperationCanceledException) { }
+            });
+
+            Exception? failure = null;
+            foreach (var w in workers)
+            {
+                try { await w; }
+                catch (Exception e)
+                {
+                    // First real failure wins; our own cancel of the others is not one.
+                    if (failure is null || (failure is OperationCanceledException && e is not OperationCanceledException))
+                        failure = e;
+                    stop.Cancel();
+                }
+            }
+            stop.Cancel();
+            await saver;
+            SaveControl(ctrl, control, gate);
+            meter.Report(force: true); // the Download's bytes match what is saved, also when paused or failed
+            if (failure is not null)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (failure is OperationCanceledException) throw new EngineException("The download stopped unexpectedly", failure);
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+            }
+            RandomAccess.FlushToDisk(handle);
+        }
+        meter.Report(force: true);
+    }
+
+    /// <summary>Fetches the rest of one Segment, retrying network errors, 5xx and dropped connections a few times.</summary>
+    async Task FetchSegmentAsync(FileRequest request, Segment segment, SafeFileHandle handle, Lock gate, Meter meter,
+        CancellationToken ct)
+    {
+        var buffer = new byte[BufferSize];
+        var failures = 0;
+        while (true)
+        {
+            long from, to;
+            lock (gate) (from, to) = (segment.Start + segment.Done, segment.End);
+            if (from > to) return;
+            try
+            {
+                using var response = await SendAsync(request, (from, to), ct);
+                if ((int)response.StatusCode >= 500) throw new TransientException($"The server answered {(int)response.StatusCode} {response.ReasonPhrase}");
+                EnsureSuccess(response);
+                if (response.StatusCode != HttpStatusCode.PartialContent || response.Content.Headers.ContentRange?.From != from)
+                    throw new EngineException("The server did not send the part of the file that was asked for");
+                await using var body = await response.Content.ReadAsStreamAsync(ct);
+                int n;
+                while (true)
+                {
+                    lock (gate) if (segment.Start + segment.Done > segment.End) break;
+                    n = await ReadAsync(body, buffer, ct);
+                    if (n == 0) break;
+                    long offset, room;
+                    lock (gate) (offset, room) = (segment.Start + segment.Done, segment.End - (segment.Start + segment.Done) + 1);
+                    var take = (int)Math.Min(n, room);
+                    await RandomAccess.WriteAsync(handle, buffer.AsMemory(0, take), offset, ct);
+                    lock (gate) segment.Done += take;
+                    meter.Add(take);
+                    failures = 0;
+                }
+                lock (gate) if (segment.Start + segment.Done <= segment.End) throw new TransientException("The connection closed early");
+                return;
+            }
+            catch (Exception e) when (!ct.IsCancellationRequested && e is TransientException or HttpRequestException or IOException)
+            {
+                if (++failures > SegmentRetries)
+                    throw new EngineException(e is HttpRequestException h ? NetworkMessage(h) : e.Message, e);
+                await Task.Delay(TimeSpan.FromMilliseconds(250 * (1 << failures)), ct);
+            }
+        }
+    }
+
+    /// <summary>A Segment error worth retrying.</summary>
+    sealed class TransientException(string message) : Exception(message);
+
+    /// <summary>Read that fails (IOException) when the server sends nothing for <see cref="IdleTimeout"/>.</summary>
+    static async Task<int> ReadAsync(Stream body, byte[] buffer, CancellationToken ct)
+    {
+        using var idle = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        idle.CancelAfter(IdleTimeout);
+        try { return await body.ReadAsync(buffer, idle.Token); }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            throw new IOException("The server stopped sending data");
+        }
     }
 
     /// <summary>

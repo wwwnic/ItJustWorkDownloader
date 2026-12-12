@@ -77,7 +77,8 @@ public sealed class FileServer : IAsyncDisposable
         var content = file.Content;
         long from = 0, to = content.Length - 1;
         var partial = false;
-        if (file.AcceptRanges && req.Range is { } range && TryParseRange(range, content.Length, out var f, out var t))
+        if (file.AcceptRanges && req.Range is { } range && (!file.RangeOnlyForProbe || range == "bytes=0-0")
+            && TryParseRange(range, content.Length, out var f, out var t))
         {
             if (f >= content.Length)
             {
@@ -98,7 +99,7 @@ public sealed class FileServer : IAsyncDisposable
         var length = to - from + 1;
         if (!file.HideLength) ctx.Response.ContentLength = length;
 
-        file.Enter();
+        var killed = file.Enter();
         try
         {
             var sent = 0L;
@@ -106,6 +107,7 @@ public sealed class FileServer : IAsyncDisposable
             var cutAt = file.CutAfter(req);
             while (sent < length)
             {
+                if (killed.IsCancellationRequested) { ctx.Abort(); return; }
                 var n = (int)Math.Min(chunk, length - sent);
                 if (cutAt is { } cut && sent + n > cut)
                 {
@@ -162,6 +164,8 @@ public sealed class ServedFile
     public string? RedirectTo { get; set; }
     public string? RequireCookie { get; set; }
     public string? RequireReferer { get; set; }
+    /// <summary>Range requests other than the first-byte probe get the whole file (200): a server that lies about ranges.</summary>
+    public bool RangeOnlyForProbe { get; set; }
     /// <summary>Answer this status to the next N body requests (not the first-byte probe): transient server errors.</summary>
     public (int Count, int Status)? FailBodyRequests { get; set; }
     /// <summary>Drop the connection after this many bytes on the next N body requests.</summary>
@@ -172,7 +176,22 @@ public sealed class ServedFile
     public int MaxInFlight { get { lock (gate) return maxInFlight; } }
     int maxInFlight;
 
-    internal void Enter() { lock (gate) maxInFlight = Math.Max(maxInFlight, ++inFlight); }
+    CancellationTokenSource killer = new();
+
+    /// <summary>Drops every connection sending this file right now (network cut).</summary>
+    public void DropConnections()
+    {
+        lock (gate) { killer.Cancel(); killer = new(); }
+    }
+
+    internal CancellationToken Enter()
+    {
+        lock (gate)
+        {
+            maxInFlight = Math.Max(maxInFlight, ++inFlight);
+            return killer.Token;
+        }
+    }
     internal void Leave() { lock (gate) inFlight--; }
 
     static bool IsProbe(SeenRequest r) => r.Range == "bytes=0-0";
