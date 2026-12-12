@@ -4,6 +4,9 @@ using Microsoft.Data.Sqlite;
 
 namespace DownloadManager.App.Downloads;
 
+/// <summary>One Download History entry. DownloadId: its row, while still in the list. FilePath: copied when the row is deleted.</summary>
+public sealed record HistoryEntry(long? DownloadId, string Title, string? FilePath, DateTimeOffset CreatedAt);
+
 /// <summary>
 /// Persists the Download List in SQLite (one table). The database file sits next to the settings file.
 /// Thread-safe; every call opens its own short-lived connection (no pooling, so the file is released).
@@ -54,6 +57,58 @@ public sealed class DownloadStore
                      ("connections", "INTEGER NULL"),
                  })
             if (!HasColumn(column)) Execute($"ALTER TABLE downloads ADD COLUMN {column} {type}");
+        // Download History: one entry per Download ever created, kept when the row is deleted.
+        var newHistory = Query<long>("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'history'") == 0;
+        Execute("""
+            CREATE TABLE IF NOT EXISTS history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                download_id INTEGER NULL,
+                key TEXT NOT NULL,
+                title TEXT NOT NULL,
+                file_path TEXT NULL,
+                created_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS history_key ON history (key);
+            """);
+        if (newHistory) // first start after the upgrade: remember what the list already has
+            foreach (var d in All().OrderBy(d => d.Id))
+                if (HistoryKey.Of(d) is { } key) Remember(d, key);
+    }
+
+    /// <summary>Adds the Download History entry of a new Download.</summary>
+    public void Remember(Download d, string key)
+    {
+        lock (gate)
+        {
+            using var c = Open();
+            using var cmd = c.CreateCommand();
+            cmd.CommandText = "INSERT INTO history (download_id, key, title, file_path, created_at) VALUES ($id, $key, $title, $file, $at)";
+            cmd.Parameters.AddWithValue("$id", d.Id);
+            cmd.Parameters.AddWithValue("$key", key);
+            cmd.Parameters.AddWithValue("$title", d.Title);
+            cmd.Parameters.AddWithValue("$file", (object?)d.FilePath ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$at", Stamp(d.CreatedAt));
+            cmd.ExecuteNonQuery();
+        }
+    }
+
+    /// <summary>History entries for <paramref name="key"/>, newest first.</summary>
+    public IReadOnlyList<HistoryEntry> History(string key)
+    {
+        lock (gate)
+        {
+            using var c = Open();
+            using var cmd = c.CreateCommand();
+            cmd.CommandText = "SELECT download_id, title, file_path, created_at FROM history WHERE key = $key ORDER BY created_at DESC, id DESC";
+            cmd.Parameters.AddWithValue("$key", key);
+            using var r = cmd.ExecuteReader();
+            var list = new List<HistoryEntry>();
+            while (r.Read())
+                list.Add(new HistoryEntry(
+                    r.IsDBNull(0) ? null : r.GetInt64(0), r.GetString(1), r.IsDBNull(2) ? null : r.GetString(2),
+                    DateTimeOffset.Parse(r.GetString(3), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal)));
+            return list;
+        }
     }
 
     bool HasColumn(string name) =>
@@ -93,14 +148,21 @@ public sealed class DownloadStore
         }
     }
 
-    /// <summary>Removes the Download from the list (its files are not touched).</summary>
+    /// <summary>
+    /// Removes the Download from the list (its files are not touched). Its Download History entry stays,
+    /// with the row's final file path.
+    /// </summary>
     public void Delete(long id)
     {
         lock (gate)
         {
             using var c = Open();
             using var cmd = c.CreateCommand();
-            cmd.CommandText = "DELETE FROM downloads WHERE id = $id";
+            cmd.CommandText = """
+                UPDATE history SET file_path = (SELECT file_path FROM downloads WHERE id = $id), download_id = NULL
+                    WHERE download_id = $id;
+                DELETE FROM downloads WHERE id = $id;
+                """;
             cmd.Parameters.AddWithValue("$id", id);
             cmd.ExecuteNonQuery();
         }
@@ -119,6 +181,9 @@ public sealed class DownloadStore
     public bool IsStemTaken(string outputStem) =>
         Query("WHERE output_stem = $stem COLLATE NOCASE", ("$stem", outputStem)).Count > 0;
 
+    static string Stamp(DateTimeOffset at) =>
+        at.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss.fffffffZ", CultureInfo.InvariantCulture);
+
     static readonly string Params = string.Join(", ", Columns.Split(", ").Select(col => "$" + col));
 
     static void Bind(SqliteCommand cmd, Download d)
@@ -136,7 +201,7 @@ public sealed class DownloadStore
         P("speed", d.SpeedBytesPerSecond);
         P("file_path", d.FilePath);
         P("error_message", d.ErrorMessage);
-        P("created_at", d.CreatedAt.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss.fffffffZ", CultureInfo.InvariantCulture));
+        P("created_at", Stamp(d.CreatedAt));
         P("output_stem", d.OutputStem);
         P("waiting_order", d.WaitingOrder);
         P("kind", d.Kind.ToString());

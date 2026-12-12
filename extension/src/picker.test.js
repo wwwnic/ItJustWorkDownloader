@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createBody, formatsOutcome, createOutcome, listText, sizeText, playOutcome } from './picker.js';
+import { createBody, formatsOutcome, createOutcome, listText, sizeText, playOutcome, duplicateText } from './picker.js';
 
 test('the list names a media entry by its page title, with the file name as detail', () => {
   const video = { mediaUrl: 'https://cdn.example/master.m3u8', kind: 'hls', label: 'master.m3u8', pageTitle: ' My film ' };
@@ -93,7 +93,32 @@ test('Create Download 409: duplicate warning with the existing Download', () => 
     kind: 'duplicate',
     message: 'This video is already in the Download List',
     download: existing,
+    previous: null,
   });
+});
+
+const NOW = Date.parse('2026-12-12T21:00:00Z');
+
+test('duplicateText: a moment ago, still downloading (the double click)', () => {
+  const previous = { downloadedAt: '2026-12-12T20:59:58Z', fileExists: false, inList: true };
+  assert.equal(duplicateText(previous, { state: 'Downloading' }, NOW, 'en-GB'),
+    "It's already in your download list (Downloading), added a moment ago.");
+});
+
+test('duplicateText: weeks ago, row deleted, file still there or gone', () => {
+  const previous = { downloadedAt: '2026-10-03T12:00:00Z', fileExists: true, inList: false };
+  assert.equal(duplicateText(previous, null, NOW, 'en-GB'), 'You downloaded this on 3 Oct 2026. The file is still in your folder.');
+  assert.equal(duplicateText({ ...previous, fileExists: false }, null, NOW, 'en-GB'),
+    'You downloaded this on 3 Oct 2026. The file is no longer there.');
+});
+
+test('duplicateText: Done and still in the list', () => {
+  const previous = { downloadedAt: '2026-12-01T10:00:00Z', fileExists: true, inList: true };
+  assert.equal(duplicateText(previous, { state: 'Done' }, NOW, 'en-GB'), 'You downloaded this on 1 Dec 2026. The file is still in your folder.');
+});
+
+test('duplicateText: an older App without previous', () => {
+  assert.equal(duplicateText(null, { state: 'Done' }, NOW), 'This is already in your download list.');
 });
 
 test('Create Download sends only the URL that yielded the Formats: media fallback', () => {

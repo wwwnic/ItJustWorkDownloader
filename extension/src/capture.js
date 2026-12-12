@@ -61,8 +61,10 @@ export function baseName(path) {
 /** Create File Download body for the App. */
 export function fileBody(item, cookies, userAgent) {
   const size = item.totalBytes > 0 ? item.totalBytes : item.fileSize > 0 ? item.fileSize : null;
+  const link = /^https?:\/\//i.test(item.url ?? '') ? item.url : null;
   return {
     url: webUrl(item),
+    linkUrl: link, // before redirects: the App's duplicate key (signed final addresses change at every click)
     pageUrl: item.referrer || null,
     referrer: item.referrer || null,
     cookies: cookieHeader(cookies),
@@ -74,11 +76,15 @@ export function fileBody(item, cookies, userAgent) {
 
 /**
  * What to do after Create File Download.
+ * duplicate: already downloaded (the App's one check); Chrome's copy goes, a notification offers Download anyway.
  * @param {{status?: number, body?: any, error?: unknown}} r
- * @returns {{kind: 'created', download: any} | {kind: 'chrome-keeps', reason: string}}
+ * @returns {{kind: 'created', download: any} | {kind: 'duplicate', previous: any, download: any}
+ *   | {kind: 'chrome-keeps', reason: string}}
  */
 export function captureOutcome(r) {
   if (r.status === 201) return { kind: 'created', download: r.body };
+  if (r.status === 409 && r.body?.error === 'duplicate')
+    return { kind: 'duplicate', previous: r.body.previous ?? null, download: r.body.download ?? null };
   if (r.status === 422) return { kind: 'chrome-keeps', reason: r.body?.message ?? 'The App could not reach the file' };
   if (r.error) return { kind: 'chrome-keeps', reason: 'The App did not answer' };
   return { kind: 'chrome-keeps', reason: `The App answered ${r.status}` };

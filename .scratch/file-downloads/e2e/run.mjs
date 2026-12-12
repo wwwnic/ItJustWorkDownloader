@@ -164,8 +164,8 @@ await waitApp();
 await worker.evaluate(async () => { const { port } = await chrome.storage.local.get('port'); await chrome.storage.local.set({ port: port + 1 }); await chrome.storage.local.set({ port }); });
 await waitFor(async () => (await worker.evaluate(() => chrome.storage.session.get('health'))).health === 'paired', 'paired again', 10000);
 const before = list().then((l) => l.length);
-await page.click('#big');
-const big2 = await waitFor(async () => (await list()).find((d) => d.title === 'big (1).bin' && d.downloadedBytes > 2 * 1024 * 1024), 'big (1) progress');
+await page.click('#big2'); // another file: #big again would now be "already downloaded" (already-downloaded 01)
+const big2 = await waitFor(async () => (await list()).find((d) => d.title === 'big2.bin' && d.downloadedBytes > 2 * 1024 * 1024), 'big2 progress');
 app.kill('SIGTERM');
 await new Promise((r) => app.once('exit', r));
 startApp();
@@ -173,8 +173,8 @@ await waitApp();
 const paused = (await list()).find((d) => d.id === big2?.id);
 check('G after App restart the Captured Download is Paused', paused?.state === 'Paused', paused?.state);
 await api(`/downloads/${big2.id}/resume`, { method: 'POST' });
-const big2Done = await waitFor(async () => { const d = (await list()).find((x) => x.id === big2.id); return d?.state === 'Done' ? d : null; }, 'big (1) done', 60000);
-check('G resumed and Done, byte-identical', !!big2Done && sha(fs.readFileSync(big2Done.filePath)) === sha(fs.readFileSync(`${ROOT}/served_ranges_big.bin`)));
+const big2Done = await waitFor(async () => { const d = (await list()).find((x) => x.id === big2.id); return d?.state === 'Done' ? d : null; }, 'big2 done', 60000);
+check('G resumed and Done, byte-identical', !!big2Done && sha(fs.readFileSync(big2Done.filePath)) === sha(fs.readFileSync(`${ROOT}/served_ranges_big2.bin`)));
 
 await browser.close().catch(() => {}); chromeProc.kill();
 app.kill('SIGTERM');

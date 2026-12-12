@@ -1,7 +1,7 @@
 import { HEALTH_TEXT } from './health.js';
 import { listFormats, createDownload, playDownload, getSettings } from './api.js';
 import { openList, OFFLINE_TEXT } from './applist.js';
-import { formatsOutcome, createOutcome, playOutcome, createBody, listText, sizeText } from './picker.js';
+import { formatsOutcome, createOutcome, playOutcome, createBody, listText, sizeText, duplicateText } from './picker.js';
 import { CAPTURE_DEFAULT, cookieHeader } from './capture.js';
 import { playerHeaders } from './player.js';
 import { entryKey, isFresh, preparedText } from './prepare.js';
@@ -112,7 +112,7 @@ async function send(body, buttons, result, seq, andWatch) {
   if (seq !== pickSeq) return;
   if (out.kind === 'created') {
     if (andWatch) return play(out.download, seq);
-    showMessage(`Download accepted: "${out.download.title}" (${out.download.state}). You can close this popup.`, 'note ok');
+    showAdded(out.download);
   } else if (out.kind === 'duplicate') {
     const again = el('button', { type: 'button', textContent: 'Download anyway' });
     again.addEventListener('click', () => {
@@ -120,20 +120,30 @@ async function send(body, buttons, result, seq, andWatch) {
       send({ ...body, force: true }, buttons, result, seq, andWatch);
     });
     const actions = [again];
-    if (out.download?.id != null) {
+    if (out.download?.id != null) { // still in the list
       const watchIt = el('button', { type: 'button', className: andWatch ? 'primary' : '', textContent: 'Watch it' });
       watchIt.addEventListener('click', () => play(out.download, seq));
       actions.unshift(watchIt);
     }
-    const state = out.download?.state ? ` (${out.download.state})` : '';
     result.replaceChildren(
-      el('p', { className: 'note warn', textContent: `${out.message}${state}.` }),
+      el('p', { className: 'note warn', textContent: duplicateText(out.previous, out.download, Date.now()) }),
       el('div', { className: 'actions' }, ...actions),
     );
   } else {
     for (const b of buttons) b.disabled = false;
     result.replaceChildren(el('p', { className: 'note error', textContent: out.message }));
   }
+}
+
+/** The clear sign it started: what was added, and a way to see it in the list. */
+function showAdded(download) {
+  const open = el('button', { type: 'button', className: 'primary', textContent: 'Open download list' });
+  open.addEventListener('click', () => openListFromPopup(open));
+  showPanel(
+    el('p', { className: 'note ok added', textContent: `Added to your downloads: "${download.title}"` }),
+    el('p', { className: 'muted', textContent: `${download.state === 'Waiting' ? 'It starts when a place is free' : 'It is downloading now'}. You can close this popup.` }),
+    el('div', { className: 'actions' }, open),
+  );
 }
 
 /** Play the Download in VLC (it keeps downloading); shows the link to copy when VLC can't be started. */
@@ -216,18 +226,20 @@ chrome.commands
     if (key) openListButton.title = `Shortcut: ${key}`;
   })
   .catch(() => {});
-openListButton.addEventListener('click', async () => {
-  openListButton.disabled = true;
+openListButton.addEventListener('click', () => openListFromPopup(openListButton));
+
+async function openListFromPopup(button) {
+  button.disabled = true;
   const { port } = await getSettings();
   const { id: windowId } = await chrome.windows.getCurrent();
   const out = await openList({ port, windowId });
   if (out !== 'offline') return window.close();
-  openListButton.disabled = false;
+  button.disabled = false;
   const status = document.getElementById('status');
   status.hidden = false;
   status.className = 'status offline';
   status.textContent = OFFLINE_TEXT;
-});
+}
 
 document.getElementById('open-settings').addEventListener('click', (e) => {
   e.preventDefault();

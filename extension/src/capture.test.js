@@ -76,6 +76,7 @@ test('body carries final URL, page, referrer, cookies, user agent, name and size
   const body = fileBody(item(), [{ name: 'session', value: 'abc' }], 'Mozilla/5.0 Test');
   assert.deepEqual(body, {
     url: 'https://cdn.example.com/setup.exe',
+    linkUrl: 'https://example.com/get?id=1',
     pageUrl: 'https://example.com/downloads',
     referrer: 'https://example.com/downloads',
     cookies: 'session=abc',
@@ -124,4 +125,16 @@ test('form POSTs are remembered for a minute, GETs never', () => {
   assert.equal(wasPosted(posts, 'https://example.com/export', 1000 + POST_MEMORY_MS + 1), false);
   notePost(posts, { method: 'GET', url: 'https://example.com/other' }, 1000 + POST_MEMORY_MS + 1);
   assert.equal(posts.size, 0); // old entries are forgotten
+});
+
+test('body sends the link Chrome started from (the duplicate key), only when it is a web address', () => {
+  assert.equal(fileBody(item(), [], '').linkUrl, 'https://example.com/get?id=1');
+  assert.equal(fileBody(item({ url: 'blob:https://example.com/1' }), [], '').linkUrl, null);
+});
+
+test('409 duplicate: already downloaded, with what the App remembers', () => {
+  const previous = { title: 'setup.exe', downloadedAt: '2026-10-03T12:00:00Z', fileExists: true, inList: false };
+  assert.deepEqual(captureOutcome({ status: 409, body: { error: 'duplicate', message: 'm', download: null, previous } }),
+    { kind: 'duplicate', previous, download: null });
+  assert.equal(captureOutcome({ status: 409, body: { error: 'other' } }).kind, 'chrome-keeps');
 });

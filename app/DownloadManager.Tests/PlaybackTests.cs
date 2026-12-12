@@ -118,7 +118,7 @@ public class PlaybackTests
         using var app = new AppFactory();
         using var client = app.CreateAuthedClient();
         var a = await WaitSettled(client, Id(await CreateFile(client, url, fileName: "a.mp4")));
-        var b = await WaitSettled(client, Id(await CreateFile(client, url, fileName: "b.mp4")));
+        var b = await WaitSettled(client, Id(await CreateFile(client, url, fileName: "b.mp4", force: true)));
         using var player = app.CreateClient();
         var aUrl = (string)a["playUrl"]!;
         var bId = (long)b["id"]!;
@@ -160,7 +160,7 @@ public class PlaybackTests
         var id = Id(await CreateFile(client, url, fileName: "clip.mp4"));
         await WaitFor(client, id, d => State(d) == "Downloading", "started");
         await client.PostAsync($"/api/downloads/{id}/pause", null);
-        for (int i = 0; i < 3; i++) await CreateFile(client, hang, fileName: $"busy{i}.bin"); // every slot taken
+        for (int i = 0; i < 3; i++) await CreateFile(client, hang, fileName: $"busy{i}.bin", force: true); // every slot taken
 
         var response = await client.PostAsync($"/api/downloads/{id}/play", null);
 

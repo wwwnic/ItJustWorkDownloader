@@ -14,9 +14,10 @@ public class FileDownloadTests
         await client.PostAsJsonAsync("/api/downloads/file", body);
 
     internal static async Task<JsonObject> CreateFile(HttpClient client, string url, string? fileName = null,
-        string? cookies = null, string? referrer = null, string? userAgent = null, string? pageUrl = null)
+        string? cookies = null, string? referrer = null, string? userAgent = null, string? pageUrl = null, bool force = false)
     {
-        var response = await PostFile(client, new { url, fileName, cookies, referrer, userAgent, pageUrl });
+        // force: the same URL again on purpose (otherwise the "already downloaded" check answers 409).
+        var response = await PostFile(client, new { url, fileName, cookies, referrer, userAgent, pageUrl, force });
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         return (await response.Content.ReadFromJsonAsync<JsonObject>())!;
     }
@@ -88,8 +89,8 @@ public class FileDownloadTests
 
         var a = await CreateFile(client, withHeader, fileName: "ignored.pdf");
         var b = await CreateFile(client, plain, fileName: "report.pdf");
-        var c = await CreateFile(client, plain);
-        var d = await CreateFile(client, plain);
+        var c = await CreateFile(client, plain, force: true);
+        var d = await CreateFile(client, plain, force: true);
 
         Assert.Equal("report.pdf", (string)a["title"]!);
         Assert.Equal("report (1).pdf", (string)b["title"]!);

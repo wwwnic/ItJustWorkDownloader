@@ -42,12 +42,37 @@ export function formatsOutcome(r, video = {}) {
   return failure(r);
 }
 
-/** Create Download response → { kind: 'created', download } | { kind: 'duplicate', message, download } | { kind: 'error', message }. */
+/**
+ * Create Download response → { kind: 'created', download } | { kind: 'duplicate', message, download, previous }
+ * | { kind: 'error', message }. download: the row while still in the list (else null).
+ */
 export function createOutcome(r) {
   if (r.status === 201) return { kind: 'created', download: r.body };
   if (r.status === 409 && r.body?.error === 'duplicate')
-    return { kind: 'duplicate', message: r.body.message, download: r.body.download };
+    return { kind: 'duplicate', message: r.body.message, download: r.body.download ?? null, previous: r.body.previous ?? null };
   return failure(r);
+}
+
+/** Under a minute: the double-click case. */
+const MOMENT_MS = 60_000;
+
+/**
+ * The "already downloaded" sentence, from the App's 409 (previous, plus the row while still in the list).
+ * @param {{title?: string, downloadedAt?: string, fileExists?: boolean, inList?: boolean}|null} previous
+ * @param {{state?: string}|null} download
+ * @param {number} now ms
+ * @param {string} [locale] date format (default: the browser's)
+ */
+export function duplicateText(previous, download, now, locale) {
+  if (!previous) return 'This is already in your download list.'; // older App
+  const at = Date.parse(previous.downloadedAt);
+  const when = Number.isNaN(at) ? ''
+    : now - at < MOMENT_MS ? ' a moment ago'
+    : ` on ${new Date(at).toLocaleDateString(locale, { day: 'numeric', month: 'short', year: 'numeric' })}`;
+  const state = download?.state;
+  if (previous.inList && state && state !== 'Done') return `It's already in your download list (${state}), added${when}.`;
+  const file = previous.fileExists ? 'The file is still in your folder.' : 'The file is no longer there.';
+  return `You downloaded this${when}. ${file}`;
 }
 
 /**

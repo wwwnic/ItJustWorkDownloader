@@ -68,6 +68,10 @@ _Avoid_: Fast path, native formats
 What the App remembers about a site: whether yt-dlp has a real extractor for its pages (page) or not (media), so it knows whether to try the page.
 _Avoid_: Site cache, support flag
 
+**Download History**:
+What the App remembers of every Download it was asked for (address, title, date, file), also after its row is deleted from the list. The one "already downloaded" check looks there before adding any Download.
+_Avoid_: Log, archive, cache
+
 ### Download states
 
 **Waiting**:

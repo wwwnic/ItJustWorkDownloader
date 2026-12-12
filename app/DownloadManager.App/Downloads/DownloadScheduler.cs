@@ -11,11 +11,22 @@ namespace DownloadManager.App.Downloads;
 public sealed record NewDownload(string? PageUrl, string? MediaUrl, string FormatId, string? FormatLabel, string? Title, bool Force = false,
     RequestHeaders? Headers = null);
 
-/// <summary>Create File Download input: the request to replay, the probe's answer, the Extension's suggested name.</summary>
-public sealed record NewFileDownload(FileRequest Request, string? PageUrl, string? SuggestedName, FileProbe Probe);
+/// <summary>
+/// Create File Download input: the request to replay, the probe's answer, the Extension's suggested name.
+/// LinkUrl: the address Chrome started from (before redirects), the duplicate key. Force skips the duplicate check.
+/// </summary>
+public sealed record NewFileDownload(FileRequest Request, string? PageUrl, string? SuggestedName, FileProbe Probe,
+    string? LinkUrl = null, bool Force = false);
 
-/// <summary>Create answer: the new Download, or (not forced) the Download List entry for the same video.</summary>
-public sealed record CreateResult(Download? Download, Download? Duplicate);
+/// <summary>Create answer: the new Download, or (not forced) what the App already downloaded from that address.</summary>
+public sealed record CreateResult(Download? Download, PreviousDownload? Duplicate);
+
+/// <summary>
+/// The "already downloaded" answer: the newest Download History entry for the address. Download: its row while
+/// still in the Download List (with live progress), else null. FileExists: the file is on disk right now.
+/// </summary>
+public sealed record PreviousDownload(string Title, DateTimeOffset DownloadedAt, string? FileName, bool FileExists, bool InList,
+    [property: System.Text.Json.Serialization.JsonIgnore] Download? Download);
 
 /// <summary>Delete answer. FileDeleted: file + partials all removed (false when not asked, or some stayed locked).</summary>
 public sealed record DeleteResult(long Id, bool FileDeleted);
@@ -435,14 +446,15 @@ public sealed class DownloadScheduler(
 
     /// <summary>
     /// Adds a Waiting Download, then starts it at once if a slot is free (and nobody waits before it).
-    /// Unless forced, does nothing when the same video is already in the Download List and returns that one.
+    /// Unless forced, does nothing when that address was downloaded before (<see cref="FindPrevious"/>).
     /// </summary>
     public CreateResult Create(NewDownload input)
     {
         lock (gate) // duplicate check + reserve the file name + insert + take a slot atomically
         {
-            if (!input.Force && FindDuplicate(input.PageUrl, input.MediaUrl) is { } existing)
-                return new CreateResult(null, existing);
+            var key = HistoryKey.For(input.PageUrl) ?? HistoryKey.For(input.MediaUrl);
+            if (!input.Force && FindPrevious(key) is { } previous)
+                return new CreateResult(null, previous);
 
             var d = new Download
             {
@@ -464,19 +476,23 @@ public sealed class DownloadScheduler(
             d.OutputStem = FileNames.FreeStem(settings.DownloadFolder, TrimToNull(input.Title), StemTaken);
             d.WaitingOrder = store.NextWaitingOrder();
             store.Insert(d);
+            if (key is not null) store.Remember(d, key);
             StartWaiting();
             return new CreateResult(downloading.TryGetValue(d.Id, out var r) ? r.Snapshot() : store.Get(d.Id) ?? d, null);
         }
     }
 
     /// <summary>
-    /// Adds a Waiting File Download (no duplicate check: the same file may be fetched twice, as in Chrome),
-    /// then starts it at once if a slot is free. Name: the server's, else the suggested one, else the URL's.
+    /// Adds a Waiting File Download, then starts it at once if a slot is free. Name: the server's, else the
+    /// suggested one, else the URL's. Unless forced, does nothing when that link was downloaded before.
     /// </summary>
-    public Download CreateFile(NewFileDownload input)
+    public CreateResult CreateFile(NewFileDownload input)
     {
         lock (gate)
         {
+            var key = HistoryKey.For(input.LinkUrl) ?? HistoryKey.For(input.Request.Url);
+            if (!input.Force && FindPrevious(key) is { } previous)
+                return new CreateResult(null, previous);
             var name = input.Probe.FileName ?? TrimToNull(input.SuggestedName) ?? NameFromUrl(input.Request.Url);
             var d = new Download
             {
@@ -496,8 +512,9 @@ public sealed class DownloadScheduler(
             d.Title = Path.GetFileName(d.OutputStem);
             d.WaitingOrder = store.NextWaitingOrder();
             store.Insert(d);
+            if (key is not null) store.Remember(d, key);
             StartWaiting();
-            return downloading.TryGetValue(d.Id, out var r) ? r.Snapshot() : store.Get(d.Id) ?? d;
+            return new CreateResult(downloading.TryGetValue(d.Id, out var r) ? r.Snapshot() : store.Get(d.Id) ?? d, null);
         }
     }
 
@@ -515,27 +532,23 @@ public sealed class DownloadScheduler(
     }
 
     /// <summary>
-    /// Same video = same page URL; with no page URL, same media URL. Any state counts.
-    /// Newest match wins (List is newest first, with live progress).
+    /// The "already downloaded" check, the same for videos and files: the newest Download History entry for the
+    /// address (<see cref="HistoryKey"/>), one still in the Download List first. Any state counts; a deleted row
+    /// still counts. Null when the address is new. Call under <c>gate</c>.
     /// </summary>
-    Download? FindDuplicate(string? pageUrl, string? mediaUrl)
+    PreviousDownload? FindPrevious(string? key)
     {
-        var page = NormaliseUrl(pageUrl);
-        var media = NormaliseUrl(mediaUrl);
-        var videos = List().Where(d => d.Kind == DownloadKind.Video);
-        return page is not null
-            ? videos.FirstOrDefault(d => NormaliseUrl(d.PageUrl) == page)
-            : videos.FirstOrDefault(d => NormaliseUrl(d.MediaUrl) == media);
+        if (key is null) return null;
+        var entries = store.History(key);
+        foreach (var e in entries)
+            if (e.DownloadId is { } id && Get(id) is { } live)
+                return new PreviousDownload(live.Title, live.CreatedAt, FileNameOf(live.FilePath), FileThere(live.FilePath), true, live);
+        if (entries.FirstOrDefault() is not { } last) return null;
+        return new PreviousDownload(last.Title, last.CreatedAt, FileNameOf(last.FilePath), FileThere(last.FilePath), false, null);
     }
 
-    /// <summary>Duplicate key: trimmed, fragment (#...) dropped. Otherwise exact (case-sensitive).</summary>
-    static string? NormaliseUrl(string? url)
-    {
-        if (string.IsNullOrWhiteSpace(url)) return null;
-        var s = url.Trim();
-        var hash = s.IndexOf('#');
-        return hash < 0 ? s : s[..hash];
-    }
+    static string? FileNameOf(string? path) => path is null ? null : Path.GetFileName(path);
+    static bool FileThere(string? path) => path is not null && File.Exists(path);
 
     /// <summary>
     /// Fills free slots with Waiting Downloads, oldest first. Call after anything that adds a Waiting

@@ -10,6 +10,7 @@ import { noteSentHeaders, sentHeadersFor, playerHeaders } from './player.js';
 import { checkHealth, createFileDownload, getSettings, listFormats } from './api.js';
 import { openList, OFFLINE_TEXT } from './applist.js';
 import { shouldCapture, fileBody, captureOutcome, capturedMessage, notePost, wasPosted, cookieHeader, CAPTURE_DEFAULT } from './capture.js';
+import { duplicateText } from './picker.js';
 import {
   entryKey, isPagePlayerUrl, toPrepare, keptFor, isFresh, pickNext, pruneKept, readyCount, PREPARE_DELAY_MS, PREPARE_DEFAULT,
 } from './prepare.js';
@@ -410,12 +411,13 @@ chrome.downloads.onDeterminingFilename.addListener((item, suggest) => {
       suggest();
       return;
     }
-    const out = await offerToApp(item);
-    if (out.kind !== 'created') {
+    const { body, out } = await offerToApp(item);
+    if (out.kind === 'chrome-keeps') {
       console.warn('App could not take the download, Chrome keeps it:', out.reason);
       suggest();
       return;
     }
+    // created: the App has it. duplicate: already downloaded (the App's one check), so Chrome's copy goes too.
     try {
       await chrome.downloads.cancel(item.id);
       await chrome.downloads.erase({ id: item.id });
@@ -423,7 +425,8 @@ chrome.downloads.onDeterminingFilename.addListener((item, suggest) => {
       console.warn('could not remove Chrome\'s copy of a download the App has', e);
     }
     try { suggest(); } catch { /* the item is gone */ }
-    notify(`${NOTIFICATION_PREFIX}${out.download?.id ?? Date.now()}`, 'Taken over by the App', capturedMessage(out.download));
+    if (out.kind === 'created') told(out.download);
+    else await warnAlready(body, out);
   })().catch((e) => {
     console.error('capture failed, Chrome keeps the download', e);
     try { suggest(); } catch { /* already answered */ }
@@ -435,17 +438,79 @@ chrome.downloads.onDeterminingFilename.addListener((item, suggest) => {
 async function offerToApp(item) {
   const url = item.finalUrl || item.url;
   const cookies = await chrome.cookies.getAll({ url }).catch(() => []);
-  return captureOutcome(await createFileDownload(fileBody(item, cookies, navigator.userAgent)));
+  const body = fileBody(item, cookies, navigator.userAgent);
+  return { body, out: captureOutcome(await createFileDownload(body)) };
 }
 
-function notify(id, title, message) {
+/** The clear sign it started: a notification, and a green ✓ on the icon for a moment. */
+function told(download) {
+  notify(`${NOTIFICATION_PREFIX}${download?.id ?? Date.now()}`, 'Taken over by the App', capturedMessage(download));
+  flashBadge('✓', '#188038');
+}
+
+const ALREADY_PREFIX = 'already-';
+
+/**
+ * Already downloaded: a notification that stays until closed, with Download anyway. The request is kept in
+ * session storage (memory only) until then, so the button can send it again with force.
+ */
+async function warnAlready(body, out) {
+  const id = `${ALREADY_PREFIX}${Date.now()}`;
+  const { already = {} } = await chrome.storage.session.get('already');
+  await chrome.storage.session.set({ already: { ...already, [id]: body } });
+  const title = out.previous?.title || body.fileName || 'This file';
+  notify(id, 'Already downloaded', `${title}: ${duplicateText(out.previous, out.download, Date.now())}`, {
+    buttons: [{ title: 'Download anyway' }],
+    requireInteraction: true,
+  });
+  flashBadge('!', '#e37400');
+}
+
+async function takeAlready(id) {
+  const { already = {} } = await chrome.storage.session.get('already');
+  const body = already[id];
+  delete already[id];
+  await chrome.storage.session.set({ already });
+  return body;
+}
+
+chrome.notifications.onButtonClicked.addListener(async (id) => {
+  if (!id.startsWith(ALREADY_PREFIX)) return;
+  const body = await takeAlready(id); // before clear(): onClosed forgets it too
+  chrome.notifications.clear(id);
+  if (!body) return; // the worker's memory was cleared (browser restart)
+  const out = captureOutcome(await createFileDownload({ ...body, force: true }));
+  if (out.kind === 'created') told(out.download);
+  else notify(`${NOTIFICATION_PREFIX}${Date.now()}`, 'Not downloaded', out.reason ?? 'The App could not take it.');
+});
+
+chrome.notifications.onClosed.addListener((id) => {
+  if (id.startsWith(ALREADY_PREFIX)) takeAlready(id).catch(() => {});
+});
+
+function notify(id, title, message, extra = {}) {
   chrome.notifications
-    .create(id, { type: 'basic', iconUrl: chrome.runtime.getURL('icons/icon128.png'), title, message })
+    .create(id, { type: 'basic', iconUrl: chrome.runtime.getURL('icons/icon128.png'), title, message, ...extra })
     .catch((e) => console.warn('notification failed', e));
 }
 
+/** Shows text on the active tab's icon for a few seconds, then its usual badge again. */
+async function flashBadge(text, color) {
+  const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true }).catch(() => []);
+  if (tab?.id == null) return;
+  try {
+    await chrome.action.setBadgeText({ tabId: tab.id, text });
+    await chrome.action.setBadgeBackgroundColor({ tabId: tab.id, color });
+  } catch {
+    return; // tab vanished
+  }
+  setTimeout(() => repaint(tab.id).catch(() => {}), FLASH_MS);
+}
+
+const FLASH_MS = 4000;
+
 chrome.notifications.onClicked.addListener(async (id) => {
-  if (!id.startsWith(NOTIFICATION_PREFIX)) return;
+  if (!id.startsWith(NOTIFICATION_PREFIX) && !id.startsWith(ALREADY_PREFIX)) return;
   chrome.notifications.clear(id);
   await showList();
 });

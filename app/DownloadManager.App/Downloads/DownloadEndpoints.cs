@@ -11,9 +11,13 @@ public sealed record CreateDownloadBody(
     string? PageUrl, string? MediaUrl, string? FormatId, string? FormatLabel, string? Title, bool Force = false,
     string? Referrer = null, string? Origin = null, string? UserAgent = null, string? Cookies = null);
 
-/// <summary>Create File Download input (Extension, Captured Download). Url is the file's (final) URL.</summary>
+/// <summary>
+/// Create File Download input (Extension, Captured Download). Url is the file's (final) URL; LinkUrl the address
+/// Chrome started from, before redirects (the duplicate key). Force skips the duplicate check.
+/// </summary>
 public sealed record CreateFileDownloadBody(
-    string? Url, string? PageUrl, string? Referrer, string? Cookies, string? UserAgent, string? FileName, long? Size);
+    string? Url, string? PageUrl, string? Referrer, string? Cookies, string? UserAgent, string? FileName, long? Size,
+    string? LinkUrl = null, bool Force = false);
 
 /// <summary>Connections body: 1..16, or null to go back to the Settings' number.</summary>
 public sealed record ConnectionsBody(int? Connections);
@@ -47,14 +51,7 @@ public static class DownloadEndpoints
             var created = scheduler.Create(new NewDownload(
                 body.PageUrl, body.MediaUrl, body.FormatId!.Trim(), body.FormatLabel, body.Title, body.Force,
                 RequestHeaders.From(body.Referrer, body.Origin, body.UserAgent, body.Cookies)));
-            return created.Duplicate is { } existing
-                ? Results.Conflict(new
-                {
-                    error = "duplicate",
-                    message = "This video is already in the Download List",
-                    download = existing,
-                })
-                : Results.Created($"/api/downloads/{created.Download!.Id}", created.Download);
+            return Answer(created);
         });
 
         // Create File Download → probe first: 201 + the new File Download; can't fetch → 422 unreachable
@@ -71,8 +68,9 @@ public static class DownloadEndpoints
             {
                 return Results.UnprocessableEntity(new { error = "unreachable", message = e.Message });
             }
-            var created = scheduler.CreateFile(new NewFileDownload(request, body.PageUrl, body.FileName, probe));
-            return Results.Created($"/api/downloads/{created.Id}", created);
+            var link = Uri.TryCreate(body.LinkUrl?.Trim(), UriKind.Absolute, out var l) && l.Scheme is "http" or "https"
+                ? body.LinkUrl!.Trim() : null;
+            return Answer(scheduler.CreateFile(new NewFileDownload(request, body.PageUrl, body.FileName, probe, link, body.Force)));
         });
 
         // Pause / Resume / Retry → 200 + the Download; unknown id → 404; state doesn't allow it → 409.
@@ -125,6 +123,21 @@ public static class DownloadEndpoints
 
         return app;
     }
+
+    /// <summary>
+    /// 201 + the new Download, or 409 "duplicate" (the one "already downloaded" check): previous = what the App
+    /// remembers of that address; download = its row while still in the Download List, else null.
+    /// </summary>
+    static IResult Answer(CreateResult created) =>
+        created.Duplicate is { } previous
+            ? Results.Conflict(new
+            {
+                error = "duplicate",
+                message = previous.InList ? "This is already in the Download List" : "You already downloaded this",
+                download = previous.Download,
+                previous,
+            })
+            : Results.Created($"/api/downloads/{created.Download!.Id}", created.Download);
 
     static IResult NotFound(long id) => Results.NotFound(new { error = "not_found", message = $"No Download {id}" });
 

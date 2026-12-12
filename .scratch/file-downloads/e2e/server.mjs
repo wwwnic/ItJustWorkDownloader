@@ -7,6 +7,7 @@ const port = Number(process.argv[2] || 8765);
 const MiB = 1024 * 1024;
 const files = {
   '/ranges/big.bin': crypto.randomBytes(16 * MiB),
+  '/ranges/big2.bin': crypto.randomBytes(16 * MiB),
   '/norange/plain.bin': crypto.randomBytes(3 * MiB),
   '/private/secret.bin': crypto.randomBytes(2 * MiB),
   '/picky/picky.bin': crypto.randomBytes(500_000),
@@ -21,6 +22,7 @@ const st = (p) => (stats[p] ??= { requests: [], inFlight: 0, maxInFlight: 0 });
 const page = `<!doctype html><html><head><title>Test downloads</title></head><body>
 <h1>Downloads</h1>
 <a id="big" href="/ranges/big.bin">big (ranges)</a>
+<a id="big2" href="/ranges/big2.bin">big2 (ranges)</a>
 <a id="plain" href="/norange/plain.bin">plain (no ranges)</a>
 <a id="secret" href="/private/secret.bin">secret (cookie)</a>
 <a id="picky" href="/picky/picky.bin">picky (refuses the App)</a>
