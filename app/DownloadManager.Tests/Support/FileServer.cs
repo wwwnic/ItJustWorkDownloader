@@ -124,6 +124,10 @@ public sealed class FileServer : IAsyncDisposable
                 {
                     await ctx.Response.Body.WriteAsync(content.AsMemory((int)(from + sent), (int)Math.Max(0, cut - sent)));
                     await ctx.Response.Body.FlushAsync();
+                    // Let the client read them all first: on Windows, closing a loopback connection with bytes still on
+                    // their way can lose them, and sometimes the client isn't even told (it then waits its 30 s idle
+                    // timeout). 200 ms was measured to be too short, 2 s is reliable.
+                    await Task.Delay(TimeSpan.FromSeconds(2));
                     ctx.Abort(); // connection drops mid-file
                     return;
                 }

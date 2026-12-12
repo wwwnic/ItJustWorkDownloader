@@ -35,9 +35,10 @@ public class StreamPlaybackTests
         var src = Path.Combine(dir, "src.mp4");
         Run("-f", "lavfi", "-i", "testsrc=size=160x120:rate=10", "-f", "lavfi", "-i", "sine=f=440", "-t", "8",
             "-c:v", "libx264", "-g", "10", "-c:a", "aac", "-f", "mp4", src);
+        // "/" before index.m3u8: ffmpeg looks for it to put init.mp4 beside the playlist (with only "\" it goes to the current folder).
         string[] Hls(string sub, params string[] extra) =>
             ["-i", src, .. extra, "-f", "hls", "-hls_time", "1", "-hls_playlist_type", "vod",
-             "-hls_segment_filename", Path.Combine(dir, sub, sub == "fm" ? "s%03d.m4s" : "s%03d.ts"), Path.Combine(dir, sub, "index.m3u8")];
+             "-hls_segment_filename", Path.Combine(dir, sub, sub == "fm" ? "s%03d.m4s" : "s%03d.ts"), $"{dir}/{sub}/index.m3u8"];
         Run(Hls("ts", "-c", "copy"));
         Run(Hls("fm", "-c", "copy", "-hls_segment_type", "fmp4", "-hls_fmp4_init_filename", "init.mp4"));
         Run(Hls("vts", "-an", "-c", "copy"));
