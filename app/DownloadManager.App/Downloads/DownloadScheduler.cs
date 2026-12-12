@@ -147,7 +147,8 @@ public sealed class DownloadScheduler(
                 // while these files exist (FileNames.FreeStem checks the disk).
                 files = !deleteFile ? []
                     : d.Kind == DownloadKind.File ? FileDownloadFiles(d)
-                    : FileNames.FilesOf(d.OutputStem, d.FormatId, d.FilePath, store.All().Select(o => o.OutputStem));
+                    : FileNames.FilesOf(d.OutputStem, d.FormatId, d.FilePath, store.All().Select(o => o.OutputStem),
+                        store.All().Where(o => o.Kind == DownloadKind.File).SelectMany(FileDownloadPaths));
                 break;
             }
         }
@@ -176,9 +177,23 @@ public sealed class DownloadScheduler(
     }
 
     /// <summary>A File Download's final file and work files that exist on disk.</summary>
-    static IReadOnlyList<string> FileDownloadFiles(Download d) =>
-        new[] { d.FilePath ?? d.OutputStem, d.OutputStem }.Concat(FileEngine.WorkFiles(d.OutputStem))
-            .Distinct().Where(File.Exists).ToList();
+    static IReadOnlyList<string> FileDownloadFiles(Download d) => FileDownloadPaths(d).Where(File.Exists).ToList();
+
+    /// <summary>Every path a File Download owns: final file and work files.</summary>
+    static IEnumerable<string> FileDownloadPaths(Download d) =>
+        new[] { d.FilePath ?? d.OutputStem, d.OutputStem }.Concat(FileEngine.WorkFiles(d.OutputStem)).Distinct();
+
+    /// <summary>
+    /// A video stem "X" and a File Download path "X.ext" would share files on disk (yt-dlp writes "X.ext"),
+    /// so each reservation also blocks the other kind. Called under the lock.
+    /// </summary>
+    bool StemTaken(string stem) =>
+        store.IsStemTaken(stem)
+        || store.All().Any(o => o.Kind == DownloadKind.File && o.OutputStem.StartsWith(stem + ".", StringComparison.OrdinalIgnoreCase));
+
+    bool FilePathTaken(string path) =>
+        store.IsStemTaken(path)
+        || store.All().Any(o => o.Kind == DownloadKind.Video && path.StartsWith(o.OutputStem + ".", StringComparison.OrdinalIgnoreCase));
 
     const int DeleteRetries = 4; // waits 0.1 + 0.2 + 0.3 + 0.4 s
 
@@ -211,7 +226,7 @@ public sealed class DownloadScheduler(
                 State = DownloadState.Waiting,
                 CreatedAt = DateTimeOffset.UtcNow,
             };
-            d.OutputStem = FileNames.FreeStem(settings.DownloadFolder, TrimToNull(input.Title), store.IsStemTaken);
+            d.OutputStem = FileNames.FreeStem(settings.DownloadFolder, TrimToNull(input.Title), StemTaken);
             d.WaitingOrder = store.NextWaitingOrder();
             store.Insert(d);
             StartWaiting();
@@ -242,7 +257,7 @@ public sealed class DownloadScheduler(
                 State = DownloadState.Waiting,
                 CreatedAt = DateTimeOffset.UtcNow,
             };
-            d.OutputStem = FileNames.FreeFilePath(settings.DownloadFolder, name, store.IsStemTaken);
+            d.OutputStem = FileNames.FreeFilePath(settings.DownloadFolder, name, FilePathTaken);
             d.Title = Path.GetFileName(d.OutputStem);
             d.WaitingOrder = store.NextWaitingOrder();
             store.Insert(d);

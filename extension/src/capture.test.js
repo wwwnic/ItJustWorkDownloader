@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { shouldCapture, cookieHeader, baseName, fileBody, captureOutcome, capturedMessage, CAPTURE_DEFAULT } from './capture.js';
+import {
+  shouldCapture, cookieHeader, baseName, fileBody, captureOutcome, capturedMessage, CAPTURE_DEFAULT,
+  notePost, wasPosted, POST_MEMORY_MS,
+} from './capture.js';
 
 const ME = 'ext-id';
 const item = (over = {}) => ({
@@ -45,7 +48,7 @@ test('incognito downloads stay in Chrome', () => {
   assert.equal(shouldCapture(item({ incognito: true }), ctx()), false);
 });
 
-test('a download this Extension handed back to Chrome is not captured again', () => {
+test('a download this Extension started itself is not captured', () => {
   assert.equal(shouldCapture(item({ byExtensionId: ME }), ctx()), false);
   assert.equal(shouldCapture(item({ byExtensionId: 'another-extension' }), ctx()), true);
 });
@@ -100,10 +103,25 @@ test('201: the App has it', () => {
   assert.equal(capturedMessage(out.download), 'setup.exe is downloading in the App.');
 });
 
-test('422, other errors and no answer: give the download back to Chrome', () => {
+test('422, other errors and no answer: Chrome keeps its download', () => {
   assert.deepEqual(captureOutcome({ status: 422, body: { error: 'unreachable', message: 'The server answered 403 Forbidden' } }),
-    { kind: 'give-back', reason: 'The server answered 403 Forbidden' });
-  assert.equal(captureOutcome({ status: 401 }).kind, 'give-back');
-  assert.equal(captureOutcome({ status: 500 }).kind, 'give-back');
-  assert.equal(captureOutcome({ error: new Error('timeout') }).kind, 'give-back');
+    { kind: 'chrome-keeps', reason: 'The server answered 403 Forbidden' });
+  assert.equal(captureOutcome({ status: 401 }).kind, 'chrome-keeps');
+  assert.equal(captureOutcome({ status: 500 }).kind, 'chrome-keeps');
+  assert.equal(captureOutcome({ error: new Error('timeout') }).kind, 'chrome-keeps');
+});
+
+test('a download answering a form POST stays in Chrome (the App can only GET)', () => {
+  assert.equal(shouldCapture(item(), ctx({ posted: true })), false);
+});
+
+test('form POSTs are remembered for a minute, GETs never', () => {
+  const posts = new Map();
+  notePost(posts, { method: 'POST', url: 'https://example.com/export', type: 'main_frame' }, 1000);
+  notePost(posts, { method: 'GET', url: 'https://example.com/get?id=1', type: 'main_frame' }, 1000);
+  assert.equal(wasPosted(posts, 'https://example.com/export', 2000), true);
+  assert.equal(wasPosted(posts, 'https://example.com/get?id=1', 2000), false);
+  assert.equal(wasPosted(posts, 'https://example.com/export', 1000 + POST_MEMORY_MS + 1), false);
+  notePost(posts, { method: 'GET', url: 'https://example.com/other' }, 1000 + POST_MEMORY_MS + 1);
+  assert.equal(posts.size, 0); // old entries are forgotten
 });

@@ -10,6 +10,7 @@ const files = {
   '/norange/plain.bin': crypto.randomBytes(3 * MiB),
   '/private/secret.bin': crypto.randomBytes(2 * MiB),
   '/picky/picky.bin': crypto.randomBytes(500_000),
+  '/export/report.bin': crypto.randomBytes(200_000),
   '/off/chrome.bin': crypto.randomBytes(300_000),
   '/offline/chrome2.bin': crypto.randomBytes(300_000),
 };
@@ -25,6 +26,7 @@ const page = `<!doctype html><html><head><title>Test downloads</title></head><bo
 <a id="picky" href="/picky/picky.bin">picky (refuses the App)</a>
 <a id="off" href="/off/chrome.bin">off</a>
 <a id="offline" href="/offline/chrome2.bin">offline</a>
+<form method="post" action="/export/report.bin"><input type="hidden" name="q" value="1"><button id="export">export (form POST)</button></form>
 <video src="/video.mp4" muted autoplay></video>
 </body></html>`;
 
@@ -40,8 +42,9 @@ http.createServer(async (req, res) => {
   const body = files[p];
   if (!body) { res.statusCode = 404; res.end(); return; }
   const s = st(p);
-  s.requests.push({ range: req.headers.range ?? null, cookie: req.headers.cookie ?? null, referer: req.headers.referer ?? null, ua: req.headers['user-agent'] ?? null });
+  s.requests.push({ method: req.method, range: req.headers.range ?? null, cookie: req.headers.cookie ?? null, referer: req.headers.referer ?? null, ua: req.headers['user-agent'] ?? null });
   if (p.startsWith('/private/') && !(req.headers.cookie ?? '').includes('session=xyz')) { res.statusCode = 403; res.end('no cookie'); return; }
+  if (p.startsWith('/export/') && req.method !== 'POST') { res.setHeader('content-type', 'text/html'); res.end('<p>use the form</p>'); return; }
   if (p.startsWith('/picky/') && req.headers.range) { res.statusCode = 403; res.end('no ranges for you'); return; }
   const name = p.split('/').pop();
   res.setHeader('content-type', 'application/octet-stream');

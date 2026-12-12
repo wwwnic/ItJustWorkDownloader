@@ -20,13 +20,15 @@ public static class FileNames
     };
 
     /// <summary>Invalid / control characters → '_', trimmed, no trailing dots, no reserved device names.</summary>
-    public static string Sanitise(string? title)
+    public static string Sanitise(string? title) => Sanitise(title, MaxLength);
+
+    static string Sanitise(string? title, int maxLength)
     {
         var sb = new StringBuilder();
         foreach (var ch in title ?? "")
             sb.Append(char.IsControl(ch) || Invalid.Contains(ch) ? '_' : ch);
         var name = sb.ToString().Trim();
-        if (name.Length > MaxLength) name = name[..MaxLength];
+        if (name.Length > maxLength) name = name[..maxLength];
         name = name.TrimEnd('.', ' ').TrimStart(' ');
         if (name.Length == 0) name = Fallback;
         if (Reserved.Contains(name) || Reserved.Contains(name.Split('.')[0])) name = "_" + name;
@@ -55,12 +57,14 @@ public static class FileNames
     /// </summary>
     public static string FreeFilePath(string folder, string? fileName, Func<string, bool> takenElsewhere)
     {
-        var name = Sanitise(fileName);
-        if (name == Fallback && string.IsNullOrWhiteSpace(fileName)) name = "download";
-        var ext = Path.GetExtension(name);
-        if (ext.Length is < 2 or > 12 || ext.Contains(' ')) ext = "";
-        var bare = name[..^ext.Length];
-        if (bare.Length == 0) (bare, ext) = (name, "");
+        // Extension first, so cutting a long name keeps it.
+        var raw = (fileName ?? "").Trim();
+        if (raw.Length == 0) raw = "download";
+        var ext = Path.GetExtension(raw);
+        if (ext.Length is < 2 or > 12 || ext.Any(ch => ch == ' ' || char.IsControl(ch) || Invalid.Contains(ch))) ext = "";
+        var rawBare = raw[..^ext.Length];
+        if (rawBare.Trim().Length == 0) (rawBare, ext) = (raw, ""); // ".bashrc"
+        var bare = Sanitise(rawBare, MaxLength - ext.Length);
         for (int n = 0; ; n++)
         {
             var path = Path.Combine(folder, n == 0 ? bare + ext : $"{bare} ({n}){ext}");
@@ -90,10 +94,13 @@ public static class FileNames
     /// <summary>
     /// Files on disk belonging to the Download with <paramref name="stem"/>: its final file plus partials
     /// ("stem." + <see cref="OwnSuffix"/>). Skips anything another Download's longer stem claims
-    /// (e.g. "Clip.v2.mp4" when deleting "Clip").
+    /// (e.g. "Clip.v2.mp4" when deleting "Clip") and every file in <paramref name="notOurs"/>
+    /// (File Downloads' files, e.g. "Clip.zip").
     /// </summary>
-    public static IReadOnlyList<string> FilesOf(string stem, string formatId, string? filePath, IEnumerable<string> otherStems)
+    public static IReadOnlyList<string> FilesOf(string stem, string formatId, string? filePath, IEnumerable<string> otherStems,
+        IEnumerable<string>? notOurs = null)
     {
+        var excluded = new HashSet<string>(notOurs ?? [], StringComparer.FromComparison(PathCase));
         var ownSuffix = OwnSuffix(formatId);
         var folder = Path.GetDirectoryName(stem)!;
         var name = Path.GetFileName(stem);
@@ -110,6 +117,7 @@ public static class FileNames
                 if (!file.StartsWith(name + ".", PathCase)) continue;
                 if (!ownSuffix.IsMatch(file[(name.Length + 1)..])) continue;
                 if (others.Any(o => file.StartsWith(o, PathCase))) continue;
+                if (excluded.Contains(f)) continue;
                 files.Add(f);
             }
         if (filePath is not null && File.Exists(filePath) && !files.Contains(filePath, StringComparer.FromComparison(PathCase)))

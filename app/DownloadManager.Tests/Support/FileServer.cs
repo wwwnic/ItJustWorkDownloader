@@ -73,6 +73,9 @@ public sealed class FileServer : IAsyncDisposable
         if (file.RequireCookie is { } cookie && req.Cookie != cookie) { ctx.Response.StatusCode = 403; return; }
         if (file.RequireReferer is { } referer && req.Referer != referer) { ctx.Response.StatusCode = 403; return; }
         if (file.FailNext(req) is { } failStatus) { ctx.Response.StatusCode = failStatus; return; }
+        if (file.FailRangesFrom is { } fr && req.Range is { } rr && rr != "bytes=0-0"
+            && TryParseRange(rr, file.Content.Length, out var failFrom, out _) && failFrom >= fr.Offset)
+        { ctx.Response.StatusCode = fr.Status; return; }
 
         var content = file.Content;
         long from = 0, to = content.Length - 1;
@@ -169,6 +172,8 @@ public sealed class ServedFile
     public bool RangeOnlyForProbe { get; set; }
     /// <summary>Answer this status to the next N body requests (not the first-byte probe): transient server errors.</summary>
     public (int Count, int Status)? FailBodyRequests { get; set; }
+    /// <summary>Range requests starting at or after Offset answer Status (not the probe): one Segment that always fails.</summary>
+    public (long Offset, int Status)? FailRangesFrom { get; set; }
     /// <summary>Drop the connection after this many bytes on the next N body requests.</summary>
     public (int Count, long AfterBytes)? CutBodyRequests { get; set; }
 

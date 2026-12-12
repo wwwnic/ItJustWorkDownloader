@@ -55,7 +55,7 @@ export default function DownloadList() {
           <tbody>
             {downloads.map((d) => (
               <tr key={d.id}>
-                <td className="title" title={d.mediaUrl ?? d.pageUrl}>
+                <td className="title" title={d.kind === 'File' ? d.mediaUrl ?? d.pageUrl : d.pageUrl ?? d.mediaUrl}>
                   <span className="kind" title={d.kind === 'File' ? 'File' : 'Video'}>{d.kind === 'File' ? '📄' : '🎬'}</span>
                   {d.title || d.pageUrl || d.mediaUrl}
                 </td>

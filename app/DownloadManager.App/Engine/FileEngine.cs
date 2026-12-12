@@ -106,9 +106,26 @@ public sealed class FileEngine : IFileEngine, IDisposable
         {
             throw new EngineException($"The connection broke: {e.Message}", e);
         }
-        File.Move(part, targetPath);
-        File.Delete(ctrl);
+        try { File.Move(part, targetPath); }
+        catch (IOException e) when (File.Exists(targetPath))
+        {
+            throw new EngineException($"A file named {Path.GetFileName(targetPath)} is already in the download folder", e);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            throw DiskError(e);
+        }
+        TryDelete(ctrl);
         return new DownloadOutcome(targetPath);
+    }
+
+    /// <summary>A local file problem (disk full, file locked, no permission): not a network failure, not retried.</summary>
+    static EngineException DiskError(Exception e) => new($"Could not write the file: {e.Message}", e);
+
+    static void TryDelete(string path)
+    {
+        try { File.Delete(path); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* a stale control file is checked on the next run */ }
     }
 
     /// <summary>Partial file of a File Download.</summary>
@@ -130,19 +147,26 @@ public sealed class FileEngine : IFileEngine, IDisposable
         var meter = new Meter(total, 1, progress);
         meter.Report(force: true);
         await using (var body = await response.Content.ReadAsStreamAsync(ct))
-        await using (var file = new FileStream(part, FileMode.Create, FileAccess.Write, FileShare.Read, BufferSize, useAsync: true))
+        await using (var file = OpenOrDiskError(() => new FileStream(part, FileMode.Create, FileAccess.Write, FileShare.Read, BufferSize, useAsync: true)))
         {
             var buffer = new byte[BufferSize];
             int n;
             while ((n = await ReadAsync(body, buffer, ct)) > 0)
             {
-                await file.WriteAsync(buffer.AsMemory(0, n), ct);
+                try { await file.WriteAsync(buffer.AsMemory(0, n), ct); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw DiskError(e); }
                 meter.Add(n);
             }
         }
         if (total is { } t && meter.Done != t)
             throw new EngineException($"The connection closed early ({meter.Done} of {t} bytes)");
         meter.Report(force: true);
+    }
+
+    static T OpenOrDiskError<T>(Func<T> open)
+    {
+        try { return open(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw DiskError(e); }
     }
 
     // ---- Segments ----
@@ -193,6 +217,16 @@ public sealed class FileEngine : IFileEngine, IDisposable
         }
     }
 
+    /// <summary>
+    /// Like <see cref="SaveControl"/>, but a failed write (e.g. the file briefly held by an antivirus on
+    /// Windows) only loses the latest progress, not the download; the next save tries again.
+    /// </summary>
+    static void TrySaveControl(string ctrl, Control c, Lock gate)
+    {
+        try { SaveControl(ctrl, c, gate); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* next save */ }
+    }
+
     static void SaveControl(string ctrl, Control c, Lock gate)
     {
         string json;
@@ -217,18 +251,31 @@ public sealed class FileEngine : IFileEngine, IDisposable
             Url = request.Url, Size = size, ETag = probe.ETag, LastModified = probe.LastModified, Segments = Plan(size),
         };
         var gate = new Lock();
-        var meter = new Meter(size, control.Segments.Count, progress, control.Segments.Sum(s => s.Done));
+        var unfinished = control.Segments.Count(s => s.Done < s.Length);
+        var meter = new Meter(size, Math.Max(1, unfinished), progress, control.Segments.Sum(s => s.Done));
         meter.Report(force: true);
 
-        using (var handle = File.OpenHandle(part, fresh ? FileMode.Create : FileMode.Open, FileAccess.ReadWrite,
-                   FileShare.Read, FileOptions.Asynchronous))
+        using (var handle = OpenOrDiskError(() => File.OpenHandle(part, fresh ? FileMode.Create : FileMode.Open, FileAccess.ReadWrite,
+                   FileShare.Read, FileOptions.Asynchronous)))
         {
-            if (fresh) RandomAccess.SetLength(handle, size);
-            SaveControl(ctrl, control, gate);
+            if (fresh)
+            {
+                try { RandomAccess.SetLength(handle, size); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw DiskError(e); }
+            }
+            TrySaveControl(ctrl, control, gate);
 
             using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
             var workers = control.Segments.Where(s => s.Done < s.Length)
-                .Select(s => Task.Run(() => FetchSegmentAsync(request, s, handle, gate, meter, stop.Token))).ToList();
+                .Select(s => Task.Run(async () =>
+                {
+                    try { await FetchSegmentAsync(request, s, handle, gate, meter, stop.Token); }
+                    catch
+                    {
+                        stop.Cancel(); // one Segment failed: stop the others now, not when their turn to be awaited comes
+                        throw;
+                    }
+                })).ToList();
             var saver = Task.Run(async () =>
             {
                 try
@@ -236,7 +283,7 @@ public sealed class FileEngine : IFileEngine, IDisposable
                     while (true)
                     {
                         await Task.Delay(SaveInterval, stop.Token);
-                        SaveControl(ctrl, control, gate);
+                        TrySaveControl(ctrl, control, gate);
                     }
                 }
                 catch (OperationCanceledException) { }
@@ -256,7 +303,7 @@ public sealed class FileEngine : IFileEngine, IDisposable
             }
             stop.Cancel();
             await saver;
-            SaveControl(ctrl, control, gate);
+            TrySaveControl(ctrl, control, gate);
             meter.Report(force: true); // the Download's bytes match what is saved, also when paused or failed
             if (failure is not null)
             {
@@ -264,7 +311,8 @@ public sealed class FileEngine : IFileEngine, IDisposable
                 if (failure is OperationCanceledException) throw new EngineException("The download stopped unexpectedly", failure);
                 System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
             }
-            RandomAccess.FlushToDisk(handle);
+            try { RandomAccess.FlushToDisk(handle); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw DiskError(e); }
         }
         meter.Report(force: true);
     }
@@ -297,7 +345,8 @@ public sealed class FileEngine : IFileEngine, IDisposable
                     long offset, room;
                     lock (gate) (offset, room) = (segment.Start + segment.Done, segment.End - (segment.Start + segment.Done) + 1);
                     var take = (int)Math.Min(n, room);
-                    await RandomAccess.WriteAsync(handle, buffer.AsMemory(0, take), offset, ct);
+                    try { await RandomAccess.WriteAsync(handle, buffer.AsMemory(0, take), offset, ct); }
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw DiskError(e); }
                     lock (gate) segment.Done += take;
                     meter.Add(take);
                     failures = 0;
@@ -331,19 +380,22 @@ public sealed class FileEngine : IFileEngine, IDisposable
 
     /// <summary>
     /// GET <paramref name="request"/> (optionally a byte range), following redirects by hand: the Cookie
-    /// header is only sent while the host is still the original one. Headers only; the body is streamed.
+    /// header is only sent while the host is still the original one and the address hasn't dropped from https to http. Headers only; the body is streamed.
     /// </summary>
     async Task<HttpResponseMessage> SendAsync(FileRequest request, (long From, long? To)? range, CancellationToken ct)
     {
         var url = new Uri(request.Url);
         var originalHost = url.Host;
+        var originalScheme = url.Scheme;
         for (int hop = 0; ; hop++)
         {
             using var message = new HttpRequestMessage(HttpMethod.Get, url);
             if (range is { } r) message.Headers.Range = new RangeHeaderValue(r.From, r.To);
             if (!string.IsNullOrWhiteSpace(request.UserAgent)) message.Headers.TryAddWithoutValidation("User-Agent", request.UserAgent);
             if (!string.IsNullOrWhiteSpace(request.Referrer)) message.Headers.TryAddWithoutValidation("Referer", request.Referrer);
-            if (!string.IsNullOrWhiteSpace(request.Cookies) && string.Equals(url.Host, originalHost, StringComparison.OrdinalIgnoreCase))
+            // Same host only, and never from https down to http (the cookies may be Secure ones).
+            if (!string.IsNullOrWhiteSpace(request.Cookies) && string.Equals(url.Host, originalHost, StringComparison.OrdinalIgnoreCase)
+                && !(originalScheme == Uri.UriSchemeHttps && url.Scheme == Uri.UriSchemeHttp))
                 message.Headers.TryAddWithoutValidation("Cookie", request.Cookies);
             message.Headers.AcceptEncoding.ParseAdd("identity");
 
@@ -404,8 +456,8 @@ public sealed class FileEngine : IFileEngine, IDisposable
                     : null;
                 double? percent = total is > 0 ? Math.Min(100, done * 100.0 / total.Value) : total == 0 ? 100 : null;
                 p = new DownloadProgress(percent, done, total, speed, connections);
+                progress.Report(p); // inside the lock: reports from several Segments arrive in order
             }
-            progress.Report(p);
         }
     }
 }

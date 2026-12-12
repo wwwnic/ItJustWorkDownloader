@@ -6,7 +6,7 @@ import { detectedVideoKind } from './detection.js';
 import { pageChanged, tabUpdated, videoDetected, tabClosed, videosFor } from './tabs.js';
 import { badgeFor } from './health.js';
 import { checkHealth, createFileDownload, getSettings } from './api.js';
-import { shouldCapture, fileBody, captureOutcome, capturedMessage, CAPTURE_DEFAULT } from './capture.js';
+import { shouldCapture, fileBody, captureOutcome, capturedMessage, notePost, wasPosted, CAPTURE_DEFAULT } from './capture.js';
 
 const HEALTH_ALARM = 'health';
 
@@ -167,9 +167,18 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
 
 const NOTIFICATION_PREFIX = 'captured-';
 
+/** Recent form POSTs (url -> time): their downloads stay in Chrome. In memory: the download follows at once. */
+const posts = new Map();
+chrome.webRequest.onBeforeRequest.addListener((d) => notePost(posts, d, Date.now()), {
+  urls: ['<all_urls>'],
+  types: ['main_frame', 'sub_frame'],
+});
+
 /**
- * Chrome knows the final URL and suggested name here, before writing much. If capture applies: cancel and
- * erase Chrome's download, hand it to the App, and give it back to Chrome if the App can't take it.
+ * Chrome knows the final URL and suggested name here, and waits for suggest() before saving the file,
+ * while its download keeps going. If capture applies, the App is asked first; only once it has the
+ * download is Chrome's cancelled and erased. If the App can't take it, Chrome simply keeps its own
+ * download (same request, referrer and name).
  */
 chrome.downloads.onDeterminingFilename.addListener((item, suggest) => {
   (async () => {
@@ -177,7 +186,14 @@ chrome.downloads.onDeterminingFilename.addListener((item, suggest) => {
       chrome.storage.local.get('captureEnabled'),
       getHealth(),
     ]);
-    if (!shouldCapture(item, { enabled: captureEnabled, health, extensionId: chrome.runtime.id })) {
+    const posted = wasPosted(posts, item.url, Date.now());
+    if (!shouldCapture(item, { enabled: captureEnabled, health, extensionId: chrome.runtime.id, posted })) {
+      suggest();
+      return;
+    }
+    const out = await offerToApp(item);
+    if (out.kind !== 'created') {
+      console.warn('App could not take the download, Chrome keeps it:', out.reason);
       suggest();
       return;
     }
@@ -185,30 +201,22 @@ chrome.downloads.onDeterminingFilename.addListener((item, suggest) => {
       await chrome.downloads.cancel(item.id);
       await chrome.downloads.erase({ id: item.id });
     } catch (e) {
-      console.warn('could not cancel the Chrome download, leaving it to Chrome', e);
-      suggest();
-      return;
+      console.warn('could not remove Chrome\'s copy of a download the App has', e);
     }
     try { suggest(); } catch { /* the item is gone */ }
-    await capture(item);
+    notify(`${NOTIFICATION_PREFIX}${out.download?.id ?? Date.now()}`, 'Taken over by the App', capturedMessage(out.download));
   })().catch((e) => {
-    console.error('capture failed', e);
+    console.error('capture failed, Chrome keeps the download', e);
     try { suggest(); } catch { /* already answered */ }
   });
   return true; // suggest() is called asynchronously
 });
 
-async function capture(item) {
+/** Create File Download in the App with the page's cookies for the final URL. */
+async function offerToApp(item) {
   const url = item.finalUrl || item.url;
   const cookies = await chrome.cookies.getAll({ url }).catch(() => []);
-  const out = captureOutcome(await createFileDownload(fileBody(item, cookies, navigator.userAgent)));
-  if (out.kind === 'created') {
-    notify(`${NOTIFICATION_PREFIX}${out.download?.id ?? Date.now()}`, 'Taken over by the App', capturedMessage(out.download));
-    return;
-  }
-  // Give it back: Chrome downloads it again (byExtensionId = us, so it is not captured a second time).
-  console.warn('App could not take the download, giving it back to Chrome:', out.reason);
-  await chrome.downloads.download({ url });
+  return captureOutcome(await createFileDownload(fileBody(item, cookies, navigator.userAgent)));
 }
 
 function notify(id, title, message) {

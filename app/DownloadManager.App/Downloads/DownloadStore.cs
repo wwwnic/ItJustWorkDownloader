@@ -46,14 +46,13 @@ public sealed class DownloadStore
                 ? "ALTER TABLE downloads RENAME COLUMN queue_order TO waiting_order"
                 : "ALTER TABLE downloads ADD COLUMN waiting_order INTEGER NOT NULL DEFAULT 0");
         Execute("UPDATE downloads SET waiting_order = id WHERE waiting_order = 0");
-        // File Downloads: existing rows are videos.
-        if (!HasColumn("kind"))
-        {
-            Execute("ALTER TABLE downloads ADD COLUMN kind TEXT NOT NULL DEFAULT 'Video'");
-            Execute("ALTER TABLE downloads ADD COLUMN referrer TEXT NULL");
-            Execute("ALTER TABLE downloads ADD COLUMN cookies TEXT NULL");
-            Execute("ALTER TABLE downloads ADD COLUMN user_agent TEXT NULL");
-        }
+        // File Downloads: existing rows are videos. Each column on its own, so an upgrade cut short finishes next time.
+        foreach (var (column, type) in new[]
+                 {
+                     ("kind", "TEXT NOT NULL DEFAULT 'Video'"), ("referrer", "TEXT NULL"),
+                     ("cookies", "TEXT NULL"), ("user_agent", "TEXT NULL"),
+                 })
+            if (!HasColumn(column)) Execute($"ALTER TABLE downloads ADD COLUMN {column} {type}");
     }
 
     bool HasColumn(string name) =>

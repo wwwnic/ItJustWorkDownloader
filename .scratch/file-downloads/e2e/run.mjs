@@ -91,13 +91,24 @@ await page.click('#secret');
 const secret = await waitFor(async () => { const d = await appEntry('secret.bin'); return d?.state === 'Done' ? d : null; }, 'secret done');
 check('C cookie-protected file Done in the App', !!secret);
 
-// D. App refuses (422) → Chrome downloads it again, not captured twice
+// D. App refuses (422) -> Chrome keeps its own download (same name, not restarted, not in the App)
 await page.click('#picky');
 const picky = await waitFor(async () => (await chromeItems()).find((i) => i.url.includes('/picky/') && i.state === 'complete'), 'picky in Chrome');
-check('D given back to Chrome and completed there', !!picky, picky ? `byExtensionId=${picky.byExtensionId}` : '');
-check('D handed-back download started by the Extension', picky?.byExtensionId === extId);
+check('D Chrome keeps the download the App refused', !!picky && !picky.byExtensionId, picky ? `file=${picky.filename}` : '');
+check('D same file name as Chrome chose', !!picky?.filename.endsWith('picky.bin'));
 check('D not in the App list', !(await appEntry('picky.bin')));
-check('D captured only once', (await chromeItems()).filter((i) => i.url.includes('/picky/')).length === 1);
+check('D one Chrome download, not restarted', (await chromeItems()).filter((i) => i.url.includes('/picky/')).length === 1);
+if (picky) check('D Chrome file byte-identical', sha(fs.readFileSync(picky.filename)) === sha(fs.readFileSync(`${ROOT}/served_picky_picky.bin`)));
+
+// H. form POST download stays in Chrome (the App could only GET it)
+await page.click('#export');
+const exp = await waitFor(async () => (await chromeItems()).find((i) => i.url.includes('/export/') && i.state === 'complete'), 'export in Chrome');
+check('H form POST download stays in Chrome', !!exp && !exp.byExtensionId);
+if (exp) check('H Chrome got the real file', sha(fs.readFileSync(exp.filename)) === sha(fs.readFileSync(`${ROOT}/served_export_report.bin`)));
+check('H App never asked for it', (await stats())['/export/report.bin'].requests.every((r) => r.method === 'POST'));
+check('H not in the App list', !(await appEntry('report.bin')));
+await page.goto(SITE_URL + '/');
+await sleep(500);
 
 // E. switch off → Chrome keeps it
 await worker.evaluate(() => chrome.storage.local.set({ captureEnabled: false }));

@@ -16,10 +16,10 @@ Spec: `.scratch/file-downloads/spec.md`
 
 ## Answer
 
-`extension/src/capture.js` (pure) decides and builds the body; `background.js` listens on `chrome.downloads.onDeterminingFilename`, cancels and erases Chrome's item, reads cookies for the final URL with `chrome.cookies.getAll`, and calls `POST /api/downloads/file`. 201 shows a notification (click opens the App's page). 422, another status or no answer gives the download back with `chrome.downloads.download`; those items carry `byExtensionId` = the Extension, so they are never captured again. Capture is skipped when the switch is off, the App is offline or unpaired, the item is incognito, or the URL isn't http/https (blob:, data:, file: stay in Chrome).
+`extension/src/capture.js` (pure) decides and builds the body; `background.js` listens on `chrome.downloads.onDeterminingFilename`, reads cookies for the final URL with `chrome.cookies.getAll`, and calls `POST /api/downloads/file` while Chrome waits for the file name (its download keeps going meanwhile). 201: Chrome's item is cancelled and erased and a notification shows (click opens the App's page). 422, another status or no answer: Chrome keeps its own download (same request, referrer and name), nothing restarted. Capture is skipped when the switch is off, the App is offline or unpaired, the item is incognito, the URL isn't http/https (blob:, data:, file: stay in Chrome), or the download answers a form POST (`webRequest.onBeforeRequest` remembers page and frame POSTs for a minute; the App can only GET).
 
 Popup: "Take over Chrome downloads", stored as `captureEnabled` in `chrome.storage.local`, on by default. Manifest 0.2.0 adds downloads, cookies, notifications and an icon.
 
-Not done: Chrome doesn't say whether a download came from a form POST, so such a download is captured and the App re-requests it with GET; if the site refuses, the App answers 422 and Chrome gets it back.
-
 Tests: `extension/src/capture.test.js` (node --test). Real-Chrome behaviour: ticket 05.
+
+Review fixes (2026-12-12): Chrome's download is now only dropped once the App has it, instead of being cancelled first and restarted without its referrer and name; form POST downloads stay in Chrome.

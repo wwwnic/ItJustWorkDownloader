@@ -14,16 +14,36 @@ function webUrl(item) {
 /**
  * Should the Extension take this Chrome download over?
  * @param {object} item DownloadItem
- * @param {{enabled?: boolean, health: string, extensionId: string}} ctx
+ * @param {{enabled?: boolean, health: string, extensionId: string, posted?: boolean}} ctx
+ *   posted: the download answers a form POST (see wasPosted); the App can only GET, so Chrome keeps it.
  * @returns {boolean}
  */
-export function shouldCapture(item, { enabled = CAPTURE_DEFAULT, health, extensionId }) {
+export function shouldCapture(item, { enabled = CAPTURE_DEFAULT, health, extensionId, posted = false }) {
   if (!enabled) return false;
+  if (posted) return false;
   if (health !== 'paired') return false; // App offline or not paired: Chrome keeps it
   if (!item || item.state === 'complete' || item.state === 'interrupted') return false;
   if (item.incognito) return false; // incognito cookies never reach the App
-  if (item.byExtensionId && item.byExtensionId === extensionId) return false; // ours: a download handed back to Chrome
+  if (item.byExtensionId && item.byExtensionId === extensionId) return false; // started by this Extension
   return webUrl(item) !== null; // blob:, data:, file:, filesystem: stay in Chrome
+}
+
+/** How long a form POST is remembered: its download starts right after it. */
+export const POST_MEMORY_MS = 60_000;
+
+/**
+ * Records a page or frame request sent as POST (webRequest.onBeforeRequest details) in `posts`
+ * (Map url -> time), and forgets entries older than POST_MEMORY_MS.
+ */
+export function notePost(posts, details, now) {
+  for (const [url, at] of posts) if (now - at > POST_MEMORY_MS) posts.delete(url);
+  if (details?.method === 'POST' && /^https?:\/\//i.test(details.url ?? '')) posts.set(details.url, now);
+}
+
+/** Did this download's request (item.url, before redirects) come from a recent form POST? */
+export function wasPosted(posts, url, now) {
+  const at = posts.get(url);
+  return at !== undefined && now - at <= POST_MEMORY_MS;
 }
 
 /** Cookie header from chrome.cookies.getAll() results; null when none. */
@@ -55,13 +75,13 @@ export function fileBody(item, cookies, userAgent) {
 /**
  * What to do after Create File Download.
  * @param {{status?: number, body?: any, error?: unknown}} r
- * @returns {{kind: 'created', download: any} | {kind: 'give-back', reason: string}}
+ * @returns {{kind: 'created', download: any} | {kind: 'chrome-keeps', reason: string}}
  */
 export function captureOutcome(r) {
   if (r.status === 201) return { kind: 'created', download: r.body };
-  if (r.status === 422) return { kind: 'give-back', reason: r.body?.message ?? 'The App could not reach the file' };
-  if (r.error) return { kind: 'give-back', reason: 'The App did not answer' };
-  return { kind: 'give-back', reason: `The App answered ${r.status}` };
+  if (r.status === 422) return { kind: 'chrome-keeps', reason: r.body?.message ?? 'The App could not reach the file' };
+  if (r.error) return { kind: 'chrome-keeps', reason: 'The App did not answer' };
+  return { kind: 'chrome-keeps', reason: `The App answered ${r.status}` };
 }
 
 /** Notification text once the App has it. */
