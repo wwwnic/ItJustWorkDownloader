@@ -49,7 +49,7 @@ public sealed class FileServer : IAsyncDisposable
         lock (seen) return seen.Where(r => r.Path == path).ToList();
     }
 
-    /// <summary>Most requests for <paramref name="path"/> that were sending bytes at the same time.</summary>
+    /// <summary>Most requests for <paramref name="path"/> (first-byte probes aside) that were sending bytes at the same time.</summary>
     public int MaxInFlight(string path)
     {
         lock (files) return files.TryGetValue(path, out var f) ? f.MaxInFlight : 0;
@@ -99,7 +99,8 @@ public sealed class FileServer : IAsyncDisposable
         var length = to - from + 1;
         if (!file.HideLength) ctx.Response.ContentLength = length;
 
-        var killed = file.Enter();
+        var probe = req.Range == "bytes=0-0"; // the App's first-byte probe is not counted in MaxInFlight
+        var killed = file.Enter(count: !probe);
         try
         {
             var sent = 0L;
@@ -123,7 +124,7 @@ public sealed class FileServer : IAsyncDisposable
         }
         catch (OperationCanceledException) { /* client went away (pause) */ }
         catch (IOException) { }
-        finally { file.Leave(); }
+        finally { file.Leave(count: !probe); }
     }
 
     static bool TryParseRange(string header, long length, out long from, out long to)
@@ -184,15 +185,15 @@ public sealed class ServedFile
         lock (gate) { killer.Cancel(); killer = new(); }
     }
 
-    internal CancellationToken Enter()
+    internal CancellationToken Enter(bool count)
     {
         lock (gate)
         {
-            maxInFlight = Math.Max(maxInFlight, ++inFlight);
+            if (count) maxInFlight = Math.Max(maxInFlight, ++inFlight);
             return killer.Token;
         }
     }
-    internal void Leave() { lock (gate) inFlight--; }
+    internal void Leave(bool count) { if (count) lock (gate) inFlight--; }
 
     static bool IsProbe(SeenRequest r) => r.Range == "bytes=0-0";
 
