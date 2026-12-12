@@ -47,6 +47,11 @@ public class StreamTests
             "-hls_segment_filename", P("vts/s%03d.ts"), P("vts/index.m3u8"));
         Run("-i", P("src.mp4"), "-vn", "-c", "copy", "-f", "hls", "-hls_time", "1", "-hls_playlist_type", "vod",
             "-hls_segment_filename", P("ats/s%03d.ts"), P("ats/index.m3u8"));
+        // HLS TS with a third, data stream (as ID3 / timed metadata in many real streams)
+        Directory.CreateDirectory(P("tsd"));
+        File.WriteAllBytes(P("data.bin"), RandomNumberGenerator.GetBytes(4000));
+        Run("-i", P("src.mp4"), "-f", "data", "-i", P("data.bin"), "-map", "0", "-map", "1", "-c", "copy", "-f", "hls",
+            "-hls_time", "1", "-hls_playlist_type", "vod", "-hls_segment_filename", P("tsd/s%03d.ts"), P("tsd/index.m3u8"));
         Run("-i", P("src.mp4"), "-an", "-c", "copy", "-f", "mp4", P("v.mp4"));
         Run("-i", P("src.mp4"), "-vn", "-c", "copy", "-f", "mp4", P("a.m4a"));
         return dir;
@@ -120,6 +125,17 @@ public class StreamTests
         p.WaitForExit();
         var duration = lines.Select(l => double.TryParse(l, System.Globalization.CultureInfo.InvariantCulture, out var d) ? d : -1).Max();
         return (duration, string.Join(",", lines.Where(l => l is "video" or "audio").Order()));
+    }
+
+    static string AllStreams(string file)
+    {
+        var ffprobe = Path.Combine(Path.GetDirectoryName(Ffmpeg)!, OperatingSystem.IsWindows() ? "ffprobe.exe" : "ffprobe");
+        var psi = new ProcessStartInfo(ffprobe) { RedirectStandardOutput = true };
+        foreach (var a in new[] { "-v", "error", "-show_entries", "stream=codec_type", "-of", "csv=p=0", file }) psi.ArgumentList.Add(a);
+        using var p = Process.Start(psi)!;
+        var types = p.StandardOutput.ReadToEnd().Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        p.WaitForExit();
+        return string.Join(",", types.Order());
     }
 
     static void AssertPlays(string file)
@@ -294,13 +310,82 @@ public class StreamTests
         AssertPlays((string)done["filePath"]!);
     }
 
+    [Fact]
+    public async Task Hls_with_a_data_stream_becomes_an_mp4_with_only_picture_and_sound()
+    {
+        if (Ffmpeg is null) return;
+        await using var server = new FileServer();
+        var baseUrl = ServeDir(server, "/tsd", Path.Combine(Media.Value, "tsd"));
+        using var app = NewApp();
+        using var client = app.CreateAuthedClient();
+
+        var (_, id) = await Create(client, HlsFormat(baseUrl + "index.m3u8"), "With data");
+        var done = await WaitFor(client, id, d => State(d) is "Done" or "Failed", "settled");
+
+        Assert.True(State(done) == "Done", done.ToJsonString());
+        Assert.Equal(Path.Combine(app.DownloadFolder, "With data.mp4"), (string)done["filePath"]!);
+        Assert.Equal("audio,video", AllStreams((string)done["filePath"]!));
+        AssertPlays((string)done["filePath"]!);
+    }
+
+    [Fact]
+    public async Task A_playlist_behind_a_redirect_finds_its_fragments_where_it_landed()
+    {
+        if (Ffmpeg is null) return;
+        await using var server = new FileServer();
+        var real = ServeDir(server, "/cdn/v1", Path.Combine(Media.Value, "ts"));
+        var moved = server.Serve("/watch/index.m3u8", new ServedFile { RedirectTo = real + "index.m3u8" });
+        using var app = NewApp();
+        using var client = app.CreateAuthedClient();
+
+        var (url, id) = await Create(client, HlsFormat(moved), "Moved");
+        var done = await WaitFor(client, id, d => State(d) is "Done" or "Failed", "settled");
+
+        Assert.True(State(done) == "Done", done.ToJsonString());
+        AssertPlays((string)done["filePath"]!);
+        Assert.Empty(YtDlpFake.Calls(url)); // the App fetched it itself
+        Assert.Single(server.Requests("/cdn/v1/s000.ts"));
+    }
+
+    [Fact]
+    public async Task Removing_a_finished_stream_but_keeping_its_file_removes_its_work_files()
+    {
+        if (Ffmpeg is null) return;
+        await using var server = new FileServer();
+        var baseUrl = ServeDir(server, "/kept", Path.Combine(Media.Value, "ts"));
+        using var app = NewApp(keep: TimeSpan.FromHours(1)); // a player could still want them: they would stay
+        using var client = app.CreateAuthedClient();
+        var (_, id) = await Create(client, HlsFormat(baseUrl + "index.m3u8"), "Kept");
+        var done = await WaitFor(client, id, d => State(d) is "Done" or "Failed", "settled");
+        Assert.True(Directory.Exists(Path.Combine(app.DownloadFolder, "Kept.parts")));
+
+        Assert.True((await client.DeleteAsync($"/api/downloads/{id}?deleteFile=false")).IsSuccessStatusCode);
+
+        Assert.False(Directory.Exists(Path.Combine(app.DownloadFolder, "Kept.parts")));
+        AssertPlays((string)done["filePath"]!);
+    }
+
     [Theory]
     [InlineData("rtmp")]       // a protocol only yt-dlp speaks
     [InlineData("m3u8_404")]   // the playlist can't be fetched by the App
     [InlineData("no_resolve")] // yt-dlp can't say where the streams are
+    [InlineData("data_key")]   // an AES key given as a data: address
+    [InlineData("empty_range")] // a zero-length byte range
+    [InlineData("segment_500")] // the first Fragment never comes: never playable on the App's link meanwhile
     public async Task Streams_the_app_cannot_fetch_are_downloaded_by_yt_dlp(string kind)
     {
         await using var server = new FileServer();
+        var odd = kind switch
+        {
+            "data_key" => "#EXT-X-KEY:METHOD=AES-128,URI=\"data:text/plain;base64,AAAAAAAAAAAAAAAAAAAAAA==\"\n#EXTINF:1,\ns.ts\n",
+            "empty_range" => "#EXT-X-BYTERANGE:0@0\n#EXTINF:1,\ns.ts\n",
+            _ => "#EXTINF:1,\ns.ts\n#EXTINF:1,\ns.ts\n",
+        };
+        var oddUrl = server.Serve($"/odd-{kind}/index.m3u8", new ServedFile
+        {
+            Content = Encoding.UTF8.GetBytes($"#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXT-X-PLAYLIST-TYPE:VOD\n{odd}#EXT-X-ENDLIST\n"),
+        });
+        server.Serve($"/odd-{kind}/s.ts", new ServedFile { Content = new byte[1000], Status = 500 });
         var url = YtDlpFake.UniqueUrl("fallback");
         YtDlpFake.Register(url, new FakeScenario
         {
@@ -308,7 +393,8 @@ public class StreamTests
             {
                 "rtmp" => new JsonObject { ["format_id"] = "r", ["protocol"] = "rtmp", ["url"] = "rtmp://x/y", ["ext"] = "flv", ["vcodec"] = "h264", ["acodec"] = "aac" },
                 "m3u8_404" => HlsFormat(server.BaseUrl + "/missing.m3u8"),
-                _ => null,
+                "no_resolve" => null,
+                _ => HlsFormat(oddUrl),
             },
             Download = new FakeDownload { Ext = "mp4", TotalBytes = 1000, ProgressSteps = 2, StepDelayMs = 1 },
         });
@@ -317,7 +403,12 @@ public class StreamTests
         var response = await client.PostAsJsonAsync("/api/downloads", new { mediaUrl = url, formatId = "best", title = "Fallback" });
         var id = Id((await response.Content.ReadFromJsonAsync<JsonObject>())!);
 
-        var done = await WaitFor(client, id, d => State(d) is "Done" or "Failed", "settled");
+        var done = await WaitFor(client, id, d =>
+        {
+            // A player started on the App's own link now would lose it when yt-dlp takes over.
+            Assert.DoesNotContain("index.m3u8", (string?)d["playUrl"] ?? "");
+            return State(d) is "Done" or "Failed";
+        }, "settled");
 
         Assert.True(State(done) == "Done", done.ToJsonString());
         Assert.Single(YtDlpFake.Calls(url)); // the yt-dlp download

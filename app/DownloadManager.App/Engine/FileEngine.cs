@@ -563,7 +563,16 @@ public sealed class FileEngine : IFileEngine, IDisposable
                     message.Headers.TryAddWithoutValidation(name, value);
             message.Headers.AcceptEncoding.ParseAdd("identity");
 
-            var response = await http.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, ct);
+            // A server that takes the connection but never answers must not hold a worker for ever (retried).
+            HttpResponseMessage response;
+            var answer = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            answer.CancelAfter(AnswerTimeout);
+            try { response = await http.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, answer.Token); }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                throw new TransientException("The server did not answer");
+            }
+            finally { answer.Dispose(); }
             if ((int)response.StatusCode is >= 300 and < 400 && response.Headers.Location is { } location)
             {
                 response.Dispose();
@@ -575,6 +584,9 @@ public sealed class FileEngine : IFileEngine, IDisposable
             return response;
         }
     }
+
+    /// <summary>How long a server may take to start answering a request (then it is retried like a dropped connection).</summary>
+    internal TimeSpan AnswerTimeout { get; set; } = IdleTimeout;
 
     /// <summary>Headers the engine sets itself (a stream's own list may name them too).</summary>
     static readonly HashSet<string> ReservedHeaders = new(StringComparer.OrdinalIgnoreCase)
@@ -588,6 +600,13 @@ public sealed class FileEngine : IFileEngine, IDisposable
     /// they arrive (progress). More than <paramref name="maxBytes"/> fails.
     /// </summary>
     internal async Task<byte[]> GetBytesAsync(FileRequest request, (long From, long? To)? range, long maxBytes,
+        Action<int>? received, CancellationToken ct) => (await GetWithUrlAsync(request, range, maxBytes, received, ct)).Bytes;
+
+    /// <summary>
+    /// <see cref="GetBytesAsync"/>, plus the address the bytes came from after redirects (relative addresses in a
+    /// playlist are resolved against it, as players do).
+    /// </summary>
+    internal async Task<(byte[] Bytes, Uri Url)> GetWithUrlAsync(FileRequest request, (long From, long? To)? range, long maxBytes,
         Action<int>? received, CancellationToken ct)
     {
         var failures = 0;
@@ -615,7 +634,7 @@ public sealed class FileEngine : IFileEngine, IDisposable
                     received?.Invoke(n);
                 }
                 if (expected is { } e && memory.Length != e) throw new TransientException("The connection closed early");
-                return memory.ToArray();
+                return (memory.ToArray(), response.RequestMessage?.RequestUri ?? new Uri(request.Url));
             }
             catch (Exception e) when (!ct.IsCancellationRequested && e is TransientException or HttpRequestException or IOException)
             {

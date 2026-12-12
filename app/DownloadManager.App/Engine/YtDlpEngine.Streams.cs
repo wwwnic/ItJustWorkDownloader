@@ -108,11 +108,14 @@ static class StreamPlanParser
                 var pieces = new List<StreamPiece>();
                 foreach (var fr in list)
                 {
-                    var target = Str(fr, "url") ?? (Str(fr, "path") is { } path ? new Uri(new Uri(baseUrl), path).AbsoluteUri : null);
-                    if (target is null) return null;
+                    string? target;
+                    try { target = Str(fr, "url") ?? (Str(fr, "path") is { } path ? HlsPlaylist.WebUrl(new Uri(baseUrl), path) : null); }
+                    catch (Exception e) when (e is StreamUnsupportedException or UriFormatException) { return null; }
+                    if (target is null || !target.StartsWith("http", StringComparison.OrdinalIgnoreCase)) return null;
                     (long, long)? range = Str(fr, "range") is { } rs && rs.Split('-') is [var x, var y]
                         && long.TryParse(x, NumberStyles.Integer, CultureInfo.InvariantCulture, out var from)
                         && long.TryParse(y, NumberStyles.Integer, CultureInfo.InvariantCulture, out var to) ? (from, to) : null;
+                    if (range is { } rg && (rg.Item1 < 0 || rg.Item2 < rg.Item1)) return null;
                     pieces.Add(new StreamPiece(target, range, Num(fr, "duration") ?? -1));
                 }
                 // yt-dlp lists the initialization segment first, without a duration.

@@ -96,7 +96,7 @@ public static class PlaybackEndpoints
     {
         ctx.Response.Headers.CacheControl = "no-store";
         if (!KeyMatches(s, key, id) || s.Get(id) is null) { ctx.Response.StatusCode = 404; return; }
-        s.TouchPlayback(id); // a finished stream's work files stay while a player reads them
+        using var reading = s.OpenPlayback(id); // a finished stream's work files stay while a player reads them
 
         if (rest == "file" || rest.StartsWith("file/", StringComparison.Ordinal))
         {

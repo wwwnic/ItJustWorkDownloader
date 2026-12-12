@@ -37,7 +37,6 @@ public sealed class StreamEngine(FileEngine files, Func<string> ffmpeg, Func<str
                 job.Tracks.Add(plan.Tracks[i].Protocol == "http"
                     ? await PreparePlainAsync(job, i, ct)
                     : await PrepareFragmentsAsync(job, i, ct));
-            job.Publish(); // a player can start now: the first Fragments below are the ones it asks for first
             try
             {
                 // The first missing Fragment of each Track proves the App can fetch them (else yt-dlp, which may know
@@ -55,11 +54,15 @@ public sealed class StreamEngine(FileEngine files, Func<string> ffmpeg, Func<str
                 control.SetTracks([]);
                 throw;
             }
+            // A player can start only now: had the check above failed, yt-dlp would take over and the player's
+            // Fragments would be gone.
+            job.Publish();
             return job;
         }
         catch (Exception e) when (!ct.IsCancellationRequested && e is EngineException or StreamUnsupportedException
                                       or HttpRequestException or IOException or JsonException or CryptographicException
-                                      or UriFormatException or UnauthorizedAccessException or FormatException or OverflowException)
+                                      or UriFormatException or UnauthorizedAccessException or FormatException or OverflowException
+                                      or NotSupportedException or ArgumentException or InvalidOperationException)
         {
             if (created) TryDeleteDir(dir);
             return null;
@@ -81,8 +84,8 @@ public sealed class StreamEngine(FileEngine files, Func<string> ffmpeg, Func<str
         StreamPiece? init;
         if (track.Protocol == "hls")
         {
-            var text = Encoding.UTF8.GetString(await files.GetBytesAsync(job.RequestFor(track, track.Url), null, MaxPlaylistBytes, null, ct));
-            var media = HlsPlaylist.Parse(text, new Uri(track.Url));
+            var (bytes, landed) = await files.GetWithUrlAsync(job.RequestFor(track, track.Url), null, MaxPlaylistBytes, null, ct);
+            var media = HlsPlaylist.Parse(Encoding.UTF8.GetString(bytes), landed);
             (pieces, init) = (media.Pieces, media.Init);
         }
         else (pieces, init) = (track.Pieces!, track.Init);
@@ -245,9 +248,15 @@ public sealed class StreamEngine(FileEngine files, Func<string> ffmpeg, Func<str
             {
                 var args = new List<string> { "-hide_banner", "-loglevel", "error", "-nostdin", "-y" };
                 foreach (var input in inputs) args.AddRange(["-i", input.Path]);
+                // Picture and sound only: HLS often carries ID3 / timed-metadata data streams that mp4 and mkv refuse.
                 for (int i = 0; i < inputs.Count; i++)
-                    args.AddRange(["-map", inputs[i].Content switch { TrackContent.Video => $"{i}:v", TrackContent.Audio => $"{i}:a", _ => $"{i}" }]);
-                args.AddRange(["-c", "copy", .. extra, "-f", muxer, part]);
+                    args.AddRange(inputs[i].Content switch
+                    {
+                        TrackContent.Video => ["-map", $"{i}:v"],
+                        TrackContent.Audio => ["-map", $"{i}:a"],
+                        _ => ["-map", $"{i}:v?", "-map", $"{i}:a?"],
+                    });
+                args.AddRange(["-dn", "-ignore_unknown", "-c", "copy", .. extra, "-f", muxer, part]);
                 var r = await ProcessRunner.RunAsync(ffmpeg(), args, null, ct);
                 if (r.ExitCode == 0 && File.Exists(part) && new FileInfo(part).Length > 0)
                 {

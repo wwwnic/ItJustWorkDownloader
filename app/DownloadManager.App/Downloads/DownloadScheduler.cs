@@ -161,7 +161,9 @@ public sealed class DownloadScheduler(
                     : d.Kind == DownloadKind.File ? FileDownloadFiles(d)
                     : FileNames.FilesOf(d.OutputStem, d.FormatId, d.FilePath, store.All().Select(o => o.OutputStem),
                         store.All().Where(o => o.Kind == DownloadKind.File).SelectMany(FileDownloadPaths));
-                if (deleteFile && d.Kind == DownloadKind.Video) partsDir = StreamEngine.PartsDir(d.OutputStem);
+                // Stream work files: with the file, or when Done (the file is whole, so they are only a second copy).
+                if (d.Kind == DownloadKind.Video && (deleteFile || d.State == DownloadState.Done))
+                    partsDir = StreamEngine.PartsDir(d.OutputStem);
                 break;
             }
         }
@@ -173,7 +175,7 @@ public sealed class DownloadScheduler(
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
                 log.LogWarning(e, "Could not delete {Folder}", partsDir);
-                deleted = false;
+                if (deleteFile) deleted = false;
             }
         }
         return new DeleteResult(id, deleted);
@@ -293,7 +295,7 @@ public sealed class DownloadScheduler(
     /// <summary>
     /// Tracks of Downloads that stopped (Done or Paused) while a player may still read them, by id: a player that was
     /// watching a stream keeps going to the end after it finishes. A Done stream's work files ("stem.parts") are
-    /// deleted once no player asked for them for <see cref="PlaybackKeep"/>.
+    /// deleted once no player has had them open for <see cref="PlaybackKeep"/>.
     /// </summary>
     readonly ConcurrentDictionary<long, Retained> retained = new();
 
@@ -305,10 +307,38 @@ public sealed class DownloadScheduler(
         public long LastUsed = Environment.TickCount64;
     }
 
-    /// <summary>How long a finished stream's work files stay after a player last read them.</summary>
-    public TimeSpan PlaybackKeep { get; set; } = TimeSpan.FromMinutes(1);
+    /// <summary>
+    /// How long a finished stream's work files stay after the last player request ended. Long, so a VLC paused for a
+    /// while still finds the next part (VLC holds no request open while paused on HLS); they also go at App start.
+    /// </summary>
+    public TimeSpan PlaybackKeep { get; set; } = TimeSpan.FromHours(2);
 
     Timer? sweeper;
+
+    /// <summary>Player requests still being answered, by Download id: work files never go while one is open.</summary>
+    readonly ConcurrentDictionary<long, int> openReads = new();
+
+    /// <summary>
+    /// A player request for Download <paramref name="id"/> starts; disposing the result ends it. Work files stay while
+    /// any request is open (VLC reads a plain track over one long request) and for <see cref="PlaybackKeep"/> after.
+    /// </summary>
+    public IDisposable OpenPlayback(long id)
+    {
+        openReads.AddOrUpdate(id, 1, (_, n) => n + 1);
+        TouchPlayback(id);
+        return new PlaybackRead(this, id);
+    }
+
+    sealed class PlaybackRead(DownloadScheduler s, long id) : IDisposable
+    {
+        int disposed;
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref disposed, 1) == 1) return;
+            s.TouchPlayback(id);
+            if (s.openReads.AddOrUpdate(id, 0, (_, n) => n - 1) <= 0) s.openReads.TryRemove(KeyValuePair.Create(id, 0));
+        }
+    }
 
     /// <summary>A player read Download <paramref name="id"/>'s Tracks: its work files stay a while longer.</summary>
     public void TouchPlayback(long id)
@@ -335,7 +365,8 @@ public sealed class DownloadScheduler(
         var now = Environment.TickCount64;
         foreach (var (id, r) in retained)
         {
-            if (r.PartsDir is null || now - Interlocked.Read(ref r.LastUsed) < PlaybackKeep.TotalMilliseconds) continue;
+            if (r.PartsDir is null || openReads.ContainsKey(id)
+                || now - Interlocked.Read(ref r.LastUsed) < PlaybackKeep.TotalMilliseconds) continue;
             if (!retained.TryRemove(KeyValuePair.Create(id, r))) continue;
             DeletePartsDir(r.PartsDir);
         }

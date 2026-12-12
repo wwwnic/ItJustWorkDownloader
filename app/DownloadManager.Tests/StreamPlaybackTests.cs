@@ -241,6 +241,37 @@ public class StreamPlaybackTests
     }
 
     [Fact]
+    public async Task A_finished_streams_work_files_stay_while_a_player_request_is_open()
+    {
+        if (Ffmpeg is null) return;
+        await using var server = new FileServer();
+        var source = ServeDir(server, "/open", "ts");
+        var (app, client) = NewApp(keep: TimeSpan.FromMilliseconds(300));
+        using var _ = app;
+        using var __ = client;
+        var scheduler = app.Services.GetRequiredService<DownloadScheduler>();
+        var id = await Create(client, Hls(source), "Open");
+        var parts = Path.Combine(app.DownloadFolder, "Open.parts");
+        var reading = scheduler.OpenPlayback(id); // e.g. VLC reading a plain track over one long request
+
+        var done = await WaitFor(client, id, d => State(d) is "Done" or "Failed", "settled");
+        Assert.Equal("Done", State(done));
+        await Task.Delay(1500);
+        Assert.True(Directory.Exists(parts)); // well past the keep time, but still open
+
+        reading.Dispose();
+        for (int i = 0; i < 100 && Directory.Exists(parts); i++) await Task.Delay(50);
+        Assert.False(Directory.Exists(parts));
+    }
+
+    [Fact]
+    public void A_paused_player_has_hours_before_a_finished_streams_work_files_go()
+    {
+        using var app = new AppFactory();
+        Assert.True(app.Services.GetRequiredService<DownloadScheduler>().PlaybackKeep >= TimeSpan.FromHours(1));
+    }
+
+    [Fact]
     public async Task Work_files_of_finished_streams_are_removed_at_app_start()
     {
         if (Ffmpeg is null) return;

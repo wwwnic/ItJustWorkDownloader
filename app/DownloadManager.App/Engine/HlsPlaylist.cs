@@ -55,7 +55,7 @@ public static partial class HlsPlaylist
                 var method = a.GetValueOrDefault("METHOD", "NONE");
                 if (method == "NONE") key = null;
                 else if (method == "AES-128" && a.TryGetValue("URI", out var uri))
-                    key = new HlsKey(new Uri(baseUrl, uri).AbsoluteUri, a.TryGetValue("IV", out var iv) ? ParseIv(iv) : null);
+                    key = new HlsKey(WebUrl(baseUrl, uri), a.TryGetValue("IV", out var iv) ? ParseIv(iv) : null);
                 else throw new StreamUnsupportedException($"stream encrypted with {method}");
                 if (a.TryGetValue("KEYFORMAT", out var format) && format != "identity")
                     throw new StreamUnsupportedException($"stream key format {format}");
@@ -68,11 +68,11 @@ public static partial class HlsPlaylist
                 (long From, long To)? range = null;
                 if (a.TryGetValue("BYTERANGE", out var br) && ParseByteRange(br) is { } r)
                     range = (r.Offset ?? 0, (r.Offset ?? 0) + r.Length - 1);
-                init = new StreamPiece(new Uri(baseUrl, uri).AbsoluteUri, range, 0, Key: key);
+                init = new StreamPiece(WebUrl(baseUrl, uri), range, 0, Key: key);
             }
             else if (!line.StartsWith('#'))
             {
-                var url = new Uri(baseUrl, line).AbsoluteUri;
+                var url = WebUrl(baseUrl, line);
                 (long From, long To)? range = null;
                 if (byteRange is { } r)
                 {
@@ -92,12 +92,22 @@ public static partial class HlsPlaylist
         return new HlsMedia(pieces, init);
     }
 
+    /// <summary>An address in the playlist, resolved; anything but http(s) (data:, ftp:, file:...) is left to yt-dlp.</summary>
+    internal static string WebUrl(Uri baseUrl, string reference)
+    {
+        if (!Uri.TryCreate(baseUrl, reference, out var url) || url.Scheme is not ("http" or "https"))
+            throw new StreamUnsupportedException("a stream with a non-web address");
+        return url.AbsoluteUri;
+    }
+
     static (long Length, long? Offset) ParseByteRange(string s)
     {
         var at = s.IndexOf('@');
-        return at < 0
-            ? (long.Parse(s, CultureInfo.InvariantCulture), null)
+        var (length, offset) = at < 0
+            ? (long.Parse(s, CultureInfo.InvariantCulture), (long?)null)
             : (long.Parse(s[..at], CultureInfo.InvariantCulture), long.Parse(s[(at + 1)..], CultureInfo.InvariantCulture));
+        if (length <= 0 || offset < 0) throw new StreamUnsupportedException("a stream with an empty byte range");
+        return (length, offset);
     }
 
     static byte[] ParseIv(string s)
