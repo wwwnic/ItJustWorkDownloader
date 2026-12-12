@@ -5,7 +5,7 @@
 //   videos = Detected Videos spotted in the tab's network responses (the page itself is added by videosFor).
 //
 // A Detected Video (what videosFor returns, and what the popup / ticket 10 use):
-//   { pageUrl, mediaUrl, kind, label }
+//   { pageUrl, mediaUrl, kind, label, pageTitle }
 //   kind 'page' = the tab's own URL (mediaUrl null); else 'mp4'|'webm'|'hls'|'video'.
 
 const MAX_PER_TAB = 50;
@@ -44,6 +44,17 @@ export function titleChanged(state, tabId, title) {
   return tab ? put(state, tabId, { ...tab, title }) : state;
 }
 
+/**
+ * chrome.tabs.onUpdated → new state. A tab URL that differs from the recorded page (hash aside) starts a new
+ * page: Chrome error pages (404 with no body, connection refused) fire no webNavigation.onCommitted, so without
+ * this the previous page's Detected Videos would stay listed.
+ */
+export function tabUpdated(state, tabId, info, tab) {
+  if ((info.url || info.status === 'complete') && tab?.url) return pageChanged(state, tabId, { url: tab.url, title: tab.title });
+  if (info.title) return titleChanged(state, tabId, info.title);
+  return state;
+}
+
 export function videoDetected(state, tabId, { url, kind }) {
   const tab = state[tabId] ?? { pageUrl: null, title: '', videos: [] };
   const videos = spotted(tab);
@@ -65,10 +76,10 @@ export function videosFor(state, tabId) {
   if (!tab) return [];
   const videos = [];
   if (isWebUrl(tab.pageUrl)) {
-    videos.push({ pageUrl: tab.pageUrl, mediaUrl: null, kind: 'page', label: tab.title || tab.pageUrl });
+    videos.push({ pageUrl: tab.pageUrl, mediaUrl: null, kind: 'page', label: tab.title || tab.pageUrl, pageTitle: tab.title });
   }
   for (const v of spotted(tab)) {
-    videos.push({ pageUrl: tab.pageUrl, mediaUrl: v.mediaUrl, kind: v.kind, label: fileLabel(v.mediaUrl) });
+    videos.push({ pageUrl: tab.pageUrl, mediaUrl: v.mediaUrl, kind: v.kind, label: fileLabel(v.mediaUrl), pageTitle: tab.title });
   }
   return videos;
 }

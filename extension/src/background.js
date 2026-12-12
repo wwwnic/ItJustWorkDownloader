@@ -3,7 +3,7 @@
 // All listeners are registered synchronously at top level (MV3 requirement).
 
 import { detectedVideoKind } from './detection.js';
-import { pageChanged, titleChanged, videoDetected, tabClosed, videosFor } from './tabs.js';
+import { pageChanged, tabUpdated, videoDetected, tabClosed, videosFor } from './tabs.js';
 import { badgeFor } from './health.js';
 import { checkHealth } from './api.js';
 
@@ -111,14 +111,9 @@ chrome.webNavigation.onCommitted.addListener(onNavigated);
 chrome.webNavigation.onHistoryStateUpdated.addListener(onNavigated); // SPA (YouTube)
 
 chrome.tabs.onUpdated.addListener((tabId, info, tab) => {
-  if (info.title) changeTab(tabId, (s) => (s[tabId] ? titleChanged(s, tabId, info.title) : s));
-  // Chrome may reset per-tab badge on navigation; repaint once loading settles.
-  // Also catches a title that didn't "change" across navigation.
-  if (info.status === 'complete' && tab.url) {
-    changeTab(tabId, (s) =>
-      s[tabId] ? (tab.title ? titleChanged(s, tabId, tab.title) : s) : pageChanged(s, tabId, { url: tab.url, title: tab.title }),
-    );
-  }
+  // A new URL resets the tab (also error pages, which fire no onCommitted); a new title relabels it.
+  // Chrome may reset per-tab badge on navigation; changeTab repaints it, also once loading settles.
+  if (info.url || info.status === 'complete' || info.title) changeTab(tabId, (s) => tabUpdated(s, tabId, info, tab));
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => {

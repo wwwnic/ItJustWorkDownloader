@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { pageChanged, titleChanged, videoDetected, tabClosed, videosFor } from './tabs.js';
+import { pageChanged, titleChanged, tabUpdated, videoDetected, tabClosed, videosFor } from './tabs.js';
 
 const TAB = 7;
 
@@ -8,7 +8,13 @@ test('a web page is itself a Detected Video, labelled by its title', () => {
   let s = pageChanged({}, TAB, { url: 'https://www.youtube.com/watch?v=abc', title: '' });
   s = titleChanged(s, TAB, 'Funny cats - YouTube');
   assert.deepEqual(videosFor(s, TAB), [
-    { pageUrl: 'https://www.youtube.com/watch?v=abc', mediaUrl: null, kind: 'page', label: 'Funny cats - YouTube' },
+    {
+      pageUrl: 'https://www.youtube.com/watch?v=abc',
+      mediaUrl: null,
+      kind: 'page',
+      label: 'Funny cats - YouTube',
+      pageTitle: 'Funny cats - YouTube',
+    },
   ]);
 });
 
@@ -30,6 +36,7 @@ test('a video file spotted in network responses is recorded with the page it was
     mediaUrl: 'https://cdn.example.com/videos/My%20Clip.mp4?sig=x',
     kind: 'mp4',
     label: 'My Clip.mp4',
+    pageTitle: 'Watch',
   });
 });
 
@@ -98,4 +105,25 @@ test('state survives a JSON round trip (stored in chrome.storage.session)', () =
   s = videoDetected(s, TAB, { url: 'https://cdn.example.com/a.mp4', kind: 'mp4' });
   const restored = JSON.parse(JSON.stringify(s));
   assert.deepEqual(videosFor(restored, TAB), videosFor(s, TAB));
+});
+
+test('tab moving to another URL without a committed page (Chrome error page) starts afresh', () => {
+  let s = pageChanged({}, TAB, { url: 'https://example.com/watch/1', title: 'Watch' });
+  s = videoDetected(s, TAB, { url: 'https://cdn.example.com/a.mp4', kind: 'mp4' });
+  s = tabUpdated(s, TAB, { url: 'https://example.com/missing' }, { url: 'https://example.com/missing', title: 'example.com' });
+  assert.deepEqual(videosFor(s, TAB).map((v) => [v.kind, v.pageUrl]), [['page', 'https://example.com/missing']]);
+});
+
+test('tab updates on the same page keep its Detected Videos and pick up the title', () => {
+  let s = pageChanged({}, TAB, { url: 'https://example.com/watch/1', title: '' });
+  s = videoDetected(s, TAB, { url: 'https://cdn.example.com/a.mp4', kind: 'mp4' });
+  s = tabUpdated(s, TAB, { title: 'Watch' }, { url: 'https://example.com/watch/1', title: 'Watch' });
+  s = tabUpdated(s, TAB, { url: 'https://example.com/watch/1#t=30' }, { url: 'https://example.com/watch/1#t=30', title: 'Watch' });
+  s = tabUpdated(s, TAB, { status: 'complete' }, { url: 'https://example.com/watch/1#t=30', title: 'Watch' });
+  assert.deepEqual(videosFor(s, TAB).map((v) => v.label), ['Watch', 'a.mp4']);
+});
+
+test('tab updates for a tab not seen yet record its page', () => {
+  const s = tabUpdated({}, TAB, { status: 'complete' }, { url: 'https://example.com/v', title: 'V' });
+  assert.equal(videosFor(s, TAB)[0].label, 'V');
 });
