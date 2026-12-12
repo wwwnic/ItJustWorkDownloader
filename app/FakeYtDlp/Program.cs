@@ -55,7 +55,7 @@ if (cli.DumpJson)
     if (scenario.InfoDelayMs > 0) Thread.Sleep(scenario.InfoDelayMs);
     // Only yt-dlp's generic extractor knows this URL: without it there is no extractor at all.
     var noGeneric = cli.UseExtractors?.Split(',').Any(e => e.Trim() == "-generic") == true;
-    if (noGeneric && (scenario.GenericOnly || scenario.Info is null))
+    if (noGeneric && (scenario.GenericOnly || (scenario.Info is null && !scenario.HasExtractor)))
         return Fail(new FakeFailure { Stderr = "ERROR: No suitable extractor found for URL {url}" });
     if (scenario.Info is null) return Fail(scenario.InfoFailure);
     stdout.WriteLine(scenario.Info.ToJsonString());

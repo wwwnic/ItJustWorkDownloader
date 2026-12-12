@@ -114,7 +114,9 @@ public sealed class QuickFormats(FileEngine files)
 
         // The best variant's playlist: is it a finished video (live → yt-dlp), and how long (sizes)?
         var best = master.Variants.MaxBy(v => (v.Height, v.Bandwidth))!;
-        var (mediaBytes, mediaUrl) = await files.GetWithUrlAsync(request with { Url = best.Url }, null, MaxPlaylistBytes, null, ct);
+        // The player's cookies are for the master playlist's host only (as StreamEngine.RequestFor sends them).
+        var cookies = SameHost(request.Url, best.Url) ? request.Cookies : null;
+        var (mediaBytes, mediaUrl) = await files.GetWithUrlAsync(request with { Url = best.Url, Cookies = cookies }, null, MaxPlaylistBytes, null, ct);
         var media = HlsPlaylist.Parse(Encoding.UTF8.GetString(mediaBytes), mediaUrl);
         var duration = media.Pieces.Sum(p => p.Duration);
 
@@ -129,6 +131,10 @@ public sealed class QuickFormats(FileEngine files)
         else if (!master.Silent) formats.Add(new Format(YtDlpEngine.ExtractedAudioFormatId, "Audio only", null));
         return formats;
     }
+
+    static bool SameHost(string a, string b) =>
+        Uri.TryCreate(a, UriKind.Absolute, out var x) && Uri.TryCreate(b, UriKind.Absolute, out var y)
+        && string.Equals(x.Host, y.Host, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>The URL's file name without extension, as yt-dlp titles a media URL ("master", "video").</summary>
     internal static string TitleOf(string url)

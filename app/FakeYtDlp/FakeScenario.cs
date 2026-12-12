@@ -30,6 +30,12 @@ public sealed class FakeScenario
     /// </summary>
     public bool GenericOnly { get; set; }
 
+    /// <summary>
+    /// A real extractor matches this URL even with generic excluded: when <see cref="Info"/> is null the listing fails with
+    /// <see cref="InfoFailure"/> (a private video, a rate limit) instead of "No suitable extractor found".
+    /// </summary>
+    public bool HasExtractor { get; set; }
+
     /// <summary>Milliseconds the listing (<c>-J</c> without <c>-f</c>) takes before it answers.</summary>
     public int InfoDelayMs { get; set; }
 

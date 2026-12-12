@@ -251,12 +251,24 @@ async function pump() {
   for (const t of await chrome.tabs.query({ active: true })) if (!timers.has(t.id)) prepareTab(t.id).catch((e) => console.error('prepare failed', e));
 }
 
+/** Preparing turned off: aborts what was asked in advance, except requests a popup click is waiting for. */
 function stopPreparing() {
+  const stopped = [];
   for (const [id, r] of preparing) {
-    if (!r.counted) continue;
+    if (!r.counted || r.joined) continue;
     r.controller.abort();
     preparing.delete(id);
+    stopped.push(r);
   }
+  updatePrepared((all) => {
+    let out = all;
+    for (const { tabId, key } of stopped) {
+      if (out[tabId]?.[key]?.state !== 'preparing') continue;
+      const { [key]: _gone, ...rest } = out[tabId];
+      out = { ...out, [tabId]: rest };
+    }
+    return out;
+  });
 }
 
 /** Ask for the tab's entries (prepare.toPrepare) if it's the active tab, the App is paired and preparing is on. */
@@ -291,7 +303,10 @@ function startPreparing(tabId, video, counted) {
   const key = entryKey(video);
   const id = `${tabId} ${key}`;
   const running = preparing.get(id);
-  if (running) return running.promise;
+  if (running) {
+    if (!counted) running.joined = true; // a popup click waits for it: turning preparing off leaves it running
+    return running.promise;
+  }
   const run = { tabId, key, counted, controller: new AbortController() };
   const current = () => preparing.get(id) === run;
   preparing.set(id, run);
@@ -300,13 +315,8 @@ function startPreparing(tabId, video, counted) {
     const r = await listFormats(video, await headersFor(video), run.controller.signal);
     if (!current()) return r; // the tab left the page: aborted, nothing kept
     preparing.delete(id);
-    const kept = keptFor(r, Date.now());
-    await updatePrepared((all) => {
-      const tab = { ...all[tabId] };
-      if (kept) tab[key] = kept;
-      else delete tab[key];
-      return { ...all, [tabId]: tab };
-    });
+    const kept = keptFor(r, Date.now()); // a failure is kept too: holds the entry back, no request loop
+    await updatePrepared((all) => ({ ...all, [tabId]: { ...all[tabId], [key]: kept } }));
     await repaint(tabId);
     pump();
     return r;

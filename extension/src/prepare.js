@@ -2,8 +2,10 @@
 // popup can draw the picker at once. This module decides what to ask and what to keep. Pure: no chrome.*, no fetch.
 //
 // Kept per tab in chrome.storage.session as { [tabId]: { [key]: Prepared } }, key = entryKey(video).
-// Prepared = { state: 'preparing', at } | { state: 'ready'|'unsupported', at, response: { status, body } }
+// Prepared = { state: 'preparing', at } | { state: 'ready'|'unsupported', at, response: { status, body } } | { state: 'failed', at }
 //   'preparing' is only a hint for the popup: the worker's own list of running requests decides.
+//   'failed' (App error, timeout, offline) isn't an answer to show: it only keeps the entry from being asked again
+//   for RETRY_MS, so an App that keeps failing isn't asked over and over.
 
 /** Wait this long after a tab's last Detected Video before preparing it: players load several files at first. */
 export const PREPARE_DELAY_MS = 1500;
@@ -13,6 +15,8 @@ export const MAX_PREPARING = 2;
 export const MAX_MEDIA = 3;
 /** How long a list of Formats or a "not supported" answer is kept. */
 export const KEEP_MS = 10 * 60 * 1000;
+/** After a failed request, the entry isn't prepared again for this long (a click in the popup still asks). */
+export const RETRY_MS = 60 * 1000;
 export const PREPARE_DEFAULT = true;
 
 const VIDEO_ADDRESS = /\.(m3u8|mp4|webm|mkv|mov|avi|flv|wmv|mpg|mpeg|3gp|ogv|m2ts)$/i;
@@ -55,16 +59,21 @@ export function isKeepable(r) {
   return r?.status === 200 || r?.status === 422;
 }
 
-/** The answer to keep for a List Formats result, or null. */
+/** What to keep for a List Formats result: the answer, or a 'failed' mark that holds back the next try. */
 export function keptFor(r, now) {
-  if (!isKeepable(r)) return null;
+  if (!isKeepable(r)) return { state: 'failed', at: now };
   const ready = r.status === 200 && r.body?.formats?.length > 0;
   return { state: ready ? 'ready' : 'unsupported', at: now, response: { status: r.status, body: r.body } };
 }
 
-/** A kept answer that can still be used (not 'preparing', not expired). */
+/** A kept answer that can still be used (not 'preparing' or 'failed', not expired). */
 export function isFresh(prepared, now) {
-  return !!prepared && prepared.state !== 'preparing' && !!prepared.response && now - prepared.at < KEEP_MS;
+  return !!prepared && !!prepared.response && now - prepared.at < KEEP_MS;
+}
+
+/** A recent failure: don't prepare the entry again yet. */
+export function isHeldBack(prepared, now) {
+  return prepared?.state === 'failed' && now - prepared.at < RETRY_MS;
 }
 
 /**
@@ -76,7 +85,8 @@ export function isFresh(prepared, now) {
  */
 export function pickNext(candidates, kept, runningKeys, runningCount, now) {
   const free = Math.max(0, MAX_PREPARING - runningCount);
-  return candidates.filter((v) => !runningKeys.has(entryKey(v)) && !isFresh(kept?.[entryKey(v)], now)).slice(0, free);
+  const waiting = (v) => !runningKeys.has(entryKey(v)) && !isFresh(kept?.[entryKey(v)], now) && !isHeldBack(kept?.[entryKey(v)], now);
+  return candidates.filter(waiting).slice(0, free);
 }
 
 /**
@@ -88,7 +98,8 @@ export function pruneKept(kept = {}, videos, runningKeys, now) {
   const out = {};
   let changed = false;
   for (const [key, p] of Object.entries(kept)) {
-    const keep = listed.has(key) && (p.state === 'preparing' ? runningKeys.has(key) : isFresh(p, now));
+    const alive = p.state === 'preparing' ? runningKeys.has(key) : p.state === 'failed' ? isHeldBack(p, now) : isFresh(p, now);
+    const keep = listed.has(key) && alive;
     if (keep) out[key] = p;
     else changed = true;
   }

@@ -25,7 +25,8 @@ List Formats (`YtDlpEngine.FormatsArgs`):
     yt-dlp -J --no-playlist --no-warnings [--use-extractors default,-generic] -- <url>
 
 `--use-extractors default,-generic` (the App's first look at a page, see `FormatsEndpoint`): a scenario with
-`GenericOnly` (or none at all) fails with `ERROR: No suitable extractor found for URL <url>`. `InfoDelayMs`
+`GenericOnly` (or none at all) fails with `ERROR: No suitable extractor found for URL <url>`, unless
+`HasExtractor` says a real extractor matches (it then fails with `InfoFailure`, like a private video). `InfoDelayMs`
 makes the listing slow.
 
 stdout = one JSON object (yt-dlp info dict: `title`, `formats[]` with `format_id`, `ext`, `vcodec`,

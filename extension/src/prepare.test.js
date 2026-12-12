@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   entryKey, isPagePlayerUrl, toPrepare, keptFor, isFresh, pickNext, pruneKept, readyCount, bestText, preparedText,
-  KEEP_MS, MAX_PREPARING,
+  KEEP_MS, MAX_PREPARING, RETRY_MS,
 } from './prepare.js';
 
 const PAGE = 'https://site.test/watch/1';
@@ -37,9 +37,10 @@ test('Formats and "not supported" are kept; errors are not', () => {
   assert.equal(keptFor(formats('720p (mp4)'), 5).state, 'ready');
   assert.equal(keptFor({ status: 422, body: { message: 'Video not supported' } }, 5).state, 'unsupported');
   assert.equal(keptFor({ status: 200, body: { formats: [] } }, 5).state, 'unsupported');
-  assert.equal(keptFor({ error: { name: 'TypeError' } }, 5), null);
-  assert.equal(keptFor({ status: 401, body: {} }, 5), null);
-  assert.equal(keptFor({ status: 500, body: {} }, 5), null);
+  for (const r of [{ error: { name: 'TypeError' } }, { status: 401, body: {} }, { status: 500, body: {} }]) {
+    assert.deepEqual(keptFor(r, 5), { state: 'failed', at: 5 });
+    assert.ok(!isFresh(keptFor(r, 5), 5), 'a failure is no answer to show');
+  }
 });
 
 test('kept answers last 10 minutes', () => {
@@ -93,4 +94,14 @@ test('detail line: best quality once ready', () => {
   assert.equal(preparedText({ state: 'preparing', at: 0 }, 1), 'getting info…');
   assert.equal(preparedText(undefined, 1), '');
   assert.equal(preparedText(keptFor(formats('720p (mp4)'), 0), KEEP_MS), '');
+});
+
+test('a failed request holds the entry back for a minute, then it is asked again', () => {
+  const kept = { [media(1).mediaUrl]: keptFor({ status: 500, body: {} }, 1000) };
+  assert.deepEqual(pickNext([media(1), media(2)], kept, new Set(), 0, 1000 + RETRY_MS - 1).map(entryKey), [media(2).mediaUrl]);
+  assert.deepEqual(pickNext([media(1)], kept, new Set(), 0, 1000 + RETRY_MS).map(entryKey), [media(1).mediaUrl]);
+  assert.equal(pruneKept(kept, [media(1)], new Set(), 1000 + 5), kept, 'kept while held back');
+  assert.deepEqual(pruneKept(kept, [media(1)], new Set(), 1000 + RETRY_MS), {});
+  assert.equal(preparedText(kept[media(1).mediaUrl], 1001), '');
+  assert.equal(readyCount(kept, [media(1)], 1001), 0);
 });

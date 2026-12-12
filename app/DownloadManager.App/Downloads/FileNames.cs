@@ -77,17 +77,25 @@ public static class FileNames
 
     /// <summary>
     /// After "stem.": what yt-dlp writes for one Download: final "ext", "part", "f&lt;format&gt;.ext" (one
-    /// stream; format = digits or a token of this Download's Format id), "temp.ext" (merge), each
+    /// stream; format = digits or a token of this Download's Format id, or any format name when the id is a selector
+    /// such as "bv*+ba/b": yt-dlp names the files after the format it chose), "temp.ext" (merge), each
     /// optionally + ".part", ".part-FragN[.part]" or ".ytdl".
     /// </summary>
     static Regex OwnSuffix(string formatId)
     {
-        var formats = formatId.Split(['+', '/'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Select(Regex.Escape).Prepend(@"\d+");
+        var tokens = formatId.Split(['+', '/'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var formats = tokens.Select(Regex.Escape).Prepend(@"\d+");
+        if (IsSelector(formatId, tokens)) formats = formats.Append(@"[\w-]+");
         return new Regex(
             $@"^(?:f(?:{string.Join("|", formats)})\.)?(?:temp\.)?[A-Za-z0-9]{{1,5}}(?:\.part(?:-Frag\d+(?:\.part)?)?|\.ytdl)?$",
             RegexOptions.CultureInvariant);
     }
+
+    static readonly HashSet<string> SelectorWords = ["b", "ba", "bv", "w", "wa", "wv", "best", "bestaudio", "bestvideo", "worst"];
+
+    /// <summary>A yt-dlp format selector (Quick Formats ids, e.g. "bv*[height=720]+ba/b[height=720]"), not concrete ids.</summary>
+    static bool IsSelector(string formatId, string[] tokens) =>
+        formatId.IndexOfAny(['*', '[', ']', '=', '<', '>']) >= 0 || tokens.Any(SelectorWords.Contains);
 
     static StringComparison PathCase => OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 

@@ -30,7 +30,15 @@ public static class FormatsEndpoint
                 return Results.BadRequest(new { error = "bad_request", message = "pageUrl or mediaUrl is required" });
             if (page == media) media = null; // the tab's own address is the video
             var headers = RequestHeaders.From(body!.Referrer, body.Origin, body.UserAgent, body.Cookies);
-            var outcome = await lister.ListAsync(page, media, body.Kind, headers, ct);
+            // One deadline for the whole answer, waits for a free yt-dlp included, under the Extension's 190 s.
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            deadline.CancelAfter(FormatLister.Deadline);
+            FormatLister.Outcome outcome;
+            try { outcome = await lister.ListAsync(page, media, body.Kind, headers, deadline.Token); }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                outcome = new(null, $"finding the Formats took longer than {(int)FormatLister.Deadline.TotalSeconds} s");
+            }
             return outcome.Response is { } r
                 ? Results.Ok(r)
                 : Results.UnprocessableEntity(new { error = "not_supported", message = $"Video not supported: {outcome.Error}" });
@@ -49,12 +57,16 @@ public static class FormatsEndpoint
 /// <item>Both, <see cref="SiteVerdict.Page"/>: the page first, then the media URL (as before).</item>
 /// <item>Both, site unknown: yt-dlp on the page with real extractors only (fails at once, without fetching the page,
 /// where none matches) while Quick Formats reads the media URL. The page's answer wins when a real extractor gave one;
-/// else the media URL's (yt-dlp if not quick), then the page with generic as a last try. The verdict is recorded.</item>
+/// else the media URL's (yt-dlp if not quick), then the page with generic as a last try. Verdict: page when a real extractor
+/// answered, media only when none matches the site (another failure, such as a private video, records nothing).</item>
 /// </list>
 /// </summary>
 public sealed class FormatLister(IEngine engine, QuickFormats quick, SiteVerdicts verdicts)
 {
     public sealed record Outcome(FormatsEndpoint.Response? Response, string? Error);
+
+    /// <summary>The longest one List Formats answer may take (the Extension gives up after 190 s).</summary>
+    public static readonly TimeSpan Deadline = TimeSpan.FromSeconds(175);
 
     public async Task<Outcome> ListAsync(string? page, string? media, string? kind, RequestHeaders? headers, CancellationToken ct)
     {
@@ -72,7 +84,7 @@ public sealed class FormatLister(IEngine engine, QuickFormats quick, SiteVerdict
             case SiteVerdict.Page:
             {
                 var p = await PageAsync(page, false, ct);
-                return p.Response is not null ? p : Prefer(await MediaAsync(media, kind, headers, ct), p);
+                return p.Response is not null ? p : await MediaAsync(media, kind, headers, ct); // the media URL's error is the useful one
             }
         }
 
@@ -83,14 +95,21 @@ public sealed class FormatLister(IEngine engine, QuickFormats quick, SiteVerdict
         {
             verdicts.Set(host, SiteVerdict.Page);
             both.Cancel();
-            await quickTask; // never throws: null when cancelled
+            try { await quickTask; }
+            catch (OperationCanceledException) { } // cancelled just above: its answer isn't needed
             return first;
         }
-        verdicts.Set(host, SiteVerdict.Media);
+        // Only "no extractor for this site" says the media URL is the way; a real extractor failing (private video,
+        // rate limit, timeout) says nothing about the site's other pages.
+        if (NoExtractor(first.Error)) verdicts.Set(host, SiteVerdict.Media);
         if (await quickTask is { } fast) return new(Media(fast, media, "app"), null);
         var viaYtDlp = await YtDlpAsync(media, headers, ct);
         return viaYtDlp.Response is not null ? viaYtDlp : Prefer(await PageAsync(page, false, ct), viaYtDlp);
     }
+
+    internal static bool NoExtractor(string? error) =>
+        error is not null && (error.Contains("No suitable extractor", StringComparison.OrdinalIgnoreCase)
+                              || error.Contains("Unsupported URL", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>The first outcome when it worked, else the second (whose error message is the one to show).</summary>
     static Outcome Prefer(Outcome a, Outcome b) => a.Response is not null ? a : b;
