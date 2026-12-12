@@ -491,7 +491,7 @@ public sealed class DownloadScheduler(
         lock (gate)
         {
             var key = HistoryKey.For(input.LinkUrl) ?? HistoryKey.For(input.Request.Url);
-            if (!input.Force && FindPrevious(key) is { } previous)
+            if (!input.Force && FindPreviousFile(input.LinkUrl, input.Request.Url) is { } previous)
                 return new CreateResult(null, previous);
             var name = input.Probe.FileName ?? TrimToNull(input.SuggestedName) ?? NameFromUrl(input.Request.Url);
             var d = new Download
@@ -545,6 +545,23 @@ public sealed class DownloadScheduler(
                 return new PreviousDownload(live.Title, live.CreatedAt, FileNameOf(live.FilePath), FileThere(live.FilePath), true, live);
         if (entries.FirstOrDefault() is not { } last) return null;
         return new PreviousDownload(last.Title, last.CreatedAt, FileNameOf(last.FilePath), FileThere(last.FilePath), false, null);
+    }
+
+    /// <summary>
+    /// The check for a File Download: its link, then its URL (rows from before the Download History were
+    /// remembered by URL; for a link that doesn't redirect both are the same).
+    /// </summary>
+    PreviousDownload? FindPreviousFile(string? linkUrl, string url) =>
+        FindPrevious(HistoryKey.For(linkUrl)) ?? FindPrevious(HistoryKey.For(url));
+
+    /// <summary>
+    /// Same check, before the File Engine's probe: a repeat click answers at once and never reaches the server
+    /// again (a one-time link would fail the probe and stay in Chrome). <see cref="CreateFile"/> checks again
+    /// under the lock, for two clicks at once.
+    /// </summary>
+    public PreviousDownload? AlreadyDownloadedFile(string? linkUrl, string url)
+    {
+        lock (gate) return FindPreviousFile(linkUrl, url);
     }
 
     static string? FileNameOf(string? path) => path is null ? null : Path.GetFileName(path);

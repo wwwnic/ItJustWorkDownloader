@@ -163,8 +163,10 @@ public class AlreadyDownloadedTests
         Assert.Equal(HttpStatusCode.Conflict, video.StatusCode);
     }
 
-    [Fact]
-    public async Task Rows_from_before_the_upgrade_are_remembered()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Rows_from_before_the_upgrade_are_remembered(bool dropTable)
     {
         var root = Path.Combine(Path.GetTempPath(), "dm-tests", Guid.NewGuid().ToString("N"));
         var url = NewVideoUrl();
@@ -179,7 +181,7 @@ public class AlreadyDownloadedTests
             {
                 c.Open();
                 using var cmd = c.CreateCommand();
-                cmd.CommandText = "DROP TABLE history";
+                cmd.CommandText = dropTable ? "DROP TABLE history" : "DELETE FROM history"; // older database / first start cut short
                 cmd.ExecuteNonQuery();
             }
 
@@ -194,5 +196,52 @@ public class AlreadyDownloadedTests
         {
             try { Directory.Delete(root, recursive: true); } catch (IOException) { }
         }
+    }
+
+    [Fact]
+    public async Task A_download_that_never_finished_is_forgotten_with_its_row()
+    {
+        using var app = new AppFactory();
+        using var client = app.CreateAuthedClient();
+        var url = YtDlpFake.UniqueUrl();
+        YtDlpFake.Register(url, new FakeScenario { Download = new FakeDownload { StepDelayMs = 1, End = FakeEnd.Failure } });
+        var first = await Video(client, url);
+        Assert.Equal("Failed", State(await WaitSettled(client, Id(first))));
+        var stillListed = await client.PostAsJsonAsync("/api/downloads", new { pageUrl = url, formatId = "18" });
+        Assert.Equal(HttpStatusCode.Conflict, stillListed.StatusCode); // in the list: still says so (Failed)
+
+        await client.DeleteAsync($"/api/downloads/{Id(first)}");
+
+        Assert.Equal(HttpStatusCode.Created, (await client.PostAsJsonAsync("/api/downloads", new { pageUrl = url, formatId = "18" })).StatusCode);
+    }
+
+    [Fact]
+    public async Task A_repeat_click_on_a_file_answers_without_probing_the_server_again()
+    {
+        await using var server = new FileServer();
+        var url = server.Serve("/once.bin", new ServedFile { Content = FileServer.RandomBytes(1000) });
+        using var app = new AppFactory();
+        using var client = app.CreateAuthedClient();
+        await WaitSettled(client, Id(await CreateFile(client, url)));
+        var seen = server.Requests("/once.bin").Count;
+
+        var again = await PostFile(client, new { url, linkUrl = url });
+
+        Assert.Equal(HttpStatusCode.Conflict, again.StatusCode);
+        Assert.Equal(seen, server.Requests("/once.bin").Count);
+    }
+
+    [Fact]
+    public async Task A_file_remembered_by_its_address_is_found_from_a_new_link()
+    {
+        await using var server = new FileServer();
+        var url = server.Serve("/old.bin", new ServedFile { Content = FileServer.RandomBytes(100) });
+        using var app = new AppFactory();
+        using var client = app.CreateAuthedClient();
+        await CreateFile(client, url); // like a row from before the Download History: no link
+
+        var again = await PostFile(client, new { url, linkUrl = "https://site.test/get/old" });
+
+        Assert.Equal(HttpStatusCode.Conflict, again.StatusCode);
     }
 }

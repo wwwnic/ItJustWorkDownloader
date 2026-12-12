@@ -7,7 +7,7 @@ import fs from 'node:fs';
 const port = Number(process.argv[2] || 8790);
 const dir = process.argv[3];
 const MiB = 1024 * 1024;
-const files = { 'report.bin': crypto.randomBytes(3 * MiB), 'notes.bin': crypto.randomBytes(200_000) };
+const files = { 'report.bin': crypto.randomBytes(3 * MiB), 'notes.bin': crypto.randomBytes(200_000), 'spare.bin': crypto.randomBytes(100_000) };
 for (const [n, b] of Object.entries(files)) fs.writeFileSync(`${dir}/served_${n}`, b);
 const hits = {}; // name -> signed requests seen (probe and segments included)
 let sig = 0;

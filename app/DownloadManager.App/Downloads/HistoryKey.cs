@@ -15,6 +15,9 @@ public static class HistoryKey
         return hash < 0 ? s : s[..hash];
     }
 
-    /// <summary>Key of an existing row (rows from before the Download History: File Downloads by their URL).</summary>
+    /// <summary>
+    /// Key of an existing row (rows from before the Download History). File Downloads by their URL: the link
+    /// wasn't stored then, so the "already downloaded" check also looks up a new file's URL (see CreateFile).
+    /// </summary>
     public static string? Of(Download d) => For(d.Kind == DownloadKind.File ? d.MediaUrl : d.SourceUrl);
 }

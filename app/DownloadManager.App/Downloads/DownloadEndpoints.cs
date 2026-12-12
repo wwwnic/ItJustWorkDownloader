@@ -62,14 +62,16 @@ public static class DownloadEndpoints
             if (!Uri.TryCreate(body.Url?.Trim(), UriKind.Absolute, out var url) || url.Scheme is not ("http" or "https"))
                 return Results.BadRequest(new { error = "bad_request", message = "url must be an http or https address" });
             var request = new FileRequest(url.AbsoluteUri, body.Referrer, body.Cookies, body.UserAgent);
+            var link = Uri.TryCreate(body.LinkUrl?.Trim(), UriKind.Absolute, out var l) && l.Scheme is "http" or "https"
+                ? body.LinkUrl!.Trim() : null;
+            if (!body.Force && scheduler.AlreadyDownloadedFile(link, request.Url) is { } previous)
+                return Answer(new CreateResult(null, previous));
             FileProbe probe;
             try { probe = await files.ProbeAsync(request, ct); }
             catch (EngineException e)
             {
                 return Results.UnprocessableEntity(new { error = "unreachable", message = e.Message });
             }
-            var link = Uri.TryCreate(body.LinkUrl?.Trim(), UriKind.Absolute, out var l) && l.Scheme is "http" or "https"
-                ? body.LinkUrl!.Trim() : null;
             return Answer(scheduler.CreateFile(new NewFileDownload(request, body.PageUrl, body.FileName, probe, link, body.Force)));
         });
 

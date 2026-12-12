@@ -80,13 +80,13 @@ const seenA = await badgesA;
 check('A icon flashes ✓ then ! then goes back', seenA.includes('✓') && seenA.includes('!') && seenA.at(-1) !== '!' && seenA.at(-1) !== '✓', JSON.stringify(seenA));
 const done = await waitFor(async () => { const [d] = await rows('report'); return d?.state === 'Done' ? d : null; }, 'report Done');
 check('A the one Download is Done and byte-identical', !!done && sha(fs.readFileSync(done.filePath)) === sha(fs.readFileSync(`${ROOT}/served_report.bin`)));
-const pending = (await worker.evaluate(() => chrome.storage.session.get('already'))).already ?? {};
-const [pendingBody] = Object.values(pending);
+const pending = (await worker.evaluate(() => chrome.storage.session.get(null).then((all) => Object.entries(all).filter(([k]) => k.startsWith('already-')))));
+const [[, pendingBody] = []] = pending;
 check('A the request is kept for Download anyway (link, final address, cookie)', !!pendingBody
   && pendingBody.linkUrl === `${SITE_URL}/dl/report.bin` && /\/cdn\/\d+\/report\.bin$/.test(pendingBody.url) && pendingBody.cookies === 'session=xyz', JSON.stringify(pendingBody && { ...pendingBody, userAgent: undefined }));
 await worker.evaluate(() => chrome.notifications.getAll().then((n) => Promise.all(Object.keys(n).map((id) => chrome.notifications.clear(id)))));
 await sleep(500);
-check('A closing the notification forgets the kept request', Object.keys((await worker.evaluate(() => chrome.storage.session.get('already'))).already ?? {}).length === 0);
+check('A closing the notification forgets the kept request', (await worker.evaluate(() => chrome.storage.session.get(null).then((all) => Object.entries(all).filter(([k]) => k.startsWith('already-'))))).length === 0);
 
 // B. Weeks later: the row was deleted (file kept), the same link again → warned, nothing downloaded, Chrome keeps no copy.
 await api(`/downloads/${done.id}`, { method: 'DELETE' });
@@ -106,10 +106,20 @@ check('B the App says when and that the file is still there', why.previous?.file
 const extPage = await ctx.newPage();
 await extPage.goto(`chrome-extension://${extId}/src/options.html`);
 const anyway = await extPage.evaluate(async (id) => {
-  const { already = {} } = await chrome.storage.session.get('already');
+  const { [id]: body } = await chrome.storage.session.get(id);
   const { createFileDownload } = await import('/src/api.js');
-  return createFileDownload({ ...already[id], force: true });
+  return createFileDownload({ ...body, force: true });
 }, warned);
+// When the App can't fetch it again (an expired signed address), the button has Chrome download it from the link:
+// started by the Extension, so Chrome keeps it and it isn't taken over again.
+const refused = await extPage.evaluate(async () => {
+  const { createFileDownload } = await import('/src/api.js');
+  return (await createFileDownload({ url: 'http://127.0.0.1:1/gone/spare.bin', fileName: 'spare.bin', force: true })).status;
+});
+const chromeId = await extPage.evaluate((url) => chrome.downloads.download({ url }), `${SITE_URL}/dl/spare.bin`);
+const kept = await waitFor(async () => { const [d] = await chromeItems('spare.bin'); return d?.state === 'complete' ? d : null; }, 'Chrome fallback');
+check('B Download anyway when the App refuses: Chrome downloads it from the link and keeps it', refused >= 400 && !!kept && kept.id === chromeId, `app=${refused} chrome=${JSON.stringify(kept && { id: kept.id, state: kept.state })}`);
+check('B ...and the App did not take that one over', (await rows('spare')).length === 0);
 await extPage.close();
 check('B Download anyway: the App takes it', anyway.status === 201, `status=${anyway.status} ${anyway.body?.title}`);
 const again = await waitFor(async () => { const [d] = await rows('report'); return d?.state === 'Done' ? d : null; }, 'report again Done');

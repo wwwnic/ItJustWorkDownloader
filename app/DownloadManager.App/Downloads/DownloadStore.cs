@@ -8,7 +8,8 @@ namespace DownloadManager.App.Downloads;
 public sealed record HistoryEntry(long? DownloadId, string Title, string? FilePath, DateTimeOffset CreatedAt);
 
 /// <summary>
-/// Persists the Download List in SQLite (one table). The database file sits next to the settings file.
+/// Persists the Download List in SQLite (table downloads) and the Download History (table history: what was
+/// downloaded, kept after its row is deleted). The database file sits next to the settings file.
 /// Thread-safe; every call opens its own short-lived connection (no pooling, so the file is released).
 /// </summary>
 public sealed class DownloadStore
@@ -58,7 +59,6 @@ public sealed class DownloadStore
                  })
             if (!HasColumn(column)) Execute($"ALTER TABLE downloads ADD COLUMN {column} {type}");
         // Download History: one entry per Download ever created, kept when the row is deleted.
-        var newHistory = Query<long>("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'history'") == 0;
         Execute("""
             CREATE TABLE IF NOT EXISTS history (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -70,9 +70,9 @@ public sealed class DownloadStore
             );
             CREATE INDEX IF NOT EXISTS history_key ON history (key);
             """);
-        if (newHistory) // first start after the upgrade: remember what the list already has
-            foreach (var d in All().OrderBy(d => d.Id))
-                if (HistoryKey.Of(d) is { } key) Remember(d, key);
+        // Rows without an entry (the list from before the upgrade, or a first start cut short): remember them now.
+        foreach (var d in Query("WHERE id NOT IN (SELECT download_id FROM history WHERE download_id IS NOT NULL) ORDER BY id"))
+            if (HistoryKey.Of(d) is { } key) Remember(d, key);
     }
 
     /// <summary>Adds the Download History entry of a new Download.</summary>
@@ -149,22 +149,29 @@ public sealed class DownloadStore
     }
 
     /// <summary>
-    /// Removes the Download from the list (its files are not touched). Its Download History entry stays,
-    /// with the row's final file path.
+    /// Removes the Download from the list (its files are not touched), in one transaction with its Download
+    /// History entry: a Done one stays, with the row's final file path; one that never finished goes too
+    /// (it was never downloaded).
     /// </summary>
     public void Delete(long id)
     {
         lock (gate)
         {
             using var c = Open();
+            using var tx = c.BeginTransaction();
             using var cmd = c.CreateCommand();
+            cmd.Transaction = tx;
             cmd.CommandText = """
+                DELETE FROM history WHERE download_id = $id
+                    AND (SELECT state FROM downloads WHERE id = $id) IS NOT $done;
                 UPDATE history SET file_path = (SELECT file_path FROM downloads WHERE id = $id), download_id = NULL
                     WHERE download_id = $id;
                 DELETE FROM downloads WHERE id = $id;
                 """;
             cmd.Parameters.AddWithValue("$id", id);
+            cmd.Parameters.AddWithValue("$done", nameof(DownloadState.Done));
             cmd.ExecuteNonQuery();
+            tx.Commit();
         }
     }
 

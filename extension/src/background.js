@@ -452,12 +452,11 @@ const ALREADY_PREFIX = 'already-';
 
 /**
  * Already downloaded: a notification that stays until closed, with Download anyway. The request is kept in
- * session storage (memory only) until then, so the button can send it again with force.
+ * session storage (memory only), under the notification's own id, until then, so the button can send it again.
  */
 async function warnAlready(body, out) {
-  const id = `${ALREADY_PREFIX}${Date.now()}`;
-  const { already = {} } = await chrome.storage.session.get('already');
-  await chrome.storage.session.set({ already: { ...already, [id]: body } });
+  const id = `${ALREADY_PREFIX}${crypto.randomUUID()}`;
+  await chrome.storage.session.set({ [id]: body });
   const title = out.previous?.title || body.fileName || 'This file';
   notify(id, 'Already downloaded', `${title}: ${duplicateText(out.previous, out.download, Date.now())}`, {
     buttons: [{ title: 'Download anyway' }],
@@ -467,10 +466,8 @@ async function warnAlready(body, out) {
 }
 
 async function takeAlready(id) {
-  const { already = {} } = await chrome.storage.session.get('already');
-  const body = already[id];
-  delete already[id];
-  await chrome.storage.session.set({ already });
+  const { [id]: body } = await chrome.storage.session.get(id);
+  await chrome.storage.session.remove(id);
   return body;
 }
 
@@ -478,10 +475,18 @@ chrome.notifications.onButtonClicked.addListener(async (id) => {
   if (!id.startsWith(ALREADY_PREFIX)) return;
   const body = await takeAlready(id); // before clear(): onClosed forgets it too
   chrome.notifications.clear(id);
-  if (!body) return; // the worker's memory was cleared (browser restart)
+  if (!body) return; // the browser was restarted since
   const out = captureOutcome(await createFileDownload({ ...body, force: true }));
-  if (out.kind === 'created') told(out.download);
-  else notify(`${NOTIFICATION_PREFIX}${Date.now()}`, 'Not downloaded', out.reason ?? 'The App could not take it.');
+  if (out.kind === 'created') return told(out.download);
+  // The App can't fetch it any more (an expired signed address, the App closed...): Chrome downloads it
+  // fresh from the link. Started by this Extension, so it isn't taken over again.
+  console.warn('App could not take it again, Chrome downloads it from the link:', out.reason);
+  try {
+    await chrome.downloads.download({ url: body.linkUrl || body.url });
+    notify(`${NOTIFICATION_PREFIX}${Date.now()}`, 'Downloading in Chrome', `${body.fileName || 'The file'} is downloading in Chrome: the App could not fetch it again.`);
+  } catch (e) {
+    notify(`${NOTIFICATION_PREFIX}${Date.now()}`, 'Not downloaded', `${out.reason ?? 'The App could not take it.'}`);
+  }
 });
 
 chrome.notifications.onClosed.addListener((id) => {
