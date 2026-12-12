@@ -57,7 +57,19 @@ public static class DownloadEndpoints
             if (s.Get(id) is not { } d) return NotFound(id);
             if (d.FilePath is null || !File.Exists(d.FilePath))
                 return Results.Conflict(new { error = "no_file", message = "This Download has no file yet" });
-            opener.ShowFile(d.FilePath);
+            try
+            {
+                opener.ShowFile(d.FilePath);
+            }
+            catch (Exception e)
+            {
+                // No file manager to launch (e.g. xdg-open missing on a headless Linux): say so instead of a bare 500.
+                return Results.Json(new
+                {
+                    error = "open_failed",
+                    message = $"Could not open the folder: {e.Message}",
+                }, statusCode: StatusCodes.Status500InternalServerError);
+            }
             return Results.NoContent();
         });
 

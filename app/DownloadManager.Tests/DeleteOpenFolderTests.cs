@@ -220,6 +220,23 @@ public class DeleteOpenFolderTests
     }
 
     [Fact]
+    public async Task Open_folder_when_the_os_cannot_open_it_answers_with_a_readable_error()
+    {
+        using var app = new AppFactory();
+        using var client = app.CreateAuthedClient();
+        var id = await Create(client, Success(), "No file manager");
+        await WaitForState(client, id, "Done");
+        app.FolderOpener.Fail = new System.ComponentModel.Win32Exception(2, "No such file or directory");
+
+        var response = await client.PostAsync($"/api/downloads/{id}/open-folder", null);
+
+        Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+        var body = JsonNode.Parse(await response.Content.ReadAsStringAsync())!;
+        Assert.Equal("open_failed", (string?)body["error"]);
+        Assert.Contains("No such file or directory", (string?)body["message"]);
+    }
+
+    [Fact]
     public async Task Open_folder_without_a_file_yet_is_409()
     {
         using var app = new AppFactory();

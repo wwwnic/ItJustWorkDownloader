@@ -84,7 +84,13 @@ public sealed class AppFactory : WebApplicationFactory<Program>
     {
         readonly List<string> shown = [];
         public IReadOnlyList<string> Shown { get { lock (shown) return shown.ToList(); } }
-        public void ShowFile(string filePath) { lock (shown) shown.Add(filePath); }
+        /// <summary>When set, ShowFile throws it (no file manager available).</summary>
+        public Exception? Fail { get; set; }
+        public void ShowFile(string filePath)
+        {
+            if (Fail is { } e) throw e;
+            lock (shown) shown.Add(filePath);
+        }
     }
 
     public static string CreateDummyFfmpeg(string dir)
