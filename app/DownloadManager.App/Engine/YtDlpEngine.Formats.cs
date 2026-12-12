@@ -4,16 +4,33 @@ namespace DownloadManager.App.Engine;
 
 public sealed partial class YtDlpEngine
 {
-    /// <summary>Args for listing Formats: one JSON object (yt-dlp info dict) on stdout.</summary>
-    internal static IReadOnlyList<string> FormatsArgs(string url, IReadOnlyList<string>? headerArgs = null) =>
-        ["-J", "--no-playlist", "--no-warnings", .. headerArgs ?? [], "--", url];
+    /// <summary>
+    /// Args for listing Formats: one JSON object (yt-dlp info dict) on stdout. <paramref name="realExtractorsOnly"/>
+    /// leaves out the generic extractor (which downloads and scans any web page): with no real extractor for the URL,
+    /// yt-dlp fails at once, without a request.
+    /// </summary>
+    internal static IReadOnlyList<string> FormatsArgs(string url, IReadOnlyList<string>? headerArgs = null, bool realExtractorsOnly = false) =>
+        ["-J", "--no-playlist", "--no-warnings", .. realExtractorsOnly ? (string[])["--use-extractors", "default,-generic"] : [],
+            .. headerArgs ?? [], "--", url];
 
     static readonly TimeSpan FormatsTimeout = TimeSpan.FromSeconds(90);
 
-    public async Task<FormatList> ListFormatsAsync(string url, RequestHeaders? headers = null, CancellationToken ct = default)
+    /// <summary>yt-dlp Format listings that may run at once (the Extension prepares Formats in the background).</summary>
+    public const int MaxListingsAtOnce = 3;
+
+    readonly SemaphoreSlim listings = new(MaxListingsAtOnce);
+
+    public async Task<FormatList> ListFormatsAsync(string url, RequestHeaders? headers = null, CancellationToken ct = default,
+        bool realExtractorsOnly = false)
     {
-        var r = await WithHeaderArgsAsync(url, headers, headerArgs =>
-            RunYtDlpAsync(FormatsArgs(url, headerArgs), FormatsTimeout, "yt-dlp timed out while listing Formats", ct));
+        await listings.WaitAsync(ct);
+        ProcessResult r;
+        try
+        {
+            r = await WithHeaderArgsAsync(url, headers, headerArgs =>
+                RunYtDlpAsync(FormatsArgs(url, headerArgs, realExtractorsOnly), FormatsTimeout, "yt-dlp timed out while listing Formats", ct));
+        }
+        finally { listings.Release(); }
         // stderr may carry noise even on success (e.g. Python deprecation notices): judge by exit code + JSON.
         if (r.ExitCode != 0) throw new EngineException(ErrorMessage(r));
         return FormatParser.Parse(r.StdOut);

@@ -9,10 +9,13 @@ public interface IEngine
     Task<string> GetVersionAsync(CancellationToken ct = default);
 
     /// <summary>
-    /// Title + Formats for a URL (ticket 03), fetched with <paramref name="headers"/> when given.
+    /// Title + Formats for a URL (ticket 03), fetched with <paramref name="headers"/> when given. At most
+    /// <see cref="YtDlpEngine.MaxListingsAtOnce"/> run at once; more wait. <paramref name="realExtractorsOnly"/>: only
+    /// extractors made for a site, not the generic one that scans any page (fails at once on other sites).
     /// Throws <see cref="EngineException"/> when none.
     /// </summary>
-    Task<FormatList> ListFormatsAsync(string url, RequestHeaders? headers = null, CancellationToken ct = default);
+    Task<FormatList> ListFormatsAsync(string url, RequestHeaders? headers = null, CancellationToken ct = default,
+        bool realExtractorsOnly = false);
 
     /// <summary>
     /// Runs one Download (ticket 02). Reports progress; cancelling kills yt-dlp and keeps partial files

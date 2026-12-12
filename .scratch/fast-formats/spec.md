@@ -55,7 +55,8 @@ Downloads themselves don't change: the Formats the App lists are yt-dlp format s
 - **Order** for a request with both a page and a media URL (page host = the page URL's host):
   - Site Verdict *media* → media URL only (Quick Formats, else yt-dlp). If that fails: the page with yt-dlp (generic included), as a last try.
   - Site Verdict *page* → page first with yt-dlp, then the media URL (as today).
-  - No verdict → both at once: yt-dlp on the page with `--use-extractors default,-generic` (fails in under a second when no real extractor matches, and never downloads the page), and the media URL (Quick Formats, else yt-dlp). Page succeeded → verdict *page*, answer with it. Page failed → verdict *media*, answer with the media URL's result; if that failed too, the page with yt-dlp (generic included), as a last try.
+  - No verdict → both at once: yt-dlp on the page with `--use-extractors default,-generic` (fails in under a second when no real extractor matches, and never downloads the page), and Quick Formats on the media URL. Page succeeded → verdict *page*, answer with it. Page failed → verdict *media*, answer with Quick Formats' result, else yt-dlp on the media URL (only then, so a page site never costs a second yt-dlp run); if that failed too, the page with yt-dlp (generic included), as a last try.
+  - A page URL that is itself a video file or playlist (the tab shows the video) → Quick Formats first.
   - Request with a page URL only (the page entry): yt-dlp on the page with every extractor, generic included, as today.
   - Request with a media URL only: Quick Formats, else yt-dlp.
 - **Site Verdicts** live in memory (lost at App restart), at most 500 hosts, each for 24 hours.
