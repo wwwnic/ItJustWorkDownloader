@@ -24,6 +24,15 @@ public sealed class FakeScenario
     /// </summary>
     public JsonObject? Resolved { get; set; }
 
+    /// <summary>
+    /// Only yt-dlp's generic extractor handles this URL (a web page with a plain video, a media URL): with
+    /// <c>--use-extractors default,-generic</c> the listing fails with "No suitable extractor found".
+    /// </summary>
+    public bool GenericOnly { get; set; }
+
+    /// <summary>Milliseconds the listing (<c>-J</c> without <c>-f</c>) takes before it answers.</summary>
+    public int InfoDelayMs { get; set; }
+
     /// <summary>How <c>-J</c> fails when <see cref="Info"/> is null.</summary>
     public FakeFailure InfoFailure { get; set; } = new();
 

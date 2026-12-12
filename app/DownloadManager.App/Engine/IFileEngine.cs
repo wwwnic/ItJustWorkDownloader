@@ -33,4 +33,6 @@ public sealed record FileRequest(string Url, string? Referrer, string? Cookies, 
 /// <param name="AcceptsRanges">Server answered the byte-range request with 206 and a total size.</param>
 /// <param name="Size">Total size in bytes, when known.</param>
 /// <param name="FileName">Name from Content-Disposition, if the server gave one.</param>
-public sealed record FileProbe(bool AcceptsRanges, long? Size, string? ETag, string? LastModified, string? FileName);
+/// <param name="ContentType">Media type the server gave (e.g. "video/mp4"), lower case, without parameters.</param>
+public sealed record FileProbe(bool AcceptsRanges, long? Size, string? ETag, string? LastModified, string? FileName,
+    string? ContentType = null);

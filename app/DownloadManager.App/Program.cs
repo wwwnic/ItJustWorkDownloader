@@ -14,6 +14,7 @@ builder.Services.AddSingleton(sp => sp.GetRequiredService<SettingsStore>().Curre
 builder.Services.AddSingleton<IEngine, YtDlpEngine>();
 builder.Services.AddSingleton<FileEngine>();
 builder.Services.AddSingleton<IFileEngine>(sp => sp.GetRequiredService<FileEngine>());
+builder.Services.AddSingleton<QuickFormats>();
 builder.Services.AddHostedService<StartupChecks>();
 builder.Services.AddAppCors();
 builder.Services.AddDownloads();

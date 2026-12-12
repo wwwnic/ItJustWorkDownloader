@@ -70,7 +70,8 @@ public sealed class FileServer : IAsyncDisposable
             ctx.Request.Headers.Range.ToString() is { Length: > 0 } r ? r : null,
             ctx.Request.Headers.Cookie.ToString() is { Length: > 0 } c ? c : null,
             ctx.Request.Headers.Referer.ToString() is { Length: > 0 } rf ? rf : null,
-            ctx.Request.Headers.UserAgent.ToString() is { Length: > 0 } ua ? ua : null);
+            ctx.Request.Headers.UserAgent.ToString() is { Length: > 0 } ua ? ua : null,
+            ctx.Request.Headers.Origin.ToString() is { Length: > 0 } o ? o : null);
         lock (seen) seen.Add(req);
 
         if (file is null) { ctx.Response.StatusCode = 404; return; }
@@ -104,7 +105,7 @@ public sealed class FileServer : IAsyncDisposable
         if (file.ETag is { } etag) ctx.Response.Headers.ETag = etag;
         if (file.LastModified is { } lm) ctx.Response.Headers.LastModified = lm.ToString("R");
         if (file.ContentDisposition is { } cd) ctx.Response.Headers.ContentDisposition = cd;
-        ctx.Response.ContentType = "application/octet-stream";
+        ctx.Response.ContentType = file.ContentType;
         var length = to - from + 1;
         if (!file.HideLength) ctx.Response.ContentLength = length;
 
@@ -155,7 +156,7 @@ public sealed class FileServer : IAsyncDisposable
 }
 
 /// <summary>What the server saw for one request.</summary>
-public sealed record SeenRequest(string Path, string? Range, string? Cookie, string? Referer, string? UserAgent);
+public sealed record SeenRequest(string Path, string? Range, string? Cookie, string? Referer, string? UserAgent, string? Origin = null);
 
 /// <summary>One scripted file. Mutable between runs (e.g. change Content + ETag to simulate a new version).</summary>
 public sealed class ServedFile
@@ -165,6 +166,7 @@ public sealed class ServedFile
     public string? ETag { get; set; }
     public DateTimeOffset? LastModified { get; set; }
     public string? ContentDisposition { get; set; }
+    public string ContentType { get; set; } = "application/octet-stream";
     /// <summary>No Content-Length (chunked): size unknown.</summary>
     public bool HideLength { get; set; }
     /// <summary>Per-request throttle (bytes per second).</summary>

@@ -128,7 +128,7 @@ public static partial class HlsPlaylist
         return bytes;
     }
 
-    static Dictionary<string, string> Attributes(string s)
+    internal static Dictionary<string, string> Attributes(string s)
     {
         var result = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (Match m in AttributeRegex().Matches(s))

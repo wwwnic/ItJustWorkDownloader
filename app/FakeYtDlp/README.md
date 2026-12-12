@@ -22,7 +22,11 @@ Version (startup check):
 
 List Formats (`YtDlpEngine.FormatsArgs`):
 
-    yt-dlp -J --no-playlist --no-warnings -- <url>
+    yt-dlp -J --no-playlist --no-warnings [--use-extractors default,-generic] -- <url>
+
+`--use-extractors default,-generic` (the App's first look at a page, see `FormatsEndpoint`): a scenario with
+`GenericOnly` (or none at all) fails with `ERROR: No suitable extractor found for URL <url>`. `InfoDelayMs`
+makes the listing slow.
 
 stdout = one JSON object (yt-dlp info dict: `title`, `formats[]` with `format_id`, `ext`, `vcodec`,
 `acodec`, `height`, `filesize`, `filesize_approx`, `format_note`...). The fake prints `FakeScenario.Info`

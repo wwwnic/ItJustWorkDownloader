@@ -52,6 +52,11 @@ if (cli.DumpJson && cli.Format is not null)
 
 if (cli.DumpJson)
 {
+    if (scenario.InfoDelayMs > 0) Thread.Sleep(scenario.InfoDelayMs);
+    // Only yt-dlp's generic extractor knows this URL: without it there is no extractor at all.
+    var noGeneric = cli.UseExtractors?.Split(',').Any(e => e.Trim() == "-generic") == true;
+    if (noGeneric && (scenario.GenericOnly || scenario.Info is null))
+        return Fail(new FakeFailure { Stderr = "ERROR: No suitable extractor found for URL {url}" });
     if (scenario.Info is null) return Fail(scenario.InfoFailure);
     stdout.WriteLine(scenario.Info.ToJsonString());
     return 0;
@@ -162,7 +167,7 @@ sealed class Cli
     {
         "-o", "--output", "-f", "--format", "--progress-template", "--print", "-O",
         "--ffmpeg-location", "-P", "--paths", "--encoding", "-N", "--concurrent-fragments",
-        "--referer", "--user-agent", "--add-headers", "--cookies", "--plugin-dirs",
+        "--referer", "--user-agent", "--add-headers", "--cookies", "--plugin-dirs", "--use-extractors",
     };
     static readonly HashSet<string> Stages = new(StringComparer.Ordinal)
     {
@@ -170,7 +175,7 @@ sealed class Cli
     };
 
     public bool Version, DumpJson;
-    public string? Url, Output, Format, ProgressTemplate, FfmpegLocation, Cookies;
+    public string? Url, Output, Format, ProgressTemplate, FfmpegLocation, Cookies, UseExtractors;
     public List<PrintSpec> Prints = [];
 
     public static Cli Parse(string[] args)
@@ -190,6 +195,7 @@ sealed class Cli
                     case "-f" or "--format": c.Format = v; break;
                     case "--ffmpeg-location": c.FfmpegLocation = v; break;
                     case "--cookies": c.Cookies = v; break;
+                    case "--use-extractors": c.UseExtractors = v; break;
                     case "--progress-template":
                         // [TYPES:]TEMPLATE — only the download type is emitted by the fake.
                         if (v.StartsWith("download:", StringComparison.Ordinal)) c.ProgressTemplate = v["download:".Length..];

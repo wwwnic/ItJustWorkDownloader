@@ -67,7 +67,8 @@ public sealed class FileEngine : IFileEngine, IDisposable
         acceptsRanges, size,
         r.Headers.ETag?.ToString(),
         r.Content.Headers.LastModified?.ToString("R"),
-        FileNameOf(r.Content.Headers.ContentDisposition));
+        FileNameOf(r.Content.Headers.ContentDisposition),
+        r.Content.Headers.ContentType?.MediaType?.ToLowerInvariant());
 
     static string? FileNameOf(ContentDispositionHeaderValue? cd)
     {
