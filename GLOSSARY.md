@@ -1,6 +1,6 @@
 # Download Manager
 
-A small personal tool that spots videos playing in the browser and downloads them, then keeps track of every download.
+A small personal tool that spots videos playing in the browser and downloads them, takes over the files Chrome downloads, and keeps track of every download.
 
 ## Language
 
@@ -17,8 +17,20 @@ A video the Extension has spotted on a page, not yet sent to the App.
 _Avoid_: Capture, find, media
 
 **Download**:
-One video the App has been asked to fetch, with its current state.
+One video or file the App has been asked to fetch, with its current state.
 _Avoid_: Job, task, item
+
+**File Download**:
+A Download of a plain file fetched over HTTP by the App (not through yt-dlp), usually a Captured Download.
+_Avoid_: Direct download, transfer
+
+**Captured Download**:
+A download Chrome started that the Extension took over and handed to the App.
+_Avoid_: Intercept, hijack, grab
+
+**Segment**:
+One byte range of a File Download, fetched over its own connection and resumed on its own.
+_Avoid_: Thread, chunk, piece, part
 
 **Format**:
 One quality option for a video (resolution, or audio only), chosen before a Download starts.
