@@ -1,11 +1,12 @@
 // Background service worker: spots Detected Videos in each tab's network responses, keeps them per tab,
-// keeps the badge in sync, and checks App Health periodically.
+// keeps the badge in sync, checks App Health periodically, and takes over Chrome downloads (Captured Downloads).
 // All listeners are registered synchronously at top level (MV3 requirement).
 
 import { detectedVideoKind } from './detection.js';
 import { pageChanged, tabUpdated, videoDetected, tabClosed, videosFor } from './tabs.js';
 import { badgeFor } from './health.js';
-import { checkHealth } from './api.js';
+import { checkHealth, createFileDownload, getSettings } from './api.js';
+import { shouldCapture, fileBody, captureOutcome, capturedMessage, CAPTURE_DEFAULT } from './capture.js';
 
 const HEALTH_ALARM = 'health';
 
@@ -160,6 +161,67 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
     return true; // async reply
   }
   return false;
+});
+
+// ---- Captured Downloads: Chrome downloads taken over by the App ----
+
+const NOTIFICATION_PREFIX = 'captured-';
+
+/**
+ * Chrome knows the final URL and suggested name here, before writing much. If capture applies: cancel and
+ * erase Chrome's download, hand it to the App, and give it back to Chrome if the App can't take it.
+ */
+chrome.downloads.onDeterminingFilename.addListener((item, suggest) => {
+  (async () => {
+    const [{ captureEnabled = CAPTURE_DEFAULT }, health] = await Promise.all([
+      chrome.storage.local.get('captureEnabled'),
+      getHealth(),
+    ]);
+    if (!shouldCapture(item, { enabled: captureEnabled, health, extensionId: chrome.runtime.id })) {
+      suggest();
+      return;
+    }
+    try {
+      await chrome.downloads.cancel(item.id);
+      await chrome.downloads.erase({ id: item.id });
+    } catch (e) {
+      console.warn('could not cancel the Chrome download, leaving it to Chrome', e);
+      suggest();
+      return;
+    }
+    try { suggest(); } catch { /* the item is gone */ }
+    await capture(item);
+  })().catch((e) => {
+    console.error('capture failed', e);
+    try { suggest(); } catch { /* already answered */ }
+  });
+  return true; // suggest() is called asynchronously
+});
+
+async function capture(item) {
+  const url = item.finalUrl || item.url;
+  const cookies = await chrome.cookies.getAll({ url }).catch(() => []);
+  const out = captureOutcome(await createFileDownload(fileBody(item, cookies, navigator.userAgent)));
+  if (out.kind === 'created') {
+    notify(`${NOTIFICATION_PREFIX}${out.download?.id ?? Date.now()}`, 'Taken over by the App', capturedMessage(out.download));
+    return;
+  }
+  // Give it back: Chrome downloads it again (byExtensionId = us, so it is not captured a second time).
+  console.warn('App could not take the download, giving it back to Chrome:', out.reason);
+  await chrome.downloads.download({ url });
+}
+
+function notify(id, title, message) {
+  chrome.notifications
+    .create(id, { type: 'basic', iconUrl: chrome.runtime.getURL('icons/icon128.png'), title, message })
+    .catch((e) => console.warn('notification failed', e));
+}
+
+chrome.notifications.onClicked.addListener(async (id) => {
+  if (!id.startsWith(NOTIFICATION_PREFIX)) return;
+  const { port } = await getSettings();
+  await chrome.tabs.create({ url: `http://127.0.0.1:${port}/` });
+  chrome.notifications.clear(id);
 });
 
 ensureAlarm();

@@ -1,0 +1,109 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { shouldCapture, cookieHeader, baseName, fileBody, captureOutcome, capturedMessage, CAPTURE_DEFAULT } from './capture.js';
+
+const ME = 'ext-id';
+const item = (over = {}) => ({
+  id: 1,
+  url: 'https://example.com/get?id=1',
+  finalUrl: 'https://cdn.example.com/setup.exe',
+  referrer: 'https://example.com/downloads',
+  filename: '/home/me/Downloads/setup.exe',
+  totalBytes: 1234,
+  fileSize: 0,
+  incognito: false,
+  state: 'in_progress',
+  ...over,
+});
+const ctx = (over = {}) => ({ enabled: true, health: 'paired', extensionId: ME, ...over });
+
+test('a normal http(s) download is captured when on and paired', () => {
+  assert.equal(shouldCapture(item(), ctx()), true);
+  assert.equal(shouldCapture(item({ url: 'http://example.com/a.zip', finalUrl: '' }), ctx()), true);
+});
+
+test('capture is on by default', () => {
+  assert.equal(CAPTURE_DEFAULT, true);
+  assert.equal(shouldCapture(item(), { health: 'paired', extensionId: ME }), true);
+});
+
+test('switch off: Chrome keeps the download', () => {
+  assert.equal(shouldCapture(item(), ctx({ enabled: false })), false);
+});
+
+test('App offline, unpaired or token rejected: Chrome keeps the download', () => {
+  for (const health of ['offline', 'unpaired', 'bad-token']) assert.equal(shouldCapture(item(), ctx({ health })), false);
+});
+
+test('blob:, data: and file: downloads stay in Chrome', () => {
+  for (const url of ['blob:https://example.com/1234', 'data:text/plain;base64,aGk=', 'file:///tmp/a.txt']) {
+    assert.equal(shouldCapture(item({ url, finalUrl: url }), ctx()), false, url);
+  }
+});
+
+test('incognito downloads stay in Chrome', () => {
+  assert.equal(shouldCapture(item({ incognito: true }), ctx()), false);
+});
+
+test('a download this Extension handed back to Chrome is not captured again', () => {
+  assert.equal(shouldCapture(item({ byExtensionId: ME }), ctx()), false);
+  assert.equal(shouldCapture(item({ byExtensionId: 'another-extension' }), ctx()), true);
+});
+
+test('finished or interrupted items are left alone', () => {
+  assert.equal(shouldCapture(item({ state: 'complete' }), ctx()), false);
+  assert.equal(shouldCapture(item({ state: 'interrupted' }), ctx()), false);
+});
+
+test('cookie header joins name=value pairs, null when none', () => {
+  assert.equal(cookieHeader([{ name: 'session', value: 'abc' }, { name: 'theme', value: 'dark' }]), 'session=abc; theme=dark');
+  assert.equal(cookieHeader([]), null);
+  assert.equal(cookieHeader(undefined), null);
+});
+
+test('base name handles Linux and Windows paths', () => {
+  assert.equal(baseName('/home/me/Downloads/setup.exe'), 'setup.exe');
+  assert.equal(baseName('C:\\Users\\me\\Downloads\\report.pdf'), 'report.pdf');
+  assert.equal(baseName('plain.zip'), 'plain.zip');
+  assert.equal(baseName(''), null);
+  assert.equal(baseName(undefined), null);
+});
+
+test('body carries final URL, page, referrer, cookies, user agent, name and size', () => {
+  const body = fileBody(item(), [{ name: 'session', value: 'abc' }], 'Mozilla/5.0 Test');
+  assert.deepEqual(body, {
+    url: 'https://cdn.example.com/setup.exe',
+    pageUrl: 'https://example.com/downloads',
+    referrer: 'https://example.com/downloads',
+    cookies: 'session=abc',
+    userAgent: 'Mozilla/5.0 Test',
+    fileName: 'setup.exe',
+    size: 1234,
+  });
+});
+
+test('body falls back to url, fileSize and nulls', () => {
+  const body = fileBody(item({ finalUrl: '', referrer: '', filename: '', totalBytes: -1, fileSize: 99 }), [], '');
+  assert.equal(body.url, 'https://example.com/get?id=1');
+  assert.equal(body.pageUrl, null);
+  assert.equal(body.referrer, null);
+  assert.equal(body.cookies, null);
+  assert.equal(body.userAgent, null);
+  assert.equal(body.fileName, null);
+  assert.equal(body.size, 99);
+  assert.equal(fileBody(item({ totalBytes: 0, fileSize: 0 }), [], 'x').size, null);
+});
+
+test('201: the App has it', () => {
+  const out = captureOutcome({ status: 201, body: { id: 3, title: 'setup.exe' } });
+  assert.deepEqual(out, { kind: 'created', download: { id: 3, title: 'setup.exe' } });
+  assert.equal(capturedMessage(out.download), 'setup.exe is downloading in the App.');
+});
+
+test('422, other errors and no answer: give the download back to Chrome', () => {
+  assert.deepEqual(captureOutcome({ status: 422, body: { error: 'unreachable', message: 'The server answered 403 Forbidden' } }),
+    { kind: 'give-back', reason: 'The server answered 403 Forbidden' });
+  assert.equal(captureOutcome({ status: 401 }).kind, 'give-back');
+  assert.equal(captureOutcome({ status: 500 }).kind, 'give-back');
+  assert.equal(captureOutcome({ error: new Error('timeout') }).kind, 'give-back');
+});

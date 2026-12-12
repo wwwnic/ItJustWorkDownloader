@@ -1,6 +1,7 @@
 import { HEALTH_TEXT } from './health.js';
 import { listFormats, createDownload } from './api.js';
 import { formatsOutcome, createOutcome, createBody, sizeText } from './picker.js';
+import { CAPTURE_DEFAULT } from './capture.js';
 
 const KIND_TEXT = { page: 'page', mp4: 'mp4', webm: 'webm', hls: 'hls', video: 'video' };
 
@@ -114,6 +115,12 @@ document.getElementById('open-settings').addEventListener('click', (e) => {
   e.preventDefault();
   chrome.runtime.openOptionsPage();
 });
+
+// "Take over Chrome downloads" switch (Captured Downloads), remembered in extension storage.
+const captureBox = document.getElementById('capture');
+const { captureEnabled = CAPTURE_DEFAULT } = await chrome.storage.local.get('captureEnabled');
+captureBox.checked = captureEnabled;
+captureBox.addEventListener('change', () => chrome.storage.local.set({ captureEnabled: captureBox.checked }));
 
 const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
 const { health, videos } = await chrome.runtime.sendMessage({ type: 'popup-opened', tabId: tab?.id });

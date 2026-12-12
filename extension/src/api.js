@@ -66,6 +66,14 @@ export function createDownload(body) {
   return postJson('/downloads', body, CREATE_TIMEOUT_MS);
 }
 
+// The App probes the file (up to 15 s) before answering.
+const CREATE_FILE_TIMEOUT_MS = 20_000;
+
+/** Create File Download (Captured Download). Build the body with capture.fileBody; feed the result to capture.captureOutcome. */
+export function createFileDownload(body) {
+  return postJson('/downloads/file', body, CREATE_FILE_TIMEOUT_MS);
+}
+
 /** @returns {Promise<'paired'|'bad-token'|'unpaired'|'offline'>} */
 export async function checkHealth() {
   const { token } = await getSettings();
