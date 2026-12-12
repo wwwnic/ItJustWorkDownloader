@@ -109,3 +109,15 @@ test('Formats from the page, or with no page title, keep the App title', () => {
   assert.equal(formatsOutcome({ status: 200, body: fromMedia }, { pageTitle: '  ' }).listed.title, 'v');
   assert.equal(formatsOutcome({ status: 200, body: fromMedia }).listed.title, 'v');
 });
+
+test('Create Download carries the player headers when it works from the media URL, never from the page URL', () => {
+  const headers = { referrer: 'https://player.example/e/abc', origin: 'https://player.example', userAgent: 'UA', cookies: 'a=1' };
+  const media = createBody(listed('media', 'https://cdn/v.m3u8'), listed().formats[0], false, headers);
+  assert.equal(media.referrer, 'https://player.example/e/abc');
+  assert.equal(media.origin, 'https://player.example');
+  assert.equal(media.userAgent, 'UA');
+  assert.equal(media.cookies, 'a=1');
+  const page = createBody(listed('page', 'https://site/watch'), listed().formats[0], false, headers);
+  assert.equal(page.referrer, undefined);
+  assert.equal(page.cookies, undefined);
+});

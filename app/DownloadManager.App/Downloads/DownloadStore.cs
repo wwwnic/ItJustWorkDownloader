@@ -50,7 +50,7 @@ public sealed class DownloadStore
         foreach (var (column, type) in new[]
                  {
                      ("kind", "TEXT NOT NULL DEFAULT 'Video'"), ("referrer", "TEXT NULL"),
-                     ("cookies", "TEXT NULL"), ("user_agent", "TEXT NULL"),
+                     ("cookies", "TEXT NULL"), ("user_agent", "TEXT NULL"), ("origin", "TEXT NULL"),
                  })
             if (!HasColumn(column)) Execute($"ALTER TABLE downloads ADD COLUMN {column} {type}");
     }
@@ -60,7 +60,7 @@ public sealed class DownloadStore
 
     const string Columns =
         "page_url, media_url, title, format_id, format_label, state, progress_percent, downloaded_bytes, " +
-        "total_bytes, speed, file_path, error_message, created_at, output_stem, waiting_order, kind, referrer, cookies, user_agent";
+        "total_bytes, speed, file_path, error_message, created_at, output_stem, waiting_order, kind, referrer, cookies, user_agent, origin";
 
     /// <summary>A Waiting order after every existing one (for a Download becoming Waiting).</summary>
     public long NextWaitingOrder() => Query<long>("SELECT COALESCE(MAX(waiting_order), 0) + 1 FROM downloads");
@@ -142,6 +142,7 @@ public sealed class DownloadStore
         P("referrer", d.Referrer);
         P("cookies", d.Cookies);
         P("user_agent", d.UserAgent);
+        P("origin", d.Origin);
     }
 
     List<Download> Query(string tail, params (string Name, object Value)[] args)
@@ -178,6 +179,7 @@ public sealed class DownloadStore
                     Referrer = r.IsDBNull(17) ? null : r.GetString(17),
                     Cookies = r.IsDBNull(18) ? null : r.GetString(18),
                     UserAgent = r.IsDBNull(19) ? null : r.GetString(19),
+                    Origin = r.IsDBNull(20) ? null : r.GetString(20),
                 });
             }
             return list;

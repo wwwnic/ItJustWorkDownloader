@@ -1,12 +1,13 @@
 // Per-tab Detected Video bookkeeping. Pure and JSON-serialisable, so the
 // background worker can keep it in chrome.storage.session across restarts.
 //
-// State shape: { [tabId]: { pageUrl, title, videos: [{ mediaUrl, kind }] } }
-//   videos = Detected Videos spotted in the tab's network responses (the page itself is added by videosFor).
+// State shape: { [tabId]: { pageUrl, title, videos: [{ mediaUrl, kind, referrer, origin }] } }
+//   videos = Detected Videos spotted in the tab's network responses (the page itself is added by videosFor),
+//   with the Referer / Origin Chrome sent for them (a hosting site's player; null when unknown).
 //
 // A Detected Video (what videosFor returns, and what the popup / ticket 10 use):
-//   { pageUrl, mediaUrl, kind, label, pageTitle }
-//   kind 'page' = the tab's own URL (mediaUrl null); else 'mp4'|'webm'|'hls'|'video'.
+//   { pageUrl, mediaUrl, kind, label, pageTitle, referrer, origin }
+//   kind 'page' = the tab's own URL (mediaUrl null, no referrer/origin); else 'mp4'|'webm'|'hls'|'dash'|'video'.
 
 const MAX_PER_TAB = 50;
 
@@ -55,7 +56,7 @@ export function tabUpdated(state, tabId, info, tab) {
   return state;
 }
 
-export function videoDetected(state, tabId, { url, kind }) {
+export function videoDetected(state, tabId, { url, kind, referrer = null, origin = null }) {
   const tab = state[tabId] ?? { pageUrl: null, title: '', videos: [] };
   const videos = spotted(tab);
   const key = withoutHash(url);
@@ -63,7 +64,7 @@ export function videoDetected(state, tabId, { url, kind }) {
     (isWebUrl(tab.pageUrl) && withoutHash(tab.pageUrl) === key) ||
     videos.some((v) => withoutHash(v.mediaUrl) === key);
   if (known || videosFor(state, tabId).length >= MAX_PER_TAB) return state;
-  return put(state, tabId, { ...tab, videos: [...videos, { mediaUrl: url, kind }] });
+  return put(state, tabId, { ...tab, videos: [...videos, { mediaUrl: url, kind, referrer, origin }] });
 }
 
 export function tabClosed(state, tabId) {
@@ -76,10 +77,15 @@ export function videosFor(state, tabId) {
   if (!tab) return [];
   const videos = [];
   if (isWebUrl(tab.pageUrl)) {
-    videos.push({ pageUrl: tab.pageUrl, mediaUrl: null, kind: 'page', label: tab.title || tab.pageUrl, pageTitle: tab.title });
+    videos.push({
+      pageUrl: tab.pageUrl, mediaUrl: null, kind: 'page', label: tab.title || tab.pageUrl, pageTitle: tab.title, referrer: null, origin: null,
+    });
   }
   for (const v of spotted(tab)) {
-    videos.push({ pageUrl: tab.pageUrl, mediaUrl: v.mediaUrl, kind: v.kind, label: fileLabel(v.mediaUrl), pageTitle: tab.title });
+    videos.push({
+      pageUrl: tab.pageUrl, mediaUrl: v.mediaUrl, kind: v.kind, label: fileLabel(v.mediaUrl), pageTitle: tab.title,
+      referrer: v.referrer ?? null, origin: v.origin ?? null,
+    });
   }
   return videos;
 }

@@ -2,9 +2,13 @@ using DownloadManager.App.Engine;
 
 namespace DownloadManager.App.Downloads;
 
-/// <summary>Create Download input. Needs a page or media URL and a Format id. Force skips the duplicate check.</summary>
+/// <summary>
+/// Create Download input. Needs a page or media URL and a Format id. Force skips the duplicate check.
+/// Referrer, Origin, UserAgent, Cookies: headers the player sent for the media URL (used when there is no page URL).
+/// </summary>
 public sealed record CreateDownloadBody(
-    string? PageUrl, string? MediaUrl, string? FormatId, string? FormatLabel, string? Title, bool Force = false);
+    string? PageUrl, string? MediaUrl, string? FormatId, string? FormatLabel, string? Title, bool Force = false,
+    string? Referrer = null, string? Origin = null, string? UserAgent = null, string? Cookies = null);
 
 /// <summary>Create File Download input (Extension, Captured Download). Url is the file's (final) URL.</summary>
 public sealed record CreateFileDownloadBody(
@@ -37,7 +41,8 @@ public static class DownloadEndpoints
                 return Results.BadRequest(new { error = "bad_request", message = "formatId is required" });
 
             var created = scheduler.Create(new NewDownload(
-                body.PageUrl, body.MediaUrl, body.FormatId!.Trim(), body.FormatLabel, body.Title, body.Force));
+                body.PageUrl, body.MediaUrl, body.FormatId!.Trim(), body.FormatLabel, body.Title, body.Force,
+                RequestHeaders.From(body.Referrer, body.Origin, body.UserAgent, body.Cookies)));
             return created.Duplicate is { } existing
                 ? Results.Conflict(new
                 {

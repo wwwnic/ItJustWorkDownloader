@@ -73,6 +73,9 @@ public sealed class FakeDownload
     /// ffmpeg). The Engine sees the clean exit before the output ends. 0 = off.
     /// </summary>
     public int LingerAfterExitMs { get; set; }
+
+    /// <summary>On success: the final file gets this file's bytes (e.g. a real MPEG-TS) instead of zeros. Null = zeros.</summary>
+    public string? ContentFrom { get; set; }
 }
 
 public static class ScenarioStore
@@ -93,4 +96,7 @@ public static class ScenarioStore
 
     /// <summary>One JSON array of argv per line, appended on every call for that URL.</summary>
     public static string CallsPath(string dir, string url) => Path.Combine(dir, Key(url) + ".calls.jsonl");
+
+    /// <summary>Contents of the --cookies file of each call for that URL, appended (the App deletes the file afterwards).</summary>
+    public static string CookiesPath(string dir, string url) => Path.Combine(dir, Key(url) + ".cookies.txt");
 }

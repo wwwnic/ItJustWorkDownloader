@@ -48,6 +48,13 @@ public static class YtDlpFake
             .ToList();
     }
 
+    /// <summary>Contents of every --cookies file the fake received for <paramref name="url"/>, appended; "" when none.</summary>
+    public static string CookieFiles(string url)
+    {
+        var path = ScenarioStore.CookiesPath(ScenarioDir, url);
+        return File.Exists(path) ? File.ReadAllText(path) : "";
+    }
+
     /// <summary>A URL unique to this call, handy to keep tests isolated.</summary>
     public static string UniqueUrl(string name = "video") =>
         $"https://fake.test/{name}/{Guid.NewGuid():N}";

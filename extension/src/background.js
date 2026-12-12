@@ -5,6 +5,7 @@
 import { detectedVideoKind } from './detection.js';
 import { pageChanged, tabUpdated, videoDetected, tabClosed, videosFor } from './tabs.js';
 import { badgeFor } from './health.js';
+import { noteSentHeaders, sentHeadersFor } from './player.js';
 import { checkHealth, createFileDownload, getSettings } from './api.js';
 import { shouldCapture, fileBody, captureOutcome, capturedMessage, notePost, wasPosted, CAPTURE_DEFAULT } from './capture.js';
 
@@ -128,12 +129,26 @@ function headerValue(headers, name) {
   return h?.value;
 }
 
+const MEDIA_REQUEST_TYPES = ['media', 'xmlhttprequest', 'object', 'other'];
+
+/** Referer / Origin of recent media requests (requestId -> headers), read back when their response starts. In memory. */
+const sentHeaders = new Map();
+chrome.webRequest.onSendHeaders.addListener(
+  (details) => {
+    if (details.tabId >= 0) noteSentHeaders(sentHeaders, details, Date.now());
+  },
+  { urls: ['<all_urls>'], types: MEDIA_REQUEST_TYPES },
+  ['requestHeaders', 'extraHeaders'], // extraHeaders: Chrome hides Referer / Origin otherwise
+);
+
 chrome.webRequest.onResponseStarted.addListener(
   (details) => {
     if (details.tabId < 0) return;
     const kind = detectedVideoKind({ url: details.url, contentType: headerValue(details.responseHeaders, 'content-type') });
     if (!kind) return;
     const { tabId } = details;
+    const { referrer, origin } = sentHeadersFor(sentHeaders, details);
+    sentHeaders.delete(details.requestId);
     changeTab(tabId, async (s) => {
       let state = s;
       if (!state[tabId]) {
@@ -142,10 +157,10 @@ chrome.webRequest.onResponseStarted.addListener(
         if (!tab) return s;
         state = pageChanged(state, tabId, { url: tab.url, title: tab.title });
       }
-      return videoDetected(state, tabId, { url: details.url, kind });
+      return videoDetected(state, tabId, { url: details.url, kind, referrer, origin });
     });
   },
-  { urls: ['<all_urls>'], types: ['media', 'xmlhttprequest', 'object', 'other'] },
+  { urls: ['<all_urls>'], types: MEDIA_REQUEST_TYPES },
   ['responseHeaders'],
 );
 

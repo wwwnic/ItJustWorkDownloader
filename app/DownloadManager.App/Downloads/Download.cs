@@ -40,13 +40,19 @@ public sealed class Download
     /// </summary>
     [JsonIgnore] public string OutputStem { get; set; } = "";
 
-    /// <summary>File Download: page the download came from (Referer header).</summary>
+    /// <summary>
+    /// Referer header to send. File Download: the page the download came from. Video fetched from its media URL:
+    /// the Referer the player sent (hosting sites' servers check it). Null otherwise.
+    /// </summary>
     [JsonIgnore] public string? Referrer { get; set; }
 
-    /// <summary>File Download: Cookie header for the file's site. Kept only until Done (never in the API).</summary>
+    /// <summary>Video fetched from its media URL: the Origin header the player sent, if any.</summary>
+    [JsonIgnore] public string? Origin { get; set; }
+
+    /// <summary>Cookie header for the file's or stream's site. Kept only until Done (never in the API).</summary>
     [JsonIgnore] public string? Cookies { get; set; }
 
-    /// <summary>File Download: browser user agent to send.</summary>
+    /// <summary>Browser user agent to send.</summary>
     [JsonIgnore] public string? UserAgent { get; set; }
 
     /// <summary>Order among Waiting Downloads (lowest starts first). Set each time it becomes Waiting.</summary>

@@ -6,7 +6,9 @@ using DownloadManager.App.Settings;
 namespace DownloadManager.App.Downloads;
 
 /// <summary>Create Download input (HTTP API). <paramref name="Force"/> skips the duplicate check (ticket 08).</summary>
-public sealed record NewDownload(string? PageUrl, string? MediaUrl, string FormatId, string? FormatLabel, string? Title, bool Force = false);
+/// <param name="Headers">Headers the player sent for the media URL; kept only when the Download works from its media URL.</param>
+public sealed record NewDownload(string? PageUrl, string? MediaUrl, string FormatId, string? FormatLabel, string? Title, bool Force = false,
+    RequestHeaders? Headers = null);
 
 /// <summary>Create File Download input: the request to replay, the probe's answer, the Extension's suggested name.</summary>
 public sealed record NewFileDownload(FileRequest Request, string? PageUrl, string? SuggestedName, FileProbe Probe);
@@ -226,6 +228,13 @@ public sealed class DownloadScheduler(
                 State = DownloadState.Waiting,
                 CreatedAt = DateTimeOffset.UtcNow,
             };
+            if (d.PageUrl is null && input.Headers is { } h) // yt-dlp works from the media URL: fetch it like the player did
+            {
+                d.Referrer = h.Referrer;
+                d.Origin = h.Origin;
+                d.UserAgent = h.UserAgent;
+                d.Cookies = h.Cookies;
+            }
             d.OutputStem = FileNames.FreeStem(settings.DownloadFolder, TrimToNull(input.Title), StemTaken);
             d.WaitingOrder = store.NextWaitingOrder();
             store.Insert(d);
@@ -359,7 +368,13 @@ public sealed class DownloadScheduler(
                 outcome = await fileEngine.DownloadAsync(request, d.OutputStem, progress, ct);
             }
             else
-                outcome = await engine.DownloadAsync(new DownloadRequest(d.SourceUrl, d.FormatId, d.OutputStem), progress, ct);
+            {
+                DownloadRequest request;
+                lock (fetch.Gate)
+                    request = new DownloadRequest(d.SourceUrl, d.FormatId, d.OutputStem,
+                        RequestHeaders.From(d.Referrer, d.Origin, d.UserAgent, d.Cookies));
+                outcome = await engine.DownloadAsync(request, progress, ct);
+            }
             var size = new FileInfo(outcome.FilePath).Length;
             Finish(fetch, () =>
             {

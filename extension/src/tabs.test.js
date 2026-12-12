@@ -14,6 +14,8 @@ test('a web page is itself a Detected Video, labelled by its title', () => {
       kind: 'page',
       label: 'Funny cats - YouTube',
       pageTitle: 'Funny cats - YouTube',
+      referrer: null,
+      origin: null,
     },
   ]);
 });
@@ -37,6 +39,8 @@ test('a video file spotted in network responses is recorded with the page it was
     kind: 'mp4',
     label: 'My Clip.mp4',
     pageTitle: 'Watch',
+    referrer: null,
+    origin: null,
   });
 });
 
@@ -126,4 +130,23 @@ test('tab updates on the same page keep its Detected Videos and pick up the titl
 test('tab updates for a tab not seen yet record its page', () => {
   const s = tabUpdated({}, TAB, { status: 'complete' }, { url: 'https://example.com/v', title: 'V' });
   assert.equal(videosFor(s, TAB)[0].label, 'V');
+});
+
+test('a Detected Video keeps the Referer and Origin it was requested with; the page entry has none', () => {
+  let s = pageChanged({}, 5, { url: 'https://blog.example/post', title: 'Post' });
+  s = videoDetected(s, 5, { url: 'https://cdn.example/x/master.m3u8', kind: 'hls', referrer: 'https://player.example/e/abc', origin: 'https://player.example' });
+  s = videoDetected(s, 5, { url: 'https://cdn.example/x/master.m3u8', kind: 'hls', referrer: 'https://other.example/' }); // same URL again
+  const [page, media] = videosFor(s, 5);
+  assert.equal(page.referrer, null);
+  assert.equal(page.origin, null);
+  assert.equal(media.referrer, 'https://player.example/e/abc');
+  assert.equal(media.origin, 'https://player.example');
+  assert.equal(videosFor(s, 5).length, 2);
+});
+
+test('state saved before player headers existed still lists its videos', () => {
+  const s = { 5: { pageUrl: 'https://a.example/', title: 'A', videos: [{ mediaUrl: 'https://a.example/v.mp4', kind: 'mp4' }] } };
+  const media = videosFor(s, 5)[1];
+  assert.equal(media.referrer, null);
+  assert.equal(media.origin, null);
 });

@@ -3,14 +3,15 @@ using DownloadManager.App.Engine;
 namespace DownloadManager.App.Http;
 
 /// <summary>
-/// List Formats: POST /api/formats { pageUrl?, mediaUrl? }
+/// List Formats: POST /api/formats { pageUrl?, mediaUrl?, referrer?, origin?, userAgent?, cookies? }
 /// → 200 { title, formats: [{ id, label, approxSizeBytes }], sourceUrl, source: "page"|"media" }.
-/// Tries the page URL, then the media URL. Neither works → 422 { error: "not_supported", message }.
+/// Tries the page URL as is, then the media URL with the headers the player sent for it (hosting sites check them). Neither works → 422 { error: "not_supported", message }.
 /// No URL at all → 400 { error: "bad_request", message }.
 /// </summary>
 public static class FormatsEndpoint
 {
-    public sealed record Request(string? PageUrl, string? MediaUrl);
+    public sealed record Request(string? PageUrl, string? MediaUrl,
+        string? Referrer = null, string? Origin = null, string? UserAgent = null, string? Cookies = null);
 
     /// <param name="SourceUrl">The URL that yielded the Formats; send it to Create Download.</param>
     /// <param name="Source">"page" or "media": which request field SourceUrl came from.</param>
@@ -25,12 +26,13 @@ public static class FormatsEndpoint
             if (candidates.Count == 0)
                 return Results.BadRequest(new { error = "bad_request", message = "pageUrl or mediaUrl is required" });
 
+            var mediaHeaders = RequestHeaders.From(body!.Referrer, body.Origin, body.UserAgent, body.Cookies);
             string? lastError = null;
             foreach (var (url, source) in candidates)
             {
                 try
                 {
-                    var list = await engine.ListFormatsAsync(url, ct);
+                    var list = await engine.ListFormatsAsync(url, source == "media" ? mediaHeaders : null, ct);
                     return Results.Ok(new Response(list.Title, list.Formats, url, source));
                 }
                 catch (EngineException e)

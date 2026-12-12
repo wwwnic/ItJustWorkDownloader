@@ -27,7 +27,7 @@ public sealed partial class YtDlpEngine
     internal const string ExtractedAudioFormatId = "dm:extract-audio";
 
     /// <summary>Args for one Download into OutputPathWithoutExtension + ".<ext>".</summary>
-    internal IReadOnlyList<string> DownloadArgs(DownloadRequest r) =>
+    internal IReadOnlyList<string> DownloadArgs(DownloadRequest r, IReadOnlyList<string>? headerArgs = null) =>
     [
         "--newline", "--no-playlist", "--no-warnings", "--continue",
         "--progress", "--progress-template", ProgressTemplate,
@@ -35,6 +35,7 @@ public sealed partial class YtDlpEngine
         "--ffmpeg-location", Ffmpeg,
         .. r.FormatId == ExtractedAudioFormatId ? ["-f", "bestaudio/best", "-x"] : new[] { "-f", r.FormatId },
         "-o", r.OutputPathWithoutExtension.Replace("%", "%%") + ".%(ext)s",
+        .. headerArgs ?? [],
         "--", r.Url,
     ];
 
@@ -44,18 +45,18 @@ public sealed partial class YtDlpEngine
         var parser = new ProgressParser();
         string? file = null;
 
-        var r = await RunYtDlpAsync(DownloadArgs(request), line =>
+        var r = await WithHeaderArgsAsync(request.Url, request.Headers, headerArgs => RunYtDlpAsync(DownloadArgs(request, headerArgs), line =>
         {
             if (line.StartsWith(FilePrefix, StringComparison.Ordinal))
                 file = line[FilePrefix.Length..].Trim();
             else if (line.StartsWith(ProgressPrefix, StringComparison.Ordinal) && parser.Parse(line[ProgressPrefix.Length..]) is { } p)
                 progress.Report(p);
-        }, ct);
+        }, ct));
 
         if (r.ExitCode != 0) throw new EngineException(ErrorMessage(r));
         if (file is null) throw new EngineException("yt-dlp finished without reporting the downloaded file");
         if (!File.Exists(file)) throw new EngineException($"yt-dlp reported '{file}' but the file is missing");
-        return new DownloadOutcome(file);
+        return new DownloadOutcome(await RemuxToPlayableAsync(file, ct));
     }
 
     /// <summary>

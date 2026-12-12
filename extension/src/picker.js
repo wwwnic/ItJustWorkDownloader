@@ -54,11 +54,12 @@ export function sizeText(bytes) {
 
 /**
  * Create Download body. Sends only the URL that yielded the Formats
- * (List Formats' sourceUrl), in the field it came from.
+ * (List Formats' sourceUrl), in the field it came from, with the player's headers (player.playerHeaders) when
+ * that is the media URL.
  * @param {{title: string, source: 'page'|'media', sourceUrl: string}} listed List Formats 200 body
  * @param {{id: string, label: string}} format chosen Format
  */
-export function createBody(listed, format, force) {
+export function createBody(listed, format, force, headers = {}) {
   const urlField = listed.source === 'media' ? 'mediaUrl' : 'pageUrl';
   return {
     [urlField]: listed.sourceUrl,
@@ -66,5 +67,6 @@ export function createBody(listed, format, force) {
     formatLabel: format.label,
     title: listed.title,
     force,
+    ...(listed.source === 'media' ? headers : {}),
   };
 }

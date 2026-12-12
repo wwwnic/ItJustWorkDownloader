@@ -41,3 +41,8 @@ test('non-http URLs are ignored', () => {
   assert.equal(detectedVideoKind({ url: 'blob:https://example.com/1234', contentType: 'video/mp4' }), null);
   assert.equal(detectedVideoKind({ url: 'data:video/mp4;base64,AAAA' }), null);
 });
+
+test('DASH manifests are detected by extension and by content type', () => {
+  assert.equal(detectedVideoKind({ url: 'https://cdn.example.com/v/manifest.mpd?token=1' }), 'dash');
+  assert.equal(detectedVideoKind({ url: 'https://cdn.example.com/v/play', contentType: 'application/dash+xml' }), 'dash');
+});

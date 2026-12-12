@@ -34,6 +34,8 @@ FakeScenario? scenario = null;
 if (!string.IsNullOrEmpty(dir))
 {
     File.AppendAllText(ScenarioStore.CallsPath(dir, cli.Url), JsonSerializer.Serialize(args) + "\n");
+    if (cli.Cookies is { } cookieFile)
+        File.AppendAllText(ScenarioStore.CookiesPath(dir, cli.Url), File.Exists(cookieFile) ? File.ReadAllText(cookieFile) : "(missing)\n");
     var path = ScenarioStore.ScenarioPath(dir, cli.Url);
     if (File.Exists(path))
         scenario = JsonSerializer.Deserialize<FakeScenario>(File.ReadAllText(path), ScenarioStore.Json);
@@ -125,6 +127,7 @@ switch (dl.End)
 
 Progress("finished", lastStreamTotal, lastStreamTotal);
 File.Move(partPath, finalPath, overwrite: true);
+if (dl.ContentFrom is { } content) File.Copy(content, finalPath, overwrite: true);
 foreach (var p in cli.Prints.Where(p => p.Stage is "post_process" or "after_move" or "after_video"))
     stdout.WriteLine(Template.Render(p.Template, info));
 stdout.Flush();
@@ -151,6 +154,7 @@ sealed class Cli
     {
         "-o", "--output", "-f", "--format", "--progress-template", "--print", "-O",
         "--ffmpeg-location", "-P", "--paths", "--encoding",
+        "--referer", "--user-agent", "--add-headers", "--cookies",
     };
     static readonly HashSet<string> Stages = new(StringComparer.Ordinal)
     {
@@ -158,7 +162,7 @@ sealed class Cli
     };
 
     public bool Version, DumpJson;
-    public string? Url, Output, Format, ProgressTemplate, FfmpegLocation;
+    public string? Url, Output, Format, ProgressTemplate, FfmpegLocation, Cookies;
     public List<PrintSpec> Prints = [];
 
     public static Cli Parse(string[] args)
@@ -177,6 +181,7 @@ sealed class Cli
                     case "-o" or "--output": c.Output = v; break;
                     case "-f" or "--format": c.Format = v; break;
                     case "--ffmpeg-location": c.FfmpegLocation = v; break;
+                    case "--cookies": c.Cookies = v; break;
                     case "--progress-template":
                         // [TYPES:]TEMPLATE — only the download type is emitted by the fake.
                         if (v.StartsWith("download:", StringComparison.Ordinal)) c.ProgressTemplate = v["download:".Length..];

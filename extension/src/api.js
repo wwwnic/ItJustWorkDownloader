@@ -56,9 +56,12 @@ async function postJson(path, data, timeoutMs) {
 const FORMATS_TIMEOUT_MS = 190_000;
 const CREATE_TIMEOUT_MS = 10_000;
 
-/** List Formats. Feed the result to picker.formatsOutcome. */
-export function listFormats({ pageUrl, mediaUrl }) {
-  return postJson('/formats', { pageUrl, mediaUrl }, FORMATS_TIMEOUT_MS);
+/**
+ * List Formats. Feed the result to picker.formatsOutcome.
+ * headers: player.playerHeaders for the media URL (the App tries the page URL without them).
+ */
+export function listFormats({ pageUrl, mediaUrl }, headers = {}) {
+  return postJson('/formats', { pageUrl, mediaUrl, ...headers }, FORMATS_TIMEOUT_MS);
 }
 
 /** Create Download. Build the body with picker.createBody; feed the result to picker.createOutcome. */

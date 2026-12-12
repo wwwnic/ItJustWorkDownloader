@@ -1,9 +1,17 @@
 import { HEALTH_TEXT } from './health.js';
 import { listFormats, createDownload } from './api.js';
 import { formatsOutcome, createOutcome, createBody, sizeText } from './picker.js';
-import { CAPTURE_DEFAULT } from './capture.js';
+import { CAPTURE_DEFAULT, cookieHeader } from './capture.js';
+import { playerHeaders } from './player.js';
 
-const KIND_TEXT = { page: 'page', mp4: 'mp4', webm: 'webm', hls: 'hls', video: 'video' };
+const KIND_TEXT = { page: 'page', mp4: 'mp4', webm: 'webm', hls: 'hls', dash: 'dash', video: 'video' };
+
+/** Player headers for a Detected Video: its Referer / Origin, Chrome's user agent, the cookies for its media URL. */
+async function headersFor(video) {
+  if (!video.mediaUrl) return {};
+  const cookies = await chrome.cookies.getAll({ url: video.mediaUrl }).catch(() => []);
+  return playerHeaders(video, { cookies: cookieHeader(cookies), userAgent: navigator.userAgent });
+}
 
 // Bumped on every click so a slow answer for an earlier Detected Video is ignored.
 let pickSeq = 0;
@@ -28,9 +36,10 @@ function showMessage(text, className = 'note') {
 async function onDetectedVideoClick(video) {
   const seq = ++pickSeq;
   showPanel(el('p', { className: 'loading' }, el('span', { className: 'spinner' }), 'Asking the App for Formats…'));
-  const out = formatsOutcome(await listFormats(video), video);
+  const headers = await headersFor(video);
+  const out = formatsOutcome(await listFormats(video, headers), video);
   if (seq !== pickSeq) return;
-  if (out.kind === 'formats') renderPicker(out.listed, seq);
+  if (out.kind === 'formats') renderPicker(out.listed, seq, headers);
   else if (out.kind === 'not-supported')
     showPanel(
       el('p', { className: 'note error', textContent: 'No Formats found: this video is not supported.' }),
@@ -39,7 +48,7 @@ async function onDetectedVideoClick(video) {
   else showMessage(out.message, 'note error');
 }
 
-function renderPicker(listed, seq) {
+function renderPicker(listed, seq, headers) {
   const options = listed.formats.map((f, i) =>
     el(
       'label',
@@ -55,7 +64,7 @@ function renderPicker(listed, seq) {
   form.addEventListener('submit', (e) => {
     e.preventDefault();
     const chosen = listed.formats[Number(new FormData(form).get('format'))];
-    send(createBody(listed, chosen, false), button, result, seq);
+    send(createBody(listed, chosen, false, headers), button, result, seq);
   });
   showPanel(form);
 }
