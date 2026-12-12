@@ -27,7 +27,7 @@ function showMessage(text, className = 'note') {
 async function onDetectedVideoClick(video) {
   const seq = ++pickSeq;
   showPanel(el('p', { className: 'loading' }, el('span', { className: 'spinner' }), 'Asking the App for Formats…'));
-  const out = formatsOutcome(await listFormats(video));
+  const out = formatsOutcome(await listFormats(video), video);
   if (seq !== pickSeq) return;
   if (out.kind === 'formats') renderPicker(out.listed, seq);
   else if (out.kind === 'not-supported')

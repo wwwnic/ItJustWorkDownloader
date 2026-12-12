@@ -95,3 +95,17 @@ test('Create Download sends only the URL that yielded the Formats: media fallbac
     force: true,
   });
 });
+
+test('Formats from the media URL take the page title, not the playlist file name', () => {
+  const body = { ...listed('media', 'https://cdn/hls/index.m3u8'), title: 'index' };
+  assert.equal(formatsOutcome({ status: 200, body }, { pageTitle: 'My trip - Videos' }).listed.title, 'My trip - Videos');
+  assert.equal(createBody(formatsOutcome({ status: 200, body }, { pageTitle: 'My trip - Videos' }).listed, body.formats[0], false).title, 'My trip - Videos');
+});
+
+test('Formats from the page, or with no page title, keep the App title', () => {
+  const fromPage = listed('page', 'https://site/watch');
+  assert.equal(formatsOutcome({ status: 200, body: fromPage }, { pageTitle: 'Site - Watch' }).listed.title, 'Me at the zoo');
+  const fromMedia = { ...listed('media', 'https://cdn/v.m3u8'), title: 'v' };
+  assert.equal(formatsOutcome({ status: 200, body: fromMedia }, { pageTitle: '  ' }).listed.title, 'v');
+  assert.equal(formatsOutcome({ status: 200, body: fromMedia }).listed.title, 'v');
+});

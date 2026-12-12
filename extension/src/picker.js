@@ -13,9 +13,18 @@ function failure(r) {
   return { kind: 'error', message: r.body?.message ?? `The App answered with an error (${r.status}).` };
 }
 
-/** List Formats response → { kind: 'formats', listed } | { kind: 'not-supported', message } | { kind: 'error', message }. */
-export function formatsOutcome(r) {
-  if (r.status === 200 && r.body?.formats?.length > 0) return { kind: 'formats', listed: r.body };
+/**
+ * List Formats response → { kind: 'formats', listed } | { kind: 'not-supported', message } | { kind: 'error', message }.
+ * When the Formats came from the media URL, yt-dlp's title is only the file name ("index" for most HLS
+ * playlists), so the page's title is used instead when the tab has one.
+ * @param {{pageTitle?: string}} [video] the clicked Detected Video
+ */
+export function formatsOutcome(r, video = {}) {
+  if (r.status === 200 && r.body?.formats?.length > 0) {
+    const pageTitle = video.pageTitle?.trim();
+    const listed = r.body.source === 'media' && pageTitle ? { ...r.body, title: pageTitle } : r.body;
+    return { kind: 'formats', listed };
+  }
   if (r.status === 200 || r.status === 422)
     return { kind: 'not-supported', message: r.body?.message ?? 'No Formats found: this video is not supported.' };
   return failure(r);
