@@ -10,10 +10,12 @@ namespace DownloadManager.App.Engine;
 public sealed partial class YtDlpEngine : IEngine
 {
     readonly AppSettings settings;
+    readonly StreamEngine streams;
 
-    public YtDlpEngine(SettingsStore store)
+    public YtDlpEngine(SettingsStore store, FileEngine files)
     {
         settings = store.Current;
+        streams = new StreamEngine(files, () => FfmpegExecutable, RemuxToPlayableAsync);
         WorkDir = Path.Combine(Path.GetDirectoryName(store.FilePath)!, "yt-dlp");
         DeleteLeftoverCookieFiles();
     }

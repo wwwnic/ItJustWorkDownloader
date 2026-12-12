@@ -91,6 +91,7 @@ public class MaxDownloadingTests
         await Task.Delay(300);
         Assert.Equal("Waiting", await State(client, second.Id));
         Assert.Equal("Waiting", await State(client, third.Id));
+        for (int i = 0; i < 100 && YtDlpFake.Calls(first.Url).Count == 0; i++) await Task.Delay(30); // asked where its streams are first
         Assert.Single(YtDlpFake.Calls(first.Url));
         Assert.Empty(YtDlpFake.Calls(second.Url));
         Assert.Empty(YtDlpFake.Calls(third.Url));

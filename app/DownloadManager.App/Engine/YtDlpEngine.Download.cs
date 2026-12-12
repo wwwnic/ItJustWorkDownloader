@@ -45,6 +45,12 @@ public sealed partial class YtDlpEngine
         TransferControl? control = null, CancellationToken ct = default)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(request.OutputPathWithoutExtension))!);
+        // The App fetches the streams itself when it can (in order, all connections, playable while downloading);
+        // yt-dlp downloads the rest.
+        if (await ResolveAsync(request, ct) is { } plan
+            && await streams.PrepareAsync(plan, request, progress, control ?? TransferControl.Fixed(settings.FileConnections, settings.StreamConnections), ct) is { } job)
+            return await job.RunAsync(ct);
+
         var parser = new ProgressParser();
         string? file = null;
 

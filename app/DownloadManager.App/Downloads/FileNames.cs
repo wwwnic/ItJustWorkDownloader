@@ -37,7 +37,7 @@ public static class FileNames
 
     /// <summary>
     /// Full path without extension for <paramref name="title"/> in <paramref name="folder"/>:
-    /// "T", else "T (1)", "T (2)"... A stem is taken when any file "stem.*" exists (final file, .part,
+    /// "T", else "T (1)", "T (2)"... A stem is taken when any file "stem.*" or the folder "stem.parts" exists (final file, .part,
     /// .fNNN.ext partials) or <paramref name="takenElsewhere"/> says another Download reserved it.
     /// </summary>
     public static string FreeStem(string folder, string? title, Func<string, bool> takenElsewhere)
@@ -127,6 +127,6 @@ public static class FileNames
 
     static bool ExistsOnDisk(string folder, string name) =>
         Directory.Exists(folder) &&
-        (File.Exists(Path.Combine(folder, name)) ||
+        (File.Exists(Path.Combine(folder, name)) || Directory.Exists(Path.Combine(folder, name + ".parts")) ||
          Directory.EnumerateFiles(folder, name + ".*").Any(f => Path.GetFileName(f).StartsWith(name + ".", StringComparison.OrdinalIgnoreCase)));
 }

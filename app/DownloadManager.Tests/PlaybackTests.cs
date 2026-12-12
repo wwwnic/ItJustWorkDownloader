@@ -80,7 +80,8 @@ public class PlaybackTests
         var ahead = await GetRange(player, playUrl, jump, jump + 300_000, timeout: TimeSpan.FromSeconds(20));
         Assert.Equal(Slice(content, jump, jump + 300_000), ahead);
         var afterJump = BodyRanges(server.Requests("/movie.mkv").Skip(started)).Select(r => r.From).ToList();
-        Assert.Equal(jump, afterJump.First()); // the first piece asked after the jump is the one the player wants
+        // The piece the player wants is among the first asked after the jump (two connections take pieces at once).
+        Assert.Contains(jump, afterJump.Take(2));
         var buffered = (await Get(client, id))["buffered"]!.AsArray().Select(r => ((double)r![0]!, (double)r[1]!)).ToList();
         Assert.Contains(buffered, r => r.Item1 <= 0.75 && r.Item2 > 0.75); // 12/16 is on disk
         Assert.True(buffered.Count >= 2, "a gap between the start and the jump");

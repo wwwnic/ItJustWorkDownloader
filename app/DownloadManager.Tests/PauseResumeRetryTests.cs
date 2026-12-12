@@ -214,6 +214,8 @@ public class PauseResumeRetryTests
         await WaitForState(client, newer, "Downloading");
         await Task.Delay(300);
         Assert.Equal("Waiting", await State(client, old));
+        // The App first asks yt-dlp where the streams are, then yt-dlp downloads.
+        for (int i = 0; i < 100 && YtDlpFake.Calls(newerUrl).Count == 0; i++) await Task.Delay(30);
         Assert.Single(YtDlpFake.Calls(newerUrl));
     }
 

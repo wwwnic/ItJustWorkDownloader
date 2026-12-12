@@ -26,7 +26,9 @@ public interface IFileEngine
 /// <param name="Referrer">Page the download came from (Referer header), if any.</param>
 /// <param name="Cookies">Cookie header value for <paramref name="Url"/>'s site, if any. Never sent to another host.</param>
 /// <param name="UserAgent">Browser user agent to send, if any.</param>
-public sealed record FileRequest(string Url, string? Referrer, string? Cookies, string? UserAgent);
+/// <param name="Headers">More headers to send (a stream's own, e.g. Origin, Accept), or null.</param>
+public sealed record FileRequest(string Url, string? Referrer, string? Cookies, string? UserAgent,
+    IReadOnlyList<KeyValuePair<string, string>>? Headers = null);
 
 /// <param name="AcceptsRanges">Server answered the byte-range request with 206 and a total size.</param>
 /// <param name="Size">Total size in bytes, when known.</param>

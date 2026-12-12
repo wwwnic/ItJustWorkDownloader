@@ -558,6 +558,9 @@ public sealed class FileEngine : IFileEngine, IDisposable
             if (!string.IsNullOrWhiteSpace(request.Cookies) && string.Equals(url.Host, originalHost, StringComparison.OrdinalIgnoreCase)
                 && !(originalScheme == Uri.UriSchemeHttps && url.Scheme == Uri.UriSchemeHttp))
                 message.Headers.TryAddWithoutValidation("Cookie", request.Cookies);
+            foreach (var (name, value) in request.Headers ?? [])
+                if (!ReservedHeaders.Contains(name) && !value.Any(char.IsControl))
+                    message.Headers.TryAddWithoutValidation(name, value);
             message.Headers.AcceptEncoding.ParseAdd("identity");
 
             var response = await http.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, ct);
@@ -570,6 +573,62 @@ public sealed class FileEngine : IFileEngine, IDisposable
                 continue;
             }
             return response;
+        }
+    }
+
+    /// <summary>Headers the engine sets itself (a stream's own list may name them too).</summary>
+    static readonly HashSet<string> ReservedHeaders = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Range", "Cookie", "Accept-Encoding", "Host", "Content-Length", "Connection", "Transfer-Encoding", "User-Agent", "Referer",
+    };
+
+    /// <summary>
+    /// GET a small resource whole (or <paramref name="range"/> of it) into memory: a playlist, a key, a stream Fragment.
+    /// Network errors, 5xx and broken connections are retried a few times. <paramref name="received"/> counts bytes as
+    /// they arrive (progress). More than <paramref name="maxBytes"/> fails.
+    /// </summary>
+    internal async Task<byte[]> GetBytesAsync(FileRequest request, (long From, long? To)? range, long maxBytes,
+        Action<int>? received, CancellationToken ct)
+    {
+        var failures = 0;
+        var buffer = new byte[BufferSize];
+        while (true)
+        {
+            var counted = 0L;
+            try
+            {
+                using var response = await SendAsync(request, range, ct);
+                if ((int)response.StatusCode >= 500) throw new TransientException($"The server answered {(int)response.StatusCode} {response.ReasonPhrase}");
+                EnsureSuccess(response);
+                if (range is { } r && response.StatusCode != HttpStatusCode.PartialContent)
+                    throw new EngineException("The server did not send the part of the stream that was asked for");
+                var expected = response.Content.Headers.ContentLength;
+                if (expected > maxBytes) throw new EngineException("A piece of the stream is unexpectedly large");
+                using var memory = new MemoryStream(expected is > 0 ? (int)expected.Value : 0);
+                await using var body = await response.Content.ReadAsStreamAsync(ct);
+                int n;
+                while ((n = await ReadAsync(body, buffer, ct)) > 0)
+                {
+                    if (memory.Length + n > maxBytes) throw new EngineException("A piece of the stream is unexpectedly large");
+                    memory.Write(buffer, 0, n);
+                    counted += n;
+                    received?.Invoke(n);
+                }
+                if (expected is { } e && memory.Length != e) throw new TransientException("The connection closed early");
+                return memory.ToArray();
+            }
+            catch (Exception e) when (!ct.IsCancellationRequested && e is TransientException or HttpRequestException or IOException)
+            {
+                if (counted > 0) received?.Invoke((int)-counted); // the retry counts them again
+                if (++failures > SegmentRetries)
+                    throw new EngineException(e is HttpRequestException h ? NetworkMessage(h) : e.Message, e);
+                await Task.Delay(TimeSpan.FromMilliseconds(250 * (1 << failures)), ct);
+            }
+            catch (OperationCanceledException) when (counted > 0)
+            {
+                received?.Invoke((int)-counted); // stopped half-way: nothing of it is kept
+                throw;
+            }
         }
     }
 
@@ -597,7 +656,7 @@ internal sealed class Meter(IProgress<DownloadProgress> progress)
     readonly Stopwatch clock = Stopwatch.StartNew();
     readonly Queue<(TimeSpan At, long Bytes)> samples = new();
     readonly List<(long? Total, long Done, int Connections)> tracks = [];
-    TimeSpan lastReport = TimeSpan.MinValue;
+    TimeSpan lastReport = TimeSpan.FromDays(-1); // the first report goes out at once
 
     /// <summary>A Track of <paramref name="total"/> bytes (null: unknown) with <paramref name="done"/> already on disk.</summary>
     public int AddTrack(long? total, long done)

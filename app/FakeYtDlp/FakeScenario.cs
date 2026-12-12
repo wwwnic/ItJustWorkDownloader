@@ -18,6 +18,12 @@ public sealed class FakeScenario
     /// </summary>
     public JsonObject? Info { get; set; }
 
+    /// <summary>
+    /// Info dict printed for <c>-J -f FORMAT</c> (the chosen Format's streams: requested_formats or url/protocol).
+    /// Null → that call fails, so the App lets yt-dlp download the Format.
+    /// </summary>
+    public JsonObject? Resolved { get; set; }
+
     /// <summary>How <c>-J</c> fails when <see cref="Info"/> is null.</summary>
     public FakeFailure InfoFailure { get; set; } = new();
 

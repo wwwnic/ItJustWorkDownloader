@@ -42,6 +42,14 @@ if (!string.IsNullOrEmpty(dir))
 }
 scenario ??= new FakeScenario();
 
+if (cli.DumpJson && cli.Format is not null)
+{
+    // The App asking where the streams of the chosen Format are (info dict of that Format).
+    if (scenario.Resolved is null) return Fail(new FakeFailure { Stderr = "ERROR: [fake] no resolved Format scripted for {url}" });
+    stdout.WriteLine(scenario.Resolved.ToJsonString());
+    return 0;
+}
+
 if (cli.DumpJson)
 {
     if (scenario.Info is null) return Fail(scenario.InfoFailure);

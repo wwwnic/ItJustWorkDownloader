@@ -37,8 +37,18 @@ public static class YtDlpFake
         File.WriteAllText(ScenarioStore.ScenarioPath(ScenarioDir, url),
             JsonSerializer.Serialize(scenario, ScenarioStore.Json));
 
-    /// <summary>Argument lists of every call the fake received for <paramref name="url"/>, in order.</summary>
-    public static IReadOnlyList<string[]> Calls(string url)
+    /// <summary>
+    /// Argument lists of every call the fake received for <paramref name="url"/>, in order, except the App asking where
+    /// a Format's streams are (<see cref="ResolveCalls"/>).
+    /// </summary>
+    public static IReadOnlyList<string[]> Calls(string url) => AllCalls(url).Where(a => !IsResolve(a)).ToList();
+
+    /// <summary>Calls asking where a Format's streams are ("-J ... -f FORMAT").</summary>
+    public static IReadOnlyList<string[]> ResolveCalls(string url) => AllCalls(url).Where(IsResolve).ToList();
+
+    static bool IsResolve(string[] a) => a.Contains("-J") && a.Contains("-f");
+
+    static IReadOnlyList<string[]> AllCalls(string url)
     {
         var path = ScenarioStore.CallsPath(ScenarioDir, url);
         if (!File.Exists(path)) return [];

@@ -28,6 +28,16 @@ stdout = one JSON object (yt-dlp info dict: `title`, `formats[]` with `format_id
 `acodec`, `height`, `filesize`, `filesize_approx`, `format_note`...). The fake prints `FakeScenario.Info`
 verbatim. `Info` null → `InfoFailure` (stderr + exit code).
 
+Resolve a Format's streams (`YtDlpEngine.ResolveArgs`, before each Download):
+
+    yt-dlp -J --no-playlist --no-warnings -f <format_id> [header args] -- <url>
+
+stdout = the info dict of the chosen Format: `requested_formats[]` (picture + sound) or a top-level `url`,
+`protocol` (`https`, `m3u8_native`, `http_dash_segments` with `fragments[]` / `fragment_base_url`), `ext`,
+`vcodec`, `acodec`, `http_headers`. The App then fetches those streams itself (`StreamEngine`). The fake
+prints `FakeScenario.Resolved`; null → the call fails and the App runs the yt-dlp download below.
+`YtDlpFake.Calls(url)` leaves these calls out; `YtDlpFake.ResolveCalls(url)` lists them.
+
 Download (`YtDlpEngine.DownloadArgs`):
 
     yt-dlp --newline --no-playlist --no-warnings --continue

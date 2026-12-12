@@ -144,6 +144,7 @@ public sealed class DownloadScheduler(
     public async Task<DeleteResult?> DeleteAsync(long id, bool deleteFile)
     {
         IReadOnlyList<string> files;
+        string? partsDir = null;
         while (true)
         {
             await StopDownloadingAsync(id); // no-op unless Downloading
@@ -159,10 +160,22 @@ public sealed class DownloadScheduler(
                     : d.Kind == DownloadKind.File ? FileDownloadFiles(d)
                     : FileNames.FilesOf(d.OutputStem, d.FormatId, d.FilePath, store.All().Select(o => o.OutputStem),
                         store.All().Where(o => o.Kind == DownloadKind.File).SelectMany(FileDownloadPaths));
+                if (deleteFile && d.Kind == DownloadKind.Video) partsDir = StreamEngine.PartsDir(d.OutputStem);
                 break;
             }
         }
-        return new DeleteResult(id, deleteFile && await DeleteFilesAsync(files));
+        var deleted = deleteFile && await DeleteFilesAsync(files);
+        if (partsDir is not null && Directory.Exists(partsDir))
+        {
+            // The App's own stream work files (Tracks, Fragments).
+            try { Directory.Delete(partsDir, recursive: true); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                log.LogWarning(e, "Could not delete {Folder}", partsDir);
+                deleted = false;
+            }
+        }
+        return new DeleteResult(id, deleted);
     }
 
     /// <summary>True when every file is gone. Retries locked files (ffmpeg may hold one briefly after a kill).</summary>

@@ -6,7 +6,7 @@ Spec: `.scratch/watch-while-downloading/spec.md`
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] Resolve via yt-dlp JSON (one or two Tracks), headers + host-only cookies
 - [ ] HLS parsing and AES-128; DASH fragments; plain files with Segments
