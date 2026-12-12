@@ -56,6 +56,18 @@ _Avoid_: Stream URL, play URL
 One quality option for a video (resolution, or audio only), chosen before a Download starts.
 _Avoid_: Quality, stream, variant
 
+**Prepared Formats**:
+The Formats of a Detected Video that the Extension asked the App for in the background, kept so the popup shows them at once.
+_Avoid_: Cache, prefetch, preload
+
+**Quick Formats**:
+Formats the App lists itself from a plain file or an HLS playlist, without starting yt-dlp.
+_Avoid_: Fast path, native formats
+
+**Site Verdict**:
+What the App remembers about a site: whether yt-dlp has a real extractor for its pages (page) or not (media), so it knows whether to try the page.
+_Avoid_: Site cache, support flag
+
 ### Download states
 
 **Waiting**:
