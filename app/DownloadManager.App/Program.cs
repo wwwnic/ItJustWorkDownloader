@@ -6,6 +6,9 @@ using DownloadManager.App.Playback;
 using DownloadManager.App.Settings;
 using DownloadManager.App.Startup;
 
+// Started by Chrome for the Extension (Native Host): start the App in the background if needed, answer, exit.
+if (NativeHost.IsChromeLaunch(args)) return await NativeHost.RunAsync();
+
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddSingleton(sp =>
@@ -19,6 +22,8 @@ builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<SiteVerdicts>();
 builder.Services.AddSingleton<FormatLister>();
 builder.Services.AddHostedService<StartupChecks>();
+builder.Services.AddSingleton<ChromeRegistration>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<ChromeRegistration>());
 builder.Services.AddAppCors();
 builder.Services.AddDownloads();
 builder.Services.AddPlayback();
@@ -31,6 +36,7 @@ var app = builder.Build();
 
 app.UseCors(Cors.Policy); // before auth: preflights pass, 401s carry CORS headers
 app.UseTokenAuth();
+app.UseExtensionLearning();
 
 app.MapGet("/api/health", () => Results.Ok(new { status = "ok" }));
 app.MapFormatsEndpoint();
@@ -40,6 +46,7 @@ app.MapPlaybackEndpoints();
 app.UseWebPage();
 
 var throwStartupErrors = app.Configuration.GetValue<bool>("ThrowStartupErrors"); // read before the host is disposed
+var settingsPath = app.Configuration[SettingsStore.PathKey];
 try
 {
     app.Run();
@@ -50,7 +57,13 @@ try
 catch (StartupException e) when (!throwStartupErrors)
 {
     Console.Error.WriteLine(e.Message);
+    NativeHost.WriteStartError(settingsPath, e.Message); // the Native Host shows it
     return 1;
+}
+catch (Exception e) when (!throwStartupErrors)
+{
+    NativeHost.WriteStartError(settingsPath, e.Message);
+    throw;
 }
 
 public partial class Program;

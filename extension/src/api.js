@@ -29,7 +29,9 @@ export async function apiFetch(path, { timeoutMs = 3000, headers, signal, ...ini
   try {
     return await fetch(baseUrl(port) + path, {
       ...init,
-      headers: { ...headers, 'X-Token': token },
+      // X-Extension: this Extension's id, so the App lets it start the App from Chrome (start on demand).
+      // Chrome sends no Origin header on its GET requests, so the App can't learn it from that alone.
+      headers: { ...headers, 'X-Token': token, 'X-Extension': globalThis.chrome?.runtime?.id ?? '' },
       signal: ctrl.signal,
     });
   } finally {

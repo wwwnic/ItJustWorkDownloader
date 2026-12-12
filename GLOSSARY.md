@@ -12,6 +12,10 @@ _Avoid_: Plugin, watchdog, sniffer
 The desktop program that performs and tracks downloads.
 _Avoid_: Client, server, manager
 
+**Native Host**:
+The App's own exe when Chrome starts it for the Extension (Chrome native messaging): it starts the App in the background if it isn't running, answers and exits. The App registers it with Chrome every time it starts.
+_Avoid_: Helper, launcher, bridge
+
 **Detected Video**:
 A video the Extension has spotted on a page, not yet sent to the App.
 _Avoid_: Capture, find, media

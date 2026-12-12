@@ -12,6 +12,7 @@ li:hover { background: #eef3fd; }
 .kind { font-size: 11px; padding: 1px 5px; border-radius: 3px; background: #e8eaed; color: #444; text-transform: uppercase; }
 .status { padding: 6px; border-radius: 4px; background: #fce8e6; color: #a50e0e; margin: 0 0 8px; }
 .status.offline { background: #f1f3f4; color: #444; }
+.status.starting { display: flex; gap: 8px; align-items: center; background: #e8f0fe; color: #174ea6; }
 .muted { color: #777; }
 #format-panel { border-top: 1px solid #e8eaed; margin-top: 8px; padding-top: 8px; }
 .title { font-weight: 600; margin: 0 0 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

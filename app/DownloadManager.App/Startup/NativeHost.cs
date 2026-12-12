@@ -1,0 +1,192 @@
+using System.Buffers.Binary;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using DownloadManager.App.Settings;
+
+namespace DownloadManager.App.Startup;
+
+/// <summary>
+/// Chrome native messaging framing: a 4-byte little-endian length, then that many bytes of UTF-8 JSON.
+/// </summary>
+public static class NativeMessaging
+{
+    /// <summary>Longest message accepted from Chrome (ours are tiny).</summary>
+    public const int MaxMessageBytes = 64 * 1024;
+
+    /// <summary>The next message, or null when Chrome closed stdin first. Throws on a bad or too long message.</summary>
+    public static async Task<JsonNode?> ReadAsync(Stream input, CancellationToken ct = default)
+    {
+        var header = new byte[4];
+        if (!await ReadExactlyOrEndAsync(input, header, ct)) return null;
+        var length = BinaryPrimitives.ReadInt32LittleEndian(header);
+        if (length < 0 || length > MaxMessageBytes)
+            throw new InvalidDataException($"message of {length} bytes refused (at most {MaxMessageBytes})");
+        var body = new byte[length];
+        if (!await ReadExactlyOrEndAsync(input, body, ct)) throw new EndOfStreamException("message cut short");
+        return JsonNode.Parse(body);
+    }
+
+    public static async Task WriteAsync(Stream output, object message, CancellationToken ct = default)
+    {
+        var body = JsonSerializer.SerializeToUtf8Bytes(message);
+        var header = new byte[4];
+        BinaryPrimitives.WriteInt32LittleEndian(header, body.Length);
+        await output.WriteAsync(header, ct);
+        await output.WriteAsync(body, ct);
+        await output.FlushAsync(ct);
+    }
+
+    /// <summary>False if the stream ended before the first byte; throws if it ends part way.</summary>
+    static async Task<bool> ReadExactlyOrEndAsync(Stream input, byte[] buffer, CancellationToken ct)
+    {
+        var read = 0;
+        while (read < buffer.Length)
+        {
+            var n = await input.ReadAsync(buffer.AsMemory(read), ct);
+            if (n == 0)
+            {
+                if (read == 0) return false;
+                throw new EndOfStreamException("message cut short");
+            }
+            read += n;
+        }
+        return true;
+    }
+}
+
+/// <summary>
+/// Native Host: what the App's exe does when Chrome starts it for the Extension (first argument
+/// <c>chrome-extension://…</c>). It starts the App in the background if it isn't answering, waits until it
+/// answers, replies and exits. Nothing but framed replies may reach stdout: Chrome reads it.
+/// </summary>
+public sealed class NativeHost(
+    int port,
+    string startErrorPath,
+    Func<CancellationToken, Task<bool>> isRunning,
+    Action launch,
+    TimeSpan? startTimeout = null,
+    TimeSpan? pollEvery = null)
+{
+    /// <summary>The name Chrome knows the Native Host by (registration and the Extension).</summary>
+    public const string Name = "com.itjustwork.downloadmanager";
+
+    /// <summary>Written next to the settings file when the App stops during startup; read by the Native Host.</summary>
+    public const string StartErrorFileName = "start-error.txt";
+
+    readonly TimeSpan timeout = startTimeout ?? TimeSpan.FromSeconds(30);
+    readonly TimeSpan poll = pollEvery ?? TimeSpan.FromMilliseconds(250);
+    /// <summary>After a start error shows, how long the App still gets to answer (another start may have won).</summary>
+    static readonly TimeSpan ErrorGrace = TimeSpan.FromSeconds(2);
+
+    public static bool IsChromeLaunch(string[] args) =>
+        args.Length > 0 && args[0].StartsWith("chrome-extension://", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Answer to one message from the Extension.</summary>
+    public async Task<object> HandleAsync(JsonNode? message, CancellationToken ct = default)
+    {
+        var type = message?["type"]?.GetValueKind() == JsonValueKind.String ? message["type"]!.GetValue<string>() : null;
+        if (type != "start")
+            return new { status = "failed", message = $"Unknown request '{type}'.", port };
+
+        if (await isRunning(ct)) return new { status = "running", port };
+
+        try { File.Delete(startErrorPath); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        try { launch(); }
+        catch (Exception e)
+        {
+            return new { status = "failed", message = $"Could not start the App: {e.Message}", port };
+        }
+
+        var deadline = DateTime.UtcNow + timeout;
+        DateTime? errorSeen = null;
+        while (DateTime.UtcNow < deadline)
+        {
+            if (await isRunning(ct)) return new { status = "started", port };
+            if (errorSeen is null && File.Exists(startErrorPath)) errorSeen = DateTime.UtcNow;
+            if (errorSeen is { } seen && DateTime.UtcNow - seen >= ErrorGrace)
+                return new { status = "failed", message = ReadStartError(), port };
+            await Task.Delay(poll, ct);
+        }
+        return new { status = "failed", message = $"The App did not answer within {timeout.TotalSeconds:0} seconds.", port };
+    }
+
+    string ReadStartError()
+    {
+        try
+        {
+            var text = File.ReadAllText(startErrorPath).Trim();
+            return text.Length > 0 ? text : "The App stopped while starting.";
+        }
+        catch (IOException) { return "The App stopped while starting."; }
+    }
+
+    /// <summary>Entry point in Native Host mode (see <see cref="IsChromeLaunch"/>). Returns the exit code.</summary>
+    public static async Task<int> RunAsync()
+    {
+        using var stdin = Console.OpenStandardInput();
+        using var stdout = Console.OpenStandardOutput();
+        try
+        {
+            var settingsPath = SettingsFilePath();
+            var port = ReadPort(settingsPath);
+            var host = new NativeHost(port, Path.Combine(Path.GetDirectoryName(settingsPath)!, StartErrorFileName),
+                ct => AnswersAsync(port, ct), AppLauncher.StartDetached);
+            // Chrome sends one message per sendNativeMessage(); answer each until it closes stdin.
+            while (await NativeMessaging.ReadAsync(stdin) is { } message)
+                await NativeMessaging.WriteAsync(stdout, await host.HandleAsync(message));
+            return 0;
+        }
+        catch (Exception e)
+        {
+            try { await NativeMessaging.WriteAsync(stdout, new { status = "failed", message = e.Message }); } catch { /* Chrome left */ }
+            return 1;
+        }
+    }
+
+    /// <summary>The settings file the App would use: <c>SettingsPath</c> from the environment, else the default.</summary>
+    public static string SettingsFilePath()
+    {
+        var fromEnv = Environment.GetEnvironmentVariable(SettingsStore.PathKey);
+        return Path.GetFullPath(string.IsNullOrWhiteSpace(fromEnv) ? SettingsStore.DefaultFilePath() : fromEnv);
+    }
+
+    /// <summary>Port from the settings file, without creating or changing it (the App does that).</summary>
+    public static int ReadPort(string settingsPath)
+    {
+        try
+        {
+            if (File.Exists(settingsPath) &&
+                JsonNode.Parse(File.ReadAllText(settingsPath)) is JsonObject o &&
+                o.FirstOrDefault(kv => string.Equals(kv.Key, nameof(AppSettings.Port), StringComparison.OrdinalIgnoreCase)).Value is JsonValue v &&
+                v.TryGetValue<int>(out var p) && p > 0)
+                return p;
+        }
+        catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { }
+        return AppSettings.DefaultPort;
+    }
+
+    /// <summary>Is something answering HTTP on the App's port? Any status counts (no token needed).</summary>
+    public static async Task<bool> AnswersAsync(int port, CancellationToken ct)
+    {
+        using var http = new HttpClient(new HttpClientHandler { UseProxy = false }) { Timeout = TimeSpan.FromSeconds(1) };
+        try
+        {
+            using var _ = await http.GetAsync($"http://127.0.0.1:{port}/api/health", ct);
+            return true;
+        }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException) { return false; }
+    }
+
+    /// <summary>Writes why the App stopped at startup next to the settings file, for the Native Host. Never throws.</summary>
+    public static void WriteStartError(string? settingsPath, string message)
+    {
+        try
+        {
+            var path = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(settingsPath ?? SettingsFilePath()))!, StartErrorFileName);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, message, new UTF8Encoding(false));
+        }
+        catch { /* best effort */ }
+    }
+}

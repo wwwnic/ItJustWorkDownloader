@@ -5,6 +5,7 @@ import { formatsOutcome, createOutcome, playOutcome, createBody, listText, sizeT
 import { CAPTURE_DEFAULT, cookieHeader } from './capture.js';
 import { playerHeaders } from './player.js';
 import { entryKey, isFresh, preparedText } from './prepare.js';
+import { offlineText, STARTING_TEXT } from './launch.js';
 
 const KIND_TEXT = { page: 'page', mp4: 'mp4', webm: 'webm', hls: 'hls', dash: 'dash', video: 'video' };
 
@@ -170,15 +171,31 @@ async function play(download, seq) {
   else showMessage(out.message, 'note error');
 }
 
-function renderStatus(health) {
-  const el = document.getElementById('status');
+function renderStatus(health, start) {
+  const node = document.getElementById('status');
   if (health === 'paired') {
-    el.hidden = true;
+    node.className = 'status'; // .starting sets display: flex, which would keep it showing
+    node.hidden = true;
     return;
   }
-  el.hidden = false;
-  el.className = health === 'offline' ? 'status offline' : 'status';
-  el.textContent = HEALTH_TEXT[health];
+  node.hidden = false;
+  node.className = health === 'offline' ? 'status offline' : 'status';
+  node.textContent = health === 'offline' ? offlineText(start, HEALTH_TEXT.offline) : HEALTH_TEXT[health];
+}
+
+function renderStarting() {
+  const node = document.getElementById('status');
+  node.hidden = false;
+  node.className = 'status starting';
+  node.replaceChildren(el('span', { className: 'spinner' }), STARTING_TEXT);
+}
+
+/** Starts the App through the worker if it isn't answering. Resolves with { health, start?, videos }. */
+function startApp() {
+  return chrome.runtime.sendMessage({ type: 'start-app', tabId }).catch((e) => ({
+    health: 'offline',
+    start: { kind: 'failed', message: `The App could not start: ${e?.message ?? e}` },
+  }));
 }
 
 function renderVideos(videos) {
@@ -230,6 +247,7 @@ openListButton.addEventListener('click', () => openListFromPopup(openListButton)
 
 async function openListFromPopup(button) {
   button.disabled = true;
+  const { start } = await startApp();
   const { port } = await getSettings();
   const { id: windowId } = await chrome.windows.getCurrent();
   const out = await openList({ port, windowId });
@@ -238,7 +256,7 @@ async function openListFromPopup(button) {
   const status = document.getElementById('status');
   status.hidden = false;
   status.className = 'status offline';
-  status.textContent = OFFLINE_TEXT;
+  status.textContent = offlineText(start, OFFLINE_TEXT);
 }
 
 document.getElementById('open-settings').addEventListener('click', (e) => {
@@ -256,6 +274,13 @@ const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
 tabId = tab?.id;
 ({ prepared = {} } = await chrome.storage.session.get('prepared'));
 prepared = prepared[tabId] ?? {};
-const { health, videos } = await chrome.runtime.sendMessage({ type: 'popup-opened', tabId });
-renderStatus(health);
-renderVideos(videos);
+const opened = await chrome.runtime.sendMessage({ type: 'popup-opened', tabId });
+renderStatus(opened.health);
+renderVideos(opened.videos);
+if (opened.health === 'offline') {
+  // Start on demand: Chrome starts the App; the list shows what the tab found meanwhile.
+  renderStarting();
+  const { health, start, videos } = await startApp();
+  renderStatus(health, start);
+  renderVideos(videos ?? opened.videos);
+}

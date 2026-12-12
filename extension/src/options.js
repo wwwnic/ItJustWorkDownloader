@@ -2,6 +2,7 @@ import { getSettings, checkHealth, DEFAULT_PORT } from './api.js';
 import { HEALTH_TEXT } from './health.js';
 import { openList, OFFLINE_TEXT } from './applist.js';
 import { PREPARE_DEFAULT } from './prepare.js';
+import { offlineText } from './launch.js';
 
 const tokenEl = document.getElementById('token');
 const portEl = document.getElementById('port');
@@ -27,9 +28,10 @@ document.getElementById('open-list').addEventListener('click', async (e) => {
   e.preventDefault();
   const note = document.getElementById('open-list-note');
   note.textContent = '';
+  const { start } = await chrome.runtime.sendMessage({ type: 'start-app' }).catch(() => ({}));
   const { port } = await getSettings();
   const { id: windowId } = await chrome.windows.getCurrent();
-  if ((await openList({ port, windowId })) === 'offline') note.textContent = OFFLINE_TEXT;
+  if ((await openList({ port, windowId })) === 'offline') note.textContent = offlineText(start, OFFLINE_TEXT);
 });
 
 chrome.commands

@@ -24,6 +24,8 @@ public sealed class AppSettings
     public int StreamConnections { get; set; } = DefaultStreamConnections;
     /// <summary>VLC executable for Play: a path, or "" to look in the usual places.</summary>
     public string VlcPath { get; set; } = "";
+    /// <summary>Ids of the Extensions that paired with the App: Chrome lets them start it (Native Host).</summary>
+    public List<string> ChromeExtensions { get; set; } = [];
 
     public const int DefaultFileConnections = 8;
     public const int DefaultStreamConnections = 3;
@@ -73,6 +75,7 @@ public sealed class SettingsStore
         settings.FileConnections = settings.FileConnections == 0 ? AppSettings.DefaultFileConnections : AppSettings.ClampConnections(settings.FileConnections);
         settings.StreamConnections = settings.StreamConnections == 0 ? AppSettings.DefaultStreamConnections : AppSettings.ClampConnections(settings.StreamConnections);
         settings.VlcPath = settings.VlcPath?.Trim() ?? "";
+        settings.ChromeExtensions ??= [];
 
         bool generated = false;
         if (string.IsNullOrWhiteSpace(settings.Token))

@@ -75,12 +75,20 @@ public sealed class AppFactory : WebApplicationFactory<Program>
         builder.UseSetting("SettingsPath", SettingsPath);
         builder.UseSetting("ThrowStartupErrors", "true");
         builder.UseSetting("WebPageDir", WebPageDir);
+        builder.UseSetting("ChromeHosts", ChromeHosts); // never the real Chrome profile / registry
+        if (ChromeHostsDir is not null) builder.UseSetting("ChromeHostsDir", ChromeHostsDir);
+        if (NativeHostPath is not null) builder.UseSetting("NativeHostPath", NativeHostPath);
         builder.ConfigureTestServices(s =>
         {
             s.AddSingleton<IFolderOpener>(FolderOpener); // never open real windows
             s.AddSingleton<IPlayerLauncher>(Player); // never start a real player
         });
     }
+
+    /// <summary>"off" (default): no Chrome registration. Set "on" together with <see cref="ChromeHostsDir"/>.</summary>
+    public string ChromeHosts { get; set; } = "off";
+    public string? ChromeHostsDir { get; set; }
+    public string? NativeHostPath { get; set; }
 
     /// <summary>Records open-folder requests instead of launching Explorer / xdg-open.</summary>
     public RecordingFolderOpener FolderOpener { get; } = new();

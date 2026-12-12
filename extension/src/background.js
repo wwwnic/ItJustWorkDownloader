@@ -11,6 +11,7 @@ import { checkHealth, createFileDownload, getSettings, listFormats } from './api
 import { openList, OFFLINE_TEXT } from './applist.js';
 import { shouldCapture, fileBody, captureOutcome, capturedMessage, notePost, wasPosted, cookieHeader, CAPTURE_DEFAULT } from './capture.js';
 import { duplicateText } from './picker.js';
+import { startApp, oneAtATime, offlineText } from './launch.js';
 import {
   entryKey, isPagePlayerUrl, toPrepare, keptFor, isFresh, pickNext, pruneKept, readyCount, PREPARE_DELAY_MS, PREPARE_DEFAULT,
 } from './prepare.js';
@@ -99,6 +100,20 @@ async function refreshHealth() {
   if (health === 'paired' && before !== 'paired') scheduleActiveTabs();
   return health;
 }
+
+/**
+ * The Extension needs the App now (popup, a download to take over, the download list): if it isn't answering,
+ * Chrome starts it (Native Host), then Health is checked again. One start at a time; never for an Extension
+ * that isn't paired. Not used by the health alarm or Prepared Formats: a page with a video doesn't start it.
+ * @returns {Promise<{health: string, start?: {kind: string, message?: string}}>}
+ */
+const ensureApp = oneAtATime(async () => {
+  const health = await refreshHealth();
+  if (health !== 'offline') return { health };
+  const start = await startApp();
+  if (start.kind !== 'started' && start.kind !== 'running') console.warn('could not start the App:', start.message);
+  return { health: await refreshHealth(), start };
+});
 
 chrome.alarms.onAlarm.addListener((a) => {
   if (a.name === HEALTH_ALARM) refreshHealth();
@@ -371,6 +386,15 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
     })();
     return true; // async reply
   }
+  if (msg?.type === 'start-app') {
+    // Popup / settings page: start the App if it isn't answering.
+    (async () => {
+      const out = await ensureApp();
+      const { tabs: state = {} } = await chrome.storage.session.get('tabs');
+      reply({ ...out, videos: msg.tabId != null ? videosFor(state, msg.tabId) : [] });
+    })().catch((e) => reply({ health: 'offline', start: { kind: 'failed', message: String(e?.message ?? e) } }));
+    return true;
+  }
   if (msg?.type === 'formats') {
     // A click in the popup: the kept answer, the running request's, or a new request at once.
     (async () => {
@@ -402,12 +426,17 @@ chrome.webRequest.onBeforeRequest.addListener((d) => notePost(posts, d, Date.now
  */
 chrome.downloads.onDeterminingFilename.addListener((item, suggest) => {
   (async () => {
-    const [{ captureEnabled = CAPTURE_DEFAULT }, health] = await Promise.all([
+    const [{ captureEnabled = CAPTURE_DEFAULT }, known] = await Promise.all([
       chrome.storage.local.get('captureEnabled'),
       getHealth(),
     ]);
     const posted = wasPosted(posts, item.url, Date.now());
-    if (!shouldCapture(item, { enabled: captureEnabled, health, extensionId: chrome.runtime.id, posted })) {
+    const ctx = { enabled: captureEnabled, extensionId: chrome.runtime.id, posted };
+    let health = known;
+    // A download the App would take: check the App now (the last check may be 30 s old) and, if it isn't
+    // answering, start it first (Chrome keeps downloading meanwhile).
+    if (health !== 'unpaired' && health !== 'bad-token' && shouldCapture(item, { ...ctx, health: 'paired' })) ({ health } = await ensureApp());
+    if (!shouldCapture(item, { ...ctx, health })) {
       suggest();
       return;
     }
@@ -524,9 +553,11 @@ chrome.notifications.onClicked.addListener(async (id) => {
 
 /** Bring the App's page forward (or open it); a notification says so when the App isn't running. */
 async function showList() {
+  const { start } = await ensureApp();
   const { port } = await getSettings();
   const win = await chrome.windows.getLastFocused().catch(() => null);
-  if ((await openList({ port, windowId: win?.id })) === 'offline') notify(`list-offline-${Date.now()}`, 'Download list', OFFLINE_TEXT);
+  if ((await openList({ port, windowId: win?.id })) === 'offline')
+    notify(`list-offline-${Date.now()}`, 'Download list', offlineText(start, OFFLINE_TEXT));
 }
 
 chrome.commands.onCommand.addListener((command) => {

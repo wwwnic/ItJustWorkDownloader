@@ -1,4 +1,5 @@
 using DownloadManager.App.Settings;
+using DownloadManager.App.Startup;
 using Microsoft.AspNetCore.Cors.Infrastructure;
 
 namespace DownloadManager.App.Http;
@@ -17,7 +18,7 @@ public static class Cors
         // Port from Settings, resolved lazily so test-host overrides apply.
         services.AddOptions<CorsOptions>().Configure<AppSettings>((o, settings) => o.AddPolicy(Policy, p => p
             .SetIsOriginAllowed(origin => IsAllowedOrigin(origin, settings.Port))
-            .WithHeaders(TokenAuth.Header, "Content-Type")
+            .WithHeaders(TokenAuth.Header, "Content-Type", ChromeRegistration.ExtensionHeader)
             .AllowAnyMethod()));
         return services;
     }
