@@ -116,6 +116,48 @@ public class ResumeSegmentsTests
     }
 
     [Fact]
+    public async Task Progress_saved_by_the_previous_version_is_kept()
+    {
+        await using var server = new FileServer();
+        var content = FileServer.RandomBytes(8 * MiB);
+        var file = new ServedFile { Content = content, BytesPerSecond = 128 * 1024, ETag = "\"v1\"" };
+        var url = server.Serve("/old.bin", file);
+        using var app = new AppFactory();
+        using var client = app.CreateAuthedClient();
+        var id = Id(await CreateFile(client, url));
+        await WaitFor(client, id, d => (long)d["downloadedBytes"]! > 0, "started");
+        await client.PostAsync($"/api/downloads/{id}/pause", null);
+
+        // What the previous version left: two big Segments, the first with 3 MiB on disk, the second with 1 MiB.
+        var part = Directory.GetFiles(app.DownloadFolder, "*.part").Single();
+        var half = content.Length / 2;
+        var bytes = new byte[content.Length];
+        Array.Copy(content, 0, bytes, 0, 3 * MiB);
+        Array.Copy(content, half, bytes, half, MiB);
+        await File.WriteAllBytesAsync(part, bytes);
+        await File.WriteAllTextAsync(part + ".ctrl", System.Text.Json.JsonSerializer.Serialize(new
+        {
+            Url = url, Size = (long)content.Length, ETag = "\"v1\"", LastModified = (string?)null,
+            Segments = new[]
+            {
+                new { Start = 0L, End = (long)half - 1, Done = 3L * MiB },
+                new { Start = (long)half, End = (long)content.Length - 1, Done = (long)MiB },
+            },
+        }));
+
+        file.BytesPerSecond = null;
+        var before = server.Requests("/old.bin").Count;
+        await client.PostAsync($"/api/downloads/{id}/resume", null);
+        var done = await WaitSettled(client, id);
+
+        Assert.Equal("Done", State(done));
+        Assert.Equal(content, await File.ReadAllBytesAsync((string)done["filePath"]!));
+        var after = BodyRanges(server.Requests("/old.bin").Skip(before));
+        Assert.Equal(content.Length - 4L * MiB, Requested(after));
+        Assert.DoesNotContain(after, r => r.From < 3 * MiB || (r.From >= half && r.From < half + MiB));
+    }
+
+    [Fact]
     public async Task File_changed_on_the_server_starts_over()
     {
         await using var server = new FileServer();

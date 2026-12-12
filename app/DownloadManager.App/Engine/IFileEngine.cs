@@ -13,12 +13,13 @@ public interface IFileEngine
     Task<FileProbe> ProbeAsync(FileRequest request, CancellationToken ct = default);
 
     /// <summary>
-    /// Fetches the file into <paramref name="targetPath"/> (written as "targetPath.part" until complete).
-    /// Cancelling keeps the partial file so a later run continues where it can. Throws
+    /// Fetches the file into <paramref name="targetPath"/> (written as "targetPath.part" until complete), with the
+    /// connections <paramref name="control"/> asks for, in order from the Play Position; publishes the Track a player
+    /// can read there. Cancelling keeps the partial file so a later run continues where it can. Throws
     /// <see cref="EngineException"/> on failure.
     /// </summary>
     Task<DownloadOutcome> DownloadAsync(FileRequest request, string targetPath, IProgress<DownloadProgress> progress,
-        CancellationToken ct = default);
+        TransferControl? control = null, CancellationToken ct = default);
 }
 
 /// <param name="Url">The file's URL (final URL after redirects when known).</param>

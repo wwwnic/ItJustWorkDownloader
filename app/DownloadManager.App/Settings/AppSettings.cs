@@ -18,6 +18,20 @@ public sealed class AppSettings
     public string YtDlpPath { get; set; } = "yt-dlp";
     /// <summary>ffmpeg executable: a path, or a bare name looked up on PATH.</summary>
     public string FfmpegPath { get; set; } = "ffmpeg";
+    /// <summary>Connections of a plain file (File Download, or a video that is one file): Segments fetched at once.</summary>
+    public int FileConnections { get; set; } = DefaultFileConnections;
+    /// <summary>Connections of an HLS / DASH stream: Fragments fetched at once.</summary>
+    public int StreamConnections { get; set; } = DefaultStreamConnections;
+    /// <summary>VLC executable for Play: a path, or "" to look in the usual places.</summary>
+    public string VlcPath { get; set; } = "";
+
+    public const int DefaultFileConnections = 8;
+    public const int DefaultStreamConnections = 3;
+    public const int MinConnections = 1;
+    public const int MaxConnections = 16;
+
+    /// <summary>A connection count within <see cref="MinConnections"/>..<see cref="MaxConnections"/>.</summary>
+    public static int ClampConnections(int n) => Math.Clamp(n, MinConnections, MaxConnections);
 }
 
 /// <summary>Loads the settings file, fills defaults and generates the token on first run.</summary>
@@ -56,6 +70,9 @@ public sealed class SettingsStore
                 Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "DownloadManager");
         if (string.IsNullOrWhiteSpace(settings.YtDlpPath)) settings.YtDlpPath = "yt-dlp";
         if (string.IsNullOrWhiteSpace(settings.FfmpegPath)) settings.FfmpegPath = "ffmpeg";
+        settings.FileConnections = settings.FileConnections == 0 ? AppSettings.DefaultFileConnections : AppSettings.ClampConnections(settings.FileConnections);
+        settings.StreamConnections = settings.StreamConnections == 0 ? AppSettings.DefaultStreamConnections : AppSettings.ClampConnections(settings.StreamConnections);
+        settings.VlcPath = settings.VlcPath?.Trim() ?? "";
 
         bool generated = false;
         if (string.IsNullOrWhiteSpace(settings.Token))
@@ -67,5 +84,18 @@ public sealed class SettingsStore
         Directory.CreateDirectory(Path.GetDirectoryName(filePath)!);
         File.WriteAllText(filePath, JsonSerializer.Serialize(settings, Json));
         return new SettingsStore(filePath, settings, generated);
+    }
+
+    readonly Lock saving = new();
+
+    /// <summary>Writes the current settings back to the settings file (after a change from the web page).</summary>
+    public void Save()
+    {
+        lock (saving)
+        {
+            var tmp = FilePath + ".tmp";
+            File.WriteAllText(tmp, JsonSerializer.Serialize(Current, Json));
+            File.Move(tmp, FilePath, overwrite: true);
+        }
     }
 }

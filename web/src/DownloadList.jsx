@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { listDownloads } from './api.js'
 import { percent, size, speed } from './units.js'
 import RowActions from './RowActions.jsx'
+import Settings from './Settings.jsx'
+import Connections from './Connections.jsx'
 
 const POLL_MS = 1000
 
@@ -9,6 +11,7 @@ const POLL_MS = 1000
 export default function DownloadList() {
   const [downloads, setDownloads] = useState(null)
   const [error, setError] = useState(null)
+  const [settings, setSettings] = useState(null)
   const timer = useRef(null)
   const alive = useRef(false)
 
@@ -36,6 +39,7 @@ export default function DownloadList() {
   return (
     <main>
       <h1>Download List</h1>
+      <Settings onLoaded={setSettings} />
       {error && <p className="error">{error}</p>}
       {downloads === null && !error && <p>Loading…</p>}
       {downloads?.length === 0 && <p className="empty">No Downloads yet. Send a video from the Extension, or download a file in Chrome.</p>}
@@ -48,6 +52,7 @@ export default function DownloadList() {
               <th>State</th>
               <th>Progress</th>
               <th>Speed</th>
+              <th>Connections</th>
               <th>Size</th>
               <th>Actions</th>
             </tr>
@@ -69,6 +74,7 @@ export default function DownloadList() {
                   <span>{percent(d.progressPercent)}</span>
                 </td>
                 <td>{speed(d.speedBytesPerSecond)}</td>
+                <td><Connections download={d} settings={settings} onChanged={poll} /></td>
                 <td>{size(d)}</td>
                 <td><RowActions download={d} onChanged={poll} /></td>
               </tr>

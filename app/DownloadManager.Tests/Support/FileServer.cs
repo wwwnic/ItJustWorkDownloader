@@ -55,6 +55,12 @@ public sealed class FileServer : IAsyncDisposable
         lock (files) return files.TryGetValue(path, out var f) ? f.MaxInFlight : 0;
     }
 
+    /// <summary>Requests for <paramref name="path"/> (first-byte probes aside) sending bytes right now.</summary>
+    public int InFlight(string path)
+    {
+        lock (files) return files.TryGetValue(path, out var f) ? f.InFlightNow : 0;
+    }
+
     async Task Handle(HttpContext ctx)
     {
         var path = ctx.Request.Path.ToUriComponent();
@@ -180,6 +186,7 @@ public sealed class ServedFile
     readonly Lock gate = new();
     int inFlight;
     public int MaxInFlight { get { lock (gate) return maxInFlight; } }
+    public int InFlightNow { get { lock (gate) return inFlight; } }
     int maxInFlight;
 
     CancellationTokenSource killer = new();

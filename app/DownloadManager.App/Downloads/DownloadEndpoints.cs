@@ -1,4 +1,5 @@
 using DownloadManager.App.Engine;
+using DownloadManager.App.Settings;
 
 namespace DownloadManager.App.Downloads;
 
@@ -13,6 +14,9 @@ public sealed record CreateDownloadBody(
 /// <summary>Create File Download input (Extension, Captured Download). Url is the file's (final) URL.</summary>
 public sealed record CreateFileDownloadBody(
     string? Url, string? PageUrl, string? Referrer, string? Cookies, string? UserAgent, string? FileName, long? Size);
+
+/// <summary>Connections body: 1..16, or null to go back to the Settings' number.</summary>
+public sealed record ConnectionsBody(int? Connections);
 
 /// <summary>Download Store + Scheduler wiring and the /api/downloads endpoints.</summary>
 public static class DownloadEndpoints
@@ -100,6 +104,23 @@ public static class DownloadEndpoints
                 }, statusCode: StatusCodes.Status500InternalServerError);
             }
             return Results.NoContent();
+        });
+
+        // Connections → 200 + the Download (a running one uses the new number at once); out of 1..16 → 400.
+        app.MapPost("/api/downloads/{id:long}/connections", (long id, ConnectionsBody body, DownloadScheduler s) =>
+        {
+            try
+            {
+                return s.SetConnections(id, body.Connections) is { } d ? Results.Ok(d) : NotFound(id);
+            }
+            catch (ArgumentOutOfRangeException)
+            {
+                return Results.BadRequest(new
+                {
+                    error = "bad_request",
+                    message = $"connections must be {AppSettings.MinConnections} to {AppSettings.MaxConnections}, or null",
+                });
+            }
         });
 
         return app;

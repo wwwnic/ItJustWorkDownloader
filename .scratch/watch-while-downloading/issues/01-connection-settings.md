@@ -6,7 +6,7 @@ Spec: `.scratch/watch-while-downloading/spec.md`
 
 **Blocked by:** none
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] Settings defaults, clamping, API, saved to settings.json
 - [ ] Override per Download, live change while Downloading

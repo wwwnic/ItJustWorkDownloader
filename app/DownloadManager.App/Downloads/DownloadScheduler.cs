@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using DownloadManager.App.Engine;
+using DownloadManager.App.Playback;
 using DownloadManager.App.Settings;
 
 namespace DownloadManager.App.Downloads;
@@ -50,10 +51,17 @@ public sealed class DownloadScheduler(
     /// A Downloading Download being fetched: its live copy (guarded by Gate), the Engine task, and its own
     /// cancel (linked to App stopping; cancel just this fetch, e.g. pause).
     /// </summary>
-    sealed class Fetch(Download live, CancellationToken stopping)
+    sealed class Fetch(Download live, CancellationToken stopping, AppSettings settings)
     {
         public Download Live { get; } = live;
         public Lock Gate { get; } = new();
+        /// <summary>Shared with the engine: live connection count (override, else the settings) and the readable Tracks.</summary>
+        public TransferControl Control { get; } = new(fragments =>
+        {
+            int? chosen;
+            lock (live) chosen = live.ConnectionsOverride;
+            return AppSettings.ClampConnections(chosen ?? (fragments ? settings.StreamConnections : settings.FileConnections));
+        });
         public CancellationTokenSource Cancel { get; } = CancellationTokenSource.CreateLinkedTokenSource(stopping);
         public Task Task { get; set; } = Task.CompletedTask;
         /// <summary>Set (under Gate) when the user stopped this fetch: it ends Paused. Unset → App stopping.</summary>
@@ -201,11 +209,127 @@ public sealed class DownloadScheduler(
 
     /// <summary>One Download with live progress, or null.</summary>
     public Download? Get(long id) =>
-        downloading.TryGetValue(id, out var r) ? r.Snapshot() : store.Get(id);
+        downloading.TryGetValue(id, out var r) ? Decorate(r.Snapshot(), r) : store.Get(id) is { } d ? Decorate(d, null) : null;
 
     /// <summary>The whole Download List, newest first, with live progress.</summary>
     public IReadOnlyList<Download> List() =>
-        store.All().Select(d => downloading.TryGetValue(d.Id, out var r) ? r.Snapshot() : d).ToList();
+        store.All().Select(d => downloading.TryGetValue(d.Id, out var r) ? Decorate(r.Snapshot(), r) : Decorate(d, null)).ToList();
+
+    // ---- connections and playback ----
+
+    /// <summary>What was on disk when each Download last stopped (memory only), so a Paused row still shows its buffer.</summary>
+    readonly ConcurrentDictionary<long, IReadOnlyList<double[]>> lastBuffered = new();
+
+    void KeepBuffered(Fetch fetch)
+    {
+        if (MainTrack(fetch.Control.Tracks) is { } t) lastBuffered[fetch.Live.Id] = ToArrays(t.Buffered());
+    }
+
+    static IReadOnlyList<double[]> ToArrays(IReadOnlyList<(double From, double To)> ranges) =>
+        ranges.Select(r => new[] { Math.Round(r.From, 5), Math.Round(r.To, 5) }).ToList();
+
+    /// <summary>The Track the buffer bar shows: the one with the picture.</summary>
+    static PlaybackTrack? MainTrack(IReadOnlyList<PlaybackTrack> tracks) =>
+        tracks.FirstOrDefault(t => t.Content != TrackContent.Audio) ?? tracks.FirstOrDefault();
+
+    /// <summary>Fills the playback fields (and Play's availability) of a Download copy.</summary>
+    Download Decorate(Download d, Fetch? fetch)
+    {
+        var media = d.Kind == DownloadKind.Video || PlaybackLinks.IsMediaFile(d.FilePath ?? d.OutputStem);
+        d.CanPlay = media && (d.State != DownloadState.Done || (d.FilePath is not null && File.Exists(d.FilePath)));
+        d.Playable = false;
+        d.PlayUrl = null;
+        d.Buffered = null;
+        var tracks = fetch?.Control.Tracks ?? [];
+        if (d.State == DownloadState.Done && d.CanPlay)
+        {
+            d.Playable = true;
+            d.PlayUrl = PlaybackLinks.FilePath(PlayKey(d.Id), d.Id, d.FilePath!);
+            d.Buffered = [[0, 1]];
+        }
+        else if (media && MainTrack(tracks) is { } main)
+        {
+            d.Playable = true;
+            d.PlayUrl = PlaybackLinks.LivePath(PlayKey(d.Id), d.Id, tracks);
+            d.Buffered = ToArrays(main.Buffered());
+        }
+        else if (lastBuffered.TryGetValue(d.Id, out var kept))
+            d.Buffered = kept;
+        return d;
+    }
+
+    /// <summary>Secret part of a Download's Playback Link (VLC can't send the token header): HMAC of the token.</summary>
+    public string PlayKey(long id)
+    {
+        var mac = System.Security.Cryptography.HMACSHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes(settings.Token), System.Text.Encoding.UTF8.GetBytes($"play:{id}"));
+        return Convert.ToHexString(mac)[..32].ToLowerInvariant();
+    }
+
+    /// <summary>What a player can read of a Download now: its live Tracks, or its file when Done. Null when unknown.</summary>
+    public (Download Download, IReadOnlyList<PlaybackTrack> Tracks)? PlaybackOf(long id)
+    {
+        if (downloading.TryGetValue(id, out var f)) return (Decorate(f.Snapshot(), f), f.Control.Tracks);
+        if (store.Get(id) is not { } d) return null;
+        return (Decorate(d, null), retained.TryGetValue(id, out var r) ? r.Tracks : []);
+    }
+
+    /// <summary>Tracks of Downloads that ended while a player may still read them (see ticket 04), by id.</summary>
+    readonly ConcurrentDictionary<long, Retained> retained = new();
+
+    sealed record Retained(IReadOnlyList<PlaybackTrack> Tracks);
+
+    /// <summary>
+    /// Sets (or clears, null) the Download's own connection count; a running Download uses it at once.
+    /// Null when unknown.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">Not within 1..16.</exception>
+    public Download? SetConnections(long id, int? connections)
+    {
+        if (connections is { } n && (n < AppSettings.MinConnections || n > AppSettings.MaxConnections))
+            throw new ArgumentOutOfRangeException(nameof(connections), $"connections must be {AppSettings.MinConnections} to {AppSettings.MaxConnections}");
+        lock (gate)
+        {
+            var d = store.Get(id);
+            if (d is null) return null;
+            if (downloading.TryGetValue(id, out var f))
+            {
+                lock (f.Gate)
+                {
+                    lock (f.Live) f.Live.ConnectionsOverride = connections;
+                    store.Update(f.Live);
+                }
+            }
+            else
+            {
+                d.ConnectionsOverride = connections;
+                store.Update(d);
+            }
+            return Get(id);
+        }
+    }
+
+    /// <summary>
+    /// Play: a Paused, Waiting or Failed Download starts now, ahead of the queue (even when <see cref="MaxDownloading"/>
+    /// already run), so a player can read it. Downloading or Done: nothing to do. Null when unknown.
+    /// </summary>
+    public Download? StartForPlay(long id)
+    {
+        lock (gate)
+        {
+            var d = store.Get(id);
+            if (d is null) return null;
+            if (d.State is DownloadState.Paused or DownloadState.Failed or DownloadState.Waiting && !downloading.ContainsKey(id))
+            {
+                if (d.State == DownloadState.Paused) d.Resume(0);
+                else if (d.State == DownloadState.Failed) d.Retry(0);
+                d.Start();
+                store.Update(d);
+                if (!stopping.IsCancellationRequested) Start(d);
+            }
+            return Get(id);
+        }
+    }
 
     /// <summary>
     /// Adds a Waiting Download, then starts it at once if a slot is free (and nobody waits before it).
@@ -331,7 +455,7 @@ public sealed class DownloadScheduler(
 
     void Start(Download d)
     {
-        var fetch = new Fetch(d, stopping.Token);
+        var fetch = new Fetch(d, stopping.Token, settings);
         lock (fetch.Gate) // FetchAsync waits for Task to be set before it can finish
         {
             downloading[d.Id] = fetch;
@@ -351,7 +475,8 @@ public sealed class DownloadScheduler(
                 d.DownloadedBytes = p.DownloadedBytes;
                 d.TotalBytes = p.TotalBytes;
                 d.SpeedBytesPerSecond = p.SpeedBytesPerSecond;
-                if (p.Connections is { } n) d.FormatLabel = ConnectionsLabel(n);
+                d.Connections = p.Connections;
+                if (p.Connections is { } n && d.Kind == DownloadKind.File) d.FormatLabel = ConnectionsLabel(n);
                 if (lastSave.Elapsed < SaveInterval || ct.IsCancellationRequested) return;
                 lastSave.Restart();
                 store.Update(d);
@@ -365,7 +490,7 @@ public sealed class DownloadScheduler(
             {
                 FileRequest request;
                 lock (fetch.Gate) request = new FileRequest(d.MediaUrl ?? "", d.Referrer, d.Cookies, d.UserAgent);
-                outcome = await fileEngine.DownloadAsync(request, d.OutputStem, progress, ct);
+                outcome = await fileEngine.DownloadAsync(request, d.OutputStem, progress, fetch.Control, ct);
             }
             else
             {
@@ -373,7 +498,7 @@ public sealed class DownloadScheduler(
                 lock (fetch.Gate)
                     request = new DownloadRequest(d.SourceUrl, d.FormatId, d.OutputStem,
                         RequestHeaders.From(d.Referrer, d.Origin, d.UserAgent, d.Cookies));
-                outcome = await engine.DownloadAsync(request, progress, ct);
+                outcome = await engine.DownloadAsync(request, progress, fetch.Control, ct);
             }
             var size = new FileInfo(outcome.FilePath).Length;
             Finish(fetch, () =>
@@ -411,6 +536,8 @@ public sealed class DownloadScheduler(
         {
             lock (fetch.Gate)
             {
+                KeepBuffered(fetch);
+                fetch.Live.Connections = null;
                 apply();
                 store.Update(fetch.Live);
                 Drop(fetch);

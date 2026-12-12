@@ -18,7 +18,8 @@ public interface IEngine
     /// Runs one Download (ticket 02). Reports progress; cancelling kills yt-dlp and keeps partial files
     /// (so a later run continues). Throws <see cref="EngineException"/> on failure.
     /// </summary>
-    Task<DownloadOutcome> DownloadAsync(DownloadRequest request, IProgress<DownloadProgress> progress, CancellationToken ct = default);
+    Task<DownloadOutcome> DownloadAsync(DownloadRequest request, IProgress<DownloadProgress> progress, TransferControl? control = null,
+        CancellationToken ct = default);
 }
 
 public sealed record Format(string Id, string Label, long? ApproxSizeBytes);
@@ -58,7 +59,7 @@ public sealed record RequestHeaders(string? Referrer, string? Origin, string? Us
             ? url : null;
 }
 
-/// <param name="Connections">File Downloads: how many connections fetch it (Segments, or 1). Null for videos.</param>
+/// <param name="Connections">How many connections fetch it right now, when the App fetches it itself. Null otherwise.</param>
 public sealed record DownloadProgress(double? Percent, long DownloadedBytes, long? TotalBytes, double? SpeedBytesPerSecond,
     int? Connections = null);
 

@@ -33,6 +33,17 @@ public sealed class Download
     public string? ErrorMessage { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
 
+    /// <summary>Connections chosen for this Download (1..16), or null to use the settings (files / streams).</summary>
+    public int? ConnectionsOverride { get; set; }
+    /// <summary>Connections fetching it right now (Downloading, when the App fetches it itself), else null.</summary>
+    public int? Connections { get; set; }
+    /// <summary>A player can read it now (Play / Copy link): it is a video or audio Download that is Done, or Downloading with its Tracks known.</summary>
+    public bool Playable { get; set; }
+    /// <summary>Playback Link (path on the App's address), when <see cref="Playable"/>.</summary>
+    public string? PlayUrl { get; set; }
+    /// <summary>What is on disk as merged fractions [from, to] of the video (main Track), when known.</summary>
+    public IReadOnlyList<double[]>? Buffered { get; set; }
+
     /// <summary>
     /// Video: target path without extension, reserved at creation (sanitised title + clash suffix).
     /// Reuse it when Downloading it again so yt-dlp's --continue finds the partial files.
@@ -72,11 +83,17 @@ public sealed class Download
         ("resume", "resumed", [DownloadState.Paused]),
         ("retry", "retried", [DownloadState.Failed]),
         ("open-folder", "opened", [DownloadState.Done]),
+        ("play", "played", Enum.GetValues<DownloadState>()),
         ("delete", "deleted", Enum.GetValues<DownloadState>()),
     ];
 
     /// <summary>What the user may do with this Download now (HTTP API action names, e.g. "pause").</summary>
-    public IReadOnlyList<string> Actions => UserActions.Where(a => a.From.Contains(State)).Select(a => a.Action).ToList();
+    public IReadOnlyList<string> Actions => UserActions
+        .Where(a => a.From.Contains(State) && (a.Action != "play" || CanPlay))
+        .Select(a => a.Action).ToList();
+
+    /// <summary>Play is offered when a player can read it now, or when starting it will make it readable (a video or media file).</summary>
+    [JsonIgnore] public bool CanPlay { get; set; }
 
     /// <summary>Downloading or Waiting → Paused (user; also App startup).</summary>
     /// <exception cref="InvalidTransitionException">Any other state.</exception>

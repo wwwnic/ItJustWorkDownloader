@@ -26,17 +26,12 @@ public sealed partial class YtDlpEngine
     /// </summary>
     internal const string ExtractedAudioFormatId = "dm:extract-audio";
 
-    /// <summary>
-    /// Pieces of an HLS / DASH stream fetched at the same time: servers often limit each connection's speed.
-    /// Kept low so hosting sites don't refuse us. No effect on a video that is one plain file.
-    /// </summary>
-    internal const int ConcurrentFragments = 3;
-
     /// <summary>Args for one Download into OutputPathWithoutExtension + ".<ext>".</summary>
-    internal IReadOnlyList<string> DownloadArgs(DownloadRequest r, IReadOnlyList<string>? headerArgs = null) =>
+    internal IReadOnlyList<string> DownloadArgs(DownloadRequest r, IReadOnlyList<string>? headerArgs = null, int? fragments = null) =>
     [
         "--newline", "--no-playlist", "--no-warnings", "--continue",
-        "--concurrent-fragments", ConcurrentFragments.ToString(CultureInfo.InvariantCulture),
+        // Fragments of an HLS / DASH stream fetched at once (Stream connections): servers often limit each connection.
+        "--concurrent-fragments", (fragments ?? settings.StreamConnections).ToString(CultureInfo.InvariantCulture),
         "--progress", "--progress-template", ProgressTemplate,
         "--print", "after_move:" + FilePrefix + "%(filepath)s",
         "--ffmpeg-location", Ffmpeg,
@@ -46,13 +41,14 @@ public sealed partial class YtDlpEngine
         "--", r.Url,
     ];
 
-    public async Task<DownloadOutcome> DownloadAsync(DownloadRequest request, IProgress<DownloadProgress> progress, CancellationToken ct = default)
+    public async Task<DownloadOutcome> DownloadAsync(DownloadRequest request, IProgress<DownloadProgress> progress,
+        TransferControl? control = null, CancellationToken ct = default)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(request.OutputPathWithoutExtension))!);
         var parser = new ProgressParser();
         string? file = null;
 
-        var r = await WithHeaderArgsAsync(request.Url, request.Headers, headerArgs => RunYtDlpAsync(DownloadArgs(request, headerArgs), line =>
+        var r = await WithHeaderArgsAsync(request.Url, request.Headers, headerArgs => RunYtDlpAsync(DownloadArgs(request, headerArgs, control?.ConnectionsFor(true)), line =>
         {
             if (line.StartsWith(FilePrefix, StringComparison.Ordinal))
                 file = line[FilePrefix.Length..].Trim();
