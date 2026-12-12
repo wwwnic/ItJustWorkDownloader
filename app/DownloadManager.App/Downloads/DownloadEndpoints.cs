@@ -1,8 +1,14 @@
+using DownloadManager.App.Engine;
+
 namespace DownloadManager.App.Downloads;
 
 /// <summary>Create Download input. Needs a page or media URL and a Format id. Force skips the duplicate check.</summary>
 public sealed record CreateDownloadBody(
     string? PageUrl, string? MediaUrl, string? FormatId, string? FormatLabel, string? Title, bool Force = false);
+
+/// <summary>Create File Download input (Extension, Captured Download). Url is the file's (final) URL.</summary>
+public sealed record CreateFileDownloadBody(
+    string? Url, string? PageUrl, string? Referrer, string? Cookies, string? UserAgent, string? FileName, long? Size);
 
 /// <summary>Download Store + Scheduler wiring and the /api/downloads endpoints.</summary>
 public static class DownloadEndpoints
@@ -40,6 +46,24 @@ public static class DownloadEndpoints
                     download = existing,
                 })
                 : Results.Created($"/api/downloads/{created.Download!.Id}", created.Download);
+        });
+
+        // Create File Download → probe first: 201 + the new File Download; can't fetch → 422 unreachable
+        // (the Extension then gives the download back to Chrome); bad URL → 400.
+        app.MapPost("/api/downloads/file", async (CreateFileDownloadBody body, IFileEngine files, DownloadScheduler scheduler,
+            CancellationToken ct) =>
+        {
+            if (!Uri.TryCreate(body.Url?.Trim(), UriKind.Absolute, out var url) || url.Scheme is not ("http" or "https"))
+                return Results.BadRequest(new { error = "bad_request", message = "url must be an http or https address" });
+            var request = new FileRequest(url.AbsoluteUri, body.Referrer, body.Cookies, body.UserAgent);
+            FileProbe probe;
+            try { probe = await files.ProbeAsync(request, ct); }
+            catch (EngineException e)
+            {
+                return Results.UnprocessableEntity(new { error = "unreachable", message = e.Message });
+            }
+            var created = scheduler.CreateFile(new NewFileDownload(request, body.PageUrl, body.FileName, probe));
+            return Results.Created($"/api/downloads/{created.Id}", created);
         });
 
         // Pause / Resume / Retry → 200 + the Download; unknown id → 404; state doesn't allow it → 409.

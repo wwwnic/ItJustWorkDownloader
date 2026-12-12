@@ -11,6 +11,7 @@ builder.Services.AddSingleton(sp =>
     SettingsStore.Load(sp.GetRequiredService<IConfiguration>()[SettingsStore.PathKey]));
 builder.Services.AddSingleton(sp => sp.GetRequiredService<SettingsStore>().Current);
 builder.Services.AddSingleton<IEngine, YtDlpEngine>();
+builder.Services.AddSingleton<IFileEngine, FileEngine>();
 builder.Services.AddHostedService<StartupChecks>();
 builder.Services.AddAppCors();
 builder.Services.AddDownloads();

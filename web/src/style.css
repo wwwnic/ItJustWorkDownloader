@@ -22,3 +22,7 @@ td.progress progress { width: 90px; margin-right: .4rem; vertical-align: middle;
   white-space: nowrap;
   margin-left: 0.4em;
 }
+
+.kind {
+  margin-right: 0.4em;
+}

@@ -46,6 +46,14 @@ public sealed class DownloadStore
                 ? "ALTER TABLE downloads RENAME COLUMN queue_order TO waiting_order"
                 : "ALTER TABLE downloads ADD COLUMN waiting_order INTEGER NOT NULL DEFAULT 0");
         Execute("UPDATE downloads SET waiting_order = id WHERE waiting_order = 0");
+        // File Downloads: existing rows are videos.
+        if (!HasColumn("kind"))
+        {
+            Execute("ALTER TABLE downloads ADD COLUMN kind TEXT NOT NULL DEFAULT 'Video'");
+            Execute("ALTER TABLE downloads ADD COLUMN referrer TEXT NULL");
+            Execute("ALTER TABLE downloads ADD COLUMN cookies TEXT NULL");
+            Execute("ALTER TABLE downloads ADD COLUMN user_agent TEXT NULL");
+        }
     }
 
     bool HasColumn(string name) =>
@@ -53,7 +61,7 @@ public sealed class DownloadStore
 
     const string Columns =
         "page_url, media_url, title, format_id, format_label, state, progress_percent, downloaded_bytes, " +
-        "total_bytes, speed, file_path, error_message, created_at, output_stem, waiting_order";
+        "total_bytes, speed, file_path, error_message, created_at, output_stem, waiting_order, kind, referrer, cookies, user_agent";
 
     /// <summary>A Waiting order after every existing one (for a Download becoming Waiting).</summary>
     public long NextWaitingOrder() => Query<long>("SELECT COALESCE(MAX(waiting_order), 0) + 1 FROM downloads");
@@ -131,6 +139,10 @@ public sealed class DownloadStore
         P("created_at", d.CreatedAt.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss.fffffffZ", CultureInfo.InvariantCulture));
         P("output_stem", d.OutputStem);
         P("waiting_order", d.WaitingOrder);
+        P("kind", d.Kind.ToString());
+        P("referrer", d.Referrer);
+        P("cookies", d.Cookies);
+        P("user_agent", d.UserAgent);
     }
 
     List<Download> Query(string tail, params (string Name, object Value)[] args)
@@ -163,6 +175,10 @@ public sealed class DownloadStore
                     CreatedAt = DateTimeOffset.Parse(r.GetString(13), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal),
                     OutputStem = r.GetString(14),
                     WaitingOrder = r.GetInt64(15),
+                    Kind = Enum.Parse<DownloadKind>(r.GetString(16)),
+                    Referrer = r.IsDBNull(17) ? null : r.GetString(17),
+                    Cookies = r.IsDBNull(18) ? null : r.GetString(18),
+                    UserAgent = r.IsDBNull(19) ? null : r.GetString(19),
                 });
             }
             return list;

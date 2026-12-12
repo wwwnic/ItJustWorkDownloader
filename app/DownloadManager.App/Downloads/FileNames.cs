@@ -49,6 +49,29 @@ public static class FileNames
     }
 
     /// <summary>
+    /// File Download: full target path for <paramref name="fileName"/> in <paramref name="folder"/>:
+    /// "name.ext", else "name (1).ext", "name (2).ext"... Taken when the file, its partial files, or another
+    /// Download's reservation (<paramref name="takenElsewhere"/>) has that path.
+    /// </summary>
+    public static string FreeFilePath(string folder, string? fileName, Func<string, bool> takenElsewhere)
+    {
+        var name = Sanitise(fileName);
+        if (name == Fallback && string.IsNullOrWhiteSpace(fileName)) name = "download";
+        var ext = Path.GetExtension(name);
+        if (ext.Length is < 2 or > 12 || ext.Contains(' ')) ext = "";
+        var bare = name[..^ext.Length];
+        if (bare.Length == 0) (bare, ext) = (name, "");
+        for (int n = 0; ; n++)
+        {
+            var path = Path.Combine(folder, n == 0 ? bare + ext : $"{bare} ({n}){ext}");
+            if (!File.Exists(path)
+                && !(Directory.Exists(folder) && Directory.EnumerateFiles(folder, Path.GetFileName(path) + ".*").Any())
+                && !takenElsewhere(path))
+                return path;
+        }
+    }
+
+    /// <summary>
     /// After "stem.": what yt-dlp writes for one Download: final "ext", "part", "f&lt;format&gt;.ext" (one
     /// stream; format = digits or a token of this Download's Format id), "temp.ext" (merge), each
     /// optionally + ".part", ".part-FragN[.part]" or ".ytdl".

@@ -38,7 +38,7 @@ export default function DownloadList() {
       <h1>Download List</h1>
       {error && <p className="error">{error}</p>}
       {downloads === null && !error && <p>Loading…</p>}
-      {downloads?.length === 0 && <p className="empty">No Downloads yet. Send one from the Extension.</p>}
+      {downloads?.length === 0 && <p className="empty">No Downloads yet. Send a video from the Extension, or download a file in Chrome.</p>}
       {downloads?.length > 0 && (
         <table>
           <thead>
@@ -55,7 +55,10 @@ export default function DownloadList() {
           <tbody>
             {downloads.map((d) => (
               <tr key={d.id}>
-                <td className="title" title={d.pageUrl ?? d.mediaUrl}>{d.title || d.pageUrl || d.mediaUrl}</td>
+                <td className="title" title={d.mediaUrl ?? d.pageUrl}>
+                  <span className="kind" title={d.kind === 'File' ? 'File' : 'Video'}>{d.kind === 'File' ? '📄' : '🎬'}</span>
+                  {d.title || d.pageUrl || d.mediaUrl}
+                </td>
                 <td>{d.formatLabel || d.formatId}</td>
                 <td>
                   <span className={`state state-${d.state.toLowerCase()}`}>{d.state}</span>

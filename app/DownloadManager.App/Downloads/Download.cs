@@ -6,10 +6,15 @@ namespace DownloadManager.App.Downloads;
 [JsonConverter(typeof(JsonStringEnumConverter<DownloadState>))]
 public enum DownloadState { Waiting, Downloading, Paused, Done, Failed }
 
+/// <summary>Video: fetched by yt-dlp (Engine). File: a File Download fetched over HTTP (File Engine).</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<DownloadKind>))]
+public enum DownloadKind { Video, File }
+
 /// <summary>One Download in the Download List. Also the HTTP API's JSON shape (camelCase).</summary>
 public sealed class Download
 {
     public long Id { get; set; }
+    public DownloadKind Kind { get; set; } = DownloadKind.Video;
     public string? PageUrl { get; set; }
     public string? MediaUrl { get; set; }
     public string Title { get; set; } = "";
@@ -29,10 +34,20 @@ public sealed class Download
     public DateTimeOffset CreatedAt { get; set; }
 
     /// <summary>
-    /// Target path without extension, reserved at creation (sanitised title + clash suffix).
+    /// Video: target path without extension, reserved at creation (sanitised title + clash suffix).
     /// Reuse it when Downloading it again so yt-dlp's --continue finds the partial files.
+    /// File Download: the full target path (name with extension), reserved the same way.
     /// </summary>
     [JsonIgnore] public string OutputStem { get; set; } = "";
+
+    /// <summary>File Download: page the download came from (Referer header).</summary>
+    [JsonIgnore] public string? Referrer { get; set; }
+
+    /// <summary>File Download: Cookie header for the file's site. Kept only until Done (never in the API).</summary>
+    [JsonIgnore] public string? Cookies { get; set; }
+
+    /// <summary>File Download: browser user agent to send.</summary>
+    [JsonIgnore] public string? UserAgent { get; set; }
 
     /// <summary>Order among Waiting Downloads (lowest starts first). Set each time it becomes Waiting.</summary>
     [JsonIgnore] public long WaitingOrder { get; set; }

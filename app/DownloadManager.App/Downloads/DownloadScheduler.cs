@@ -8,6 +8,9 @@ namespace DownloadManager.App.Downloads;
 /// <summary>Create Download input (HTTP API). <paramref name="Force"/> skips the duplicate check (ticket 08).</summary>
 public sealed record NewDownload(string? PageUrl, string? MediaUrl, string FormatId, string? FormatLabel, string? Title, bool Force = false);
 
+/// <summary>Create File Download input: the request to replay, the probe's answer, the Extension's suggested name.</summary>
+public sealed record NewFileDownload(FileRequest Request, string? PageUrl, string? SuggestedName, FileProbe Probe);
+
 /// <summary>Create answer: the new Download, or (not forced) the Download List entry for the same video.</summary>
 public sealed record CreateResult(Download? Download, Download? Duplicate);
 
@@ -24,7 +27,8 @@ public sealed record DeleteResult(long Id, bool FileDeleted);
 /// Stopping the App cancels the Engine runs without touching their stored state; the next
 /// startup turns Downloading/Waiting into Paused.
 /// </summary>
-public sealed class DownloadScheduler(DownloadStore store, IEngine engine, AppSettings settings, ILogger<DownloadScheduler> log)
+public sealed class DownloadScheduler(
+    DownloadStore store, IEngine engine, IFileEngine fileEngine, AppSettings settings, ILogger<DownloadScheduler> log)
     : IHostedService
 {
     /// <summary>Most Downloads Downloading at once; the rest are Waiting.</summary>
@@ -141,9 +145,9 @@ public sealed class DownloadScheduler(DownloadStore store, IEngine engine, AppSe
                 store.Delete(id);
                 // Listed now, while the row's stem is still known; a new Download can't take this stem
                 // while these files exist (FileNames.FreeStem checks the disk).
-                files = deleteFile
-                    ? FileNames.FilesOf(d.OutputStem, d.FormatId, d.FilePath, store.All().Select(o => o.OutputStem))
-                    : [];
+                files = !deleteFile ? []
+                    : d.Kind == DownloadKind.File ? FileDownloadFiles(d)
+                    : FileNames.FilesOf(d.OutputStem, d.FormatId, d.FilePath, store.All().Select(o => o.OutputStem));
                 break;
             }
         }
@@ -170,6 +174,11 @@ public sealed class DownloadScheduler(DownloadStore store, IEngine engine, AppSe
             await Task.Delay(100 * (attempt + 1));
         }
     }
+
+    /// <summary>A File Download's final file and work files that exist on disk.</summary>
+    static IReadOnlyList<string> FileDownloadFiles(Download d) =>
+        new[] { d.FilePath ?? d.OutputStem, d.OutputStem }.Concat(FileEngine.WorkFiles(d.OutputStem))
+            .Distinct().Where(File.Exists).ToList();
 
     const int DeleteRetries = 4; // waits 0.1 + 0.2 + 0.3 + 0.4 s
 
@@ -211,6 +220,51 @@ public sealed class DownloadScheduler(DownloadStore store, IEngine engine, AppSe
     }
 
     /// <summary>
+    /// Adds a Waiting File Download (no duplicate check: the same file may be fetched twice, as in Chrome),
+    /// then starts it at once if a slot is free. Name: the server's, else the suggested one, else the URL's.
+    /// </summary>
+    public Download CreateFile(NewFileDownload input)
+    {
+        lock (gate)
+        {
+            var name = input.Probe.FileName ?? TrimToNull(input.SuggestedName) ?? NameFromUrl(input.Request.Url);
+            var d = new Download
+            {
+                Kind = DownloadKind.File,
+                PageUrl = TrimToNull(input.PageUrl),
+                MediaUrl = input.Request.Url,
+                Referrer = TrimToNull(input.Request.Referrer),
+                Cookies = TrimToNull(input.Request.Cookies),
+                UserAgent = TrimToNull(input.Request.UserAgent),
+                FormatId = FileFormatId,
+                FormatLabel = ConnectionsLabel(1),
+                TotalBytes = input.Probe.Size,
+                State = DownloadState.Waiting,
+                CreatedAt = DateTimeOffset.UtcNow,
+            };
+            d.OutputStem = FileNames.FreeFilePath(settings.DownloadFolder, name, store.IsStemTaken);
+            d.Title = Path.GetFileName(d.OutputStem);
+            d.WaitingOrder = store.NextWaitingOrder();
+            store.Insert(d);
+            StartWaiting();
+            return downloading.TryGetValue(d.Id, out var r) ? r.Snapshot() : store.Get(d.Id) ?? d;
+        }
+    }
+
+    /// <summary>Format id of every File Download.</summary>
+    public const string FileFormatId = "file";
+
+    static string ConnectionsLabel(int n) => n == 1 ? "1 connection" : $"{n} connections";
+
+    /// <summary>Last path part of the URL, decoded; null when there is none.</summary>
+    static string? NameFromUrl(string url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var u)) return null;
+        var last = u.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries).LastOrDefault();
+        return last is null ? null : TrimToNull(Uri.UnescapeDataString(last));
+    }
+
+    /// <summary>
     /// Same video = same page URL; with no page URL, same media URL. Any state counts.
     /// Newest match wins (List is newest first, with live progress).
     /// </summary>
@@ -218,9 +272,10 @@ public sealed class DownloadScheduler(DownloadStore store, IEngine engine, AppSe
     {
         var page = NormaliseUrl(pageUrl);
         var media = NormaliseUrl(mediaUrl);
+        var videos = List().Where(d => d.Kind == DownloadKind.Video);
         return page is not null
-            ? List().FirstOrDefault(d => NormaliseUrl(d.PageUrl) == page)
-            : List().FirstOrDefault(d => NormaliseUrl(d.MediaUrl) == media);
+            ? videos.FirstOrDefault(d => NormaliseUrl(d.PageUrl) == page)
+            : videos.FirstOrDefault(d => NormaliseUrl(d.MediaUrl) == media);
     }
 
     /// <summary>Duplicate key: trimmed, fragment (#...) dropped. Otherwise exact (case-sensitive).</summary>
@@ -272,6 +327,7 @@ public sealed class DownloadScheduler(DownloadStore store, IEngine engine, AppSe
                 d.DownloadedBytes = p.DownloadedBytes;
                 d.TotalBytes = p.TotalBytes;
                 d.SpeedBytesPerSecond = p.SpeedBytesPerSecond;
+                if (p.Connections is { } n) d.FormatLabel = ConnectionsLabel(n);
                 if (lastSave.Elapsed < SaveInterval || ct.IsCancellationRequested) return;
                 lastSave.Restart();
                 store.Update(d);
@@ -280,10 +336,21 @@ public sealed class DownloadScheduler(DownloadStore store, IEngine engine, AppSe
 
         try
         {
-            var outcome = await engine.DownloadAsync(
-                new DownloadRequest(d.SourceUrl, d.FormatId, d.OutputStem), progress, ct);
+            DownloadOutcome outcome;
+            if (d.Kind == DownloadKind.File)
+            {
+                FileRequest request;
+                lock (fetch.Gate) request = new FileRequest(d.MediaUrl ?? "", d.Referrer, d.Cookies, d.UserAgent);
+                outcome = await fileEngine.DownloadAsync(request, d.OutputStem, progress, ct);
+            }
+            else
+                outcome = await engine.DownloadAsync(new DownloadRequest(d.SourceUrl, d.FormatId, d.OutputStem), progress, ct);
             var size = new FileInfo(outcome.FilePath).Length;
-            Finish(fetch, () => d.Finish(outcome.FilePath, size));
+            Finish(fetch, () =>
+            {
+                d.Finish(outcome.FilePath, size);
+                d.Cookies = null; // only needed to fetch it
+            });
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {

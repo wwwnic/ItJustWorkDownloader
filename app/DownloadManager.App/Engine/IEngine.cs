@@ -27,7 +27,9 @@ public sealed record FormatList(string Title, IReadOnlyList<Format> Formats);
 /// <param name="OutputPathWithoutExtension">Target file path minus extension; yt-dlp picks the extension.</param>
 public sealed record DownloadRequest(string Url, string FormatId, string OutputPathWithoutExtension);
 
-public sealed record DownloadProgress(double? Percent, long DownloadedBytes, long? TotalBytes, double? SpeedBytesPerSecond);
+/// <param name="Connections">File Downloads: how many connections fetch it (Segments, or 1). Null for videos.</param>
+public sealed record DownloadProgress(double? Percent, long DownloadedBytes, long? TotalBytes, double? SpeedBytesPerSecond,
+    int? Connections = null);
 
 /// <param name="FilePath">Final file on disk.</param>
 public sealed record DownloadOutcome(string FilePath);
