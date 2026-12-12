@@ -6,11 +6,25 @@ Spec: `.scratch/file-downloads/spec.md`
 
 **Blocked by:** 03, 04
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Captured download with ranges → Done, byte-identical, Chrome's entry erased
-- [ ] Captured download without ranges → Done over one connection
-- [ ] App offline → Chrome keeps the download
-- [ ] App refuses (422) → Chrome restarts it, not captured twice
-- [ ] Switch off → Chrome keeps the download
-- [ ] Detected Videos flow unchanged
+- [x] Captured download with ranges → Done, byte-identical, Chrome's entry erased
+- [x] Captured download without ranges → Done over one connection
+- [x] App offline → Chrome keeps the download
+- [x] App refuses (422) → Chrome restarts it, not captured twice
+- [x] Switch off → Chrome keeps the download
+- [x] Detected Videos flow unchanged
+
+## Answer
+
+Run on 2026-12-12 in Chrome for Testing 160 (Linux, under Xvfb) with the unpacked Extension and the published App, driven over the DevTools port (Playwright `connectOverCDP` with `noDefaults`, so Chrome's own download handling is untouched; Playwright's own download handling bypasses `onDeterminingFilename`). Script and test site: `.scratch/file-downloads/e2e/` (paths are those of the cloud run). 25/25 checks passed:
+
+- 16 MiB file with ranges: captured, shown with 8 connections, server saw 8 requests at once, Done, byte-identical; cookie, referrer and Chrome's user agent reached the server; Chrome's entry erased; notification created.
+- File without ranges: Done over 1 connection, byte-identical. Cookie-protected file: Done.
+- App refuses (422): Chrome downloads it again (started by the Extension), not in the App, captured once.
+- Switch off, and App offline: Chrome keeps the download.
+- Popup switch shows and saves. Detected Videos badge still counts the page's video. App page lists the files with the file icon.
+- App stopped during a Captured Download: Paused after restart, resumed to Done, byte-identical.
+
+Not checked here: clicking the notification (it was created, not clicked) and Windows. Nicolas checks Windows by hand.
+
