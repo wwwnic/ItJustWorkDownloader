@@ -4,6 +4,7 @@ import { openList, OFFLINE_TEXT } from './applist.js';
 import { formatsOutcome, createOutcome, playOutcome, createBody, listText, sizeText } from './picker.js';
 import { CAPTURE_DEFAULT, cookieHeader } from './capture.js';
 import { playerHeaders } from './player.js';
+import { entryKey, isFresh, preparedText } from './prepare.js';
 
 const KIND_TEXT = { page: 'page', mp4: 'mp4', webm: 'webm', hls: 'hls', dash: 'dash', video: 'video' };
 
@@ -16,6 +17,11 @@ async function headersFor(video) {
 
 // Bumped on every click so a slow answer for an earlier Detected Video is ignored.
 let pickSeq = 0;
+
+// The tab's Prepared Formats ({ [key]: Prepared }, see prepare.js), kept up to date while the popup is open.
+let tabId;
+let prepared = {};
+const detailLines = new Map(); // key -> { node, base }
 
 function el(tag, props = {}, ...children) {
   const node = Object.assign(document.createElement(tag), props);
@@ -33,12 +39,28 @@ function showMessage(text, className = 'note') {
   showPanel(el('p', { className, textContent: text }));
 }
 
+/**
+ * List Formats for a click: the answer the worker prepared, the one it's getting, or a new request it starts at once.
+ * If the worker can't be reached, the popup asks the App itself.
+ */
+async function formatsFor(video, headers) {
+  try {
+    const r = await chrome.runtime.sendMessage({ type: 'formats', tabId, video });
+    if (r) return r;
+  } catch (e) {
+    console.warn('worker unreachable, asking the App directly', e);
+  }
+  return listFormats(video, headers);
+}
+
 /** Clicked Detected Video ({ pageUrl, mediaUrl, kind, label }) → List Formats → picker. */
 async function onDetectedVideoClick(video) {
   const seq = ++pickSeq;
-  showPanel(el('p', { className: 'loading' }, el('span', { className: 'spinner' }), 'Asking the App for Formats…'));
+  const kept = prepared[entryKey(video)];
+  const ready = isFresh(kept, Date.now());
+  if (!ready) showPanel(el('p', { className: 'loading' }, el('span', { className: 'spinner' }), 'Asking the App for Formats…'));
   const headers = await headersFor(video);
-  const out = formatsOutcome(await listFormats(video, headers), video);
+  const out = formatsOutcome(ready ? kept.response : await formatsFor(video, headers), video);
   if (seq !== pickSeq) return;
   if (out.kind === 'formats') renderPicker(out.listed, seq, headers);
   else if (out.kind === 'not-supported')
@@ -160,17 +182,30 @@ function renderVideos(videos) {
     const kind = document.createElement('span');
     kind.className = 'kind';
     kind.textContent = KIND_TEXT[video.kind] ?? video.kind;
-    const text = el(
-      'div',
-      { className: 'video-text' },
-      el('div', { className: 'name', textContent: name }),
-      el('div', { className: 'detail muted', textContent: detail }),
-    );
+    const detailNode = el('div', { className: 'detail muted' });
+    detailLines.set(entryKey(video), { node: detailNode, base: detail });
+    const text = el('div', { className: 'video-text' }, el('div', { className: 'name', textContent: name }), detailNode);
     li.append(kind, text);
     li.addEventListener('click', () => onDetectedVideoClick(video));
     list.append(li);
   }
+  renderPrepared();
 }
+
+/** Each entry's detail line with what's known of its Formats: "Stream · master.m3u8 · up to 720p". */
+function renderPrepared() {
+  for (const [key, { node, base }] of detailLines) {
+    const extra = preparedText(prepared[key], Date.now());
+    node.textContent = extra ? `${base} · ${extra}` : base;
+    node.classList.toggle('ready', prepared[key]?.state === 'ready' && !!extra);
+  }
+}
+
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== 'session' || !changes.prepared) return;
+  prepared = changes.prepared.newValue?.[tabId] ?? {};
+  renderPrepared();
+});
 
 // "Open download list": brings the App's page forward (or opens it); says so when the App isn't running.
 const openListButton = document.getElementById('open-list');
@@ -206,6 +241,9 @@ captureBox.checked = captureEnabled;
 captureBox.addEventListener('change', () => chrome.storage.local.set({ captureEnabled: captureBox.checked }));
 
 const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-const { health, videos } = await chrome.runtime.sendMessage({ type: 'popup-opened', tabId: tab?.id });
+tabId = tab?.id;
+({ prepared = {} } = await chrome.storage.session.get('prepared'));
+prepared = prepared[tabId] ?? {};
+const { health, videos } = await chrome.runtime.sendMessage({ type: 'popup-opened', tabId });
 renderStatus(health);
 renderVideos(videos);

@@ -1,14 +1,18 @@
 // Background service worker: spots Detected Videos in each tab's network responses, keeps them per tab,
-// keeps the badge in sync, checks App Health periodically, and takes over Chrome downloads (Captured Downloads).
+// keeps the badge in sync, checks App Health periodically, asks the App for the active tab's Formats in advance
+// (Prepared Formats), and takes over Chrome downloads (Captured Downloads).
 // All listeners are registered synchronously at top level (MV3 requirement).
 
 import { detectedVideoKind } from './detection.js';
-import { pageChanged, pageLoaded, tabUpdated, videoDetected, tabClosed, videosFor } from './tabs.js';
+import { pageChanged, pageLoaded, tabUpdated, videoDetected, tabClosed, videosFor, pagePlayerSeen } from './tabs.js';
 import { badgeFor } from './health.js';
-import { noteSentHeaders, sentHeadersFor } from './player.js';
-import { checkHealth, createFileDownload, getSettings } from './api.js';
+import { noteSentHeaders, sentHeadersFor, playerHeaders } from './player.js';
+import { checkHealth, createFileDownload, getSettings, listFormats } from './api.js';
 import { openList, OFFLINE_TEXT } from './applist.js';
-import { shouldCapture, fileBody, captureOutcome, capturedMessage, notePost, wasPosted, CAPTURE_DEFAULT } from './capture.js';
+import { shouldCapture, fileBody, captureOutcome, capturedMessage, notePost, wasPosted, cookieHeader, CAPTURE_DEFAULT } from './capture.js';
+import {
+  entryKey, isPagePlayerUrl, toPrepare, keptFor, isFresh, pickNext, pruneKept, readyCount, PREPARE_DELAY_MS, PREPARE_DEFAULT,
+} from './prepare.js';
 
 const HEALTH_ALARM = 'health';
 
@@ -28,6 +32,24 @@ function update(fn) {
   return next;
 }
 
+let lastPreparedUpdate = Promise.resolve();
+
+/** Serialised read-modify-write of the Prepared Formats ({ [tabId]: { [key]: Prepared } }, see prepare.js). */
+function updatePrepared(fn) {
+  const next = lastPreparedUpdate.then(async () => {
+    const { prepared = {} } = await chrome.storage.session.get('prepared');
+    const changed = fn(prepared);
+    if (changed !== prepared) {
+      const out = Object.fromEntries(Object.entries(changed).filter(([, kept]) => Object.keys(kept).length > 0));
+      await chrome.storage.session.set({ prepared: out });
+      return out;
+    }
+    return prepared;
+  });
+  lastPreparedUpdate = next.catch((e) => console.error('prepared update failed', e));
+  return next;
+}
+
 async function getHealth() {
   const { health = 'offline' } = await chrome.storage.session.get('health');
   return health;
@@ -35,8 +57,10 @@ async function getHealth() {
 
 // ---- badge ----
 
-async function paintBadge(tabId, state, health) {
-  const { text, color } = badgeFor(health, videosFor(state, tabId).length);
+async function paintBadge(tabId, state, health, prepared) {
+  const kept = prepared ?? (await chrome.storage.session.get('prepared')).prepared ?? {};
+  const videos = videosFor(state, tabId);
+  const { text, color } = badgeFor(health, videos.length, readyCount(kept[tabId], videos, Date.now()));
   try {
     await chrome.action.setBadgeText({ tabId, text });
     await chrome.action.setBadgeBackgroundColor({ tabId, color });
@@ -46,25 +70,32 @@ async function paintBadge(tabId, state, health) {
 }
 
 async function paintAll() {
-  const [{ tabs: state = {} }, health, allTabs] = await Promise.all([
-    chrome.storage.session.get('tabs'),
+  const [{ tabs: state = {}, prepared = {} }, health, allTabs] = await Promise.all([
+    chrome.storage.session.get(['tabs', 'prepared']),
     getHealth(),
     chrome.tabs.query({}),
   ]);
-  await Promise.all(allTabs.map((t) => paintBadge(t.id, state, health)));
+  await Promise.all(allTabs.map((t) => paintBadge(t.id, state, health, prepared)));
 }
 
 async function changeTab(tabId, fn) {
   const state = await update(fn);
-  await paintBadge(tabId, state, await getHealth());
+  const prepared = await settlePrepared(tabId, state);
+  await paintBadge(tabId, state, await getHealth(), prepared);
+}
+
+async function repaint(tabId) {
+  const [{ tabs: state = {}, prepared = {} }, health] = await Promise.all([chrome.storage.session.get(['tabs', 'prepared']), getHealth()]);
+  await paintBadge(tabId, state, health, prepared);
 }
 
 // ---- health ----
 
 async function refreshHealth() {
-  const health = await checkHealth();
+  const [before, health] = await Promise.all([getHealth(), checkHealth()]);
   await chrome.storage.session.set({ health });
   await paintAll(); // cheap; also fixes badges after a worker restart
+  if (health === 'paired' && before !== 'paired') scheduleActiveTabs();
   return health;
 }
 
@@ -74,6 +105,10 @@ chrome.alarms.onAlarm.addListener((a) => {
 
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && (changes.token || changes.port)) refreshHealth();
+  if (area === 'local' && changes.prepareEnabled) {
+    if (changes.prepareEnabled.newValue === false) stopPreparing();
+    else scheduleActiveTabs();
+  }
 });
 
 function ensureAlarm() {
@@ -108,6 +143,7 @@ chrome.runtime.onStartup.addListener(() => {
 
 const onNavigated = (change) => ({ tabId, frameId, url }) => {
   if (frameId !== 0 || tabId < 0) return;
+  pagePlayerTabs.delete(tabId);
   changeTab(tabId, (s) => change(s, tabId, { url }));
 };
 chrome.webNavigation.onCommitted.addListener(onNavigated(pageLoaded));
@@ -116,12 +152,18 @@ chrome.webNavigation.onHistoryStateUpdated.addListener(onNavigated(pageChanged))
 chrome.tabs.onUpdated.addListener((tabId, info, tab) => {
   // A new URL resets the tab (also error pages, which fire no onCommitted); a new title relabels it.
   // Chrome may reset per-tab badge on navigation; changeTab repaints it, also once loading settles.
+  if (info.url) pagePlayerTabs.delete(tabId);
   if (info.url || info.status === 'complete' || info.title) changeTab(tabId, (s) => tabUpdated(s, tabId, info, tab));
 });
 
-chrome.tabs.onRemoved.addListener((tabId) => {
-  update((s) => tabClosed(s, tabId));
+chrome.tabs.onRemoved.addListener(async (tabId) => {
+  pagePlayerTabs.delete(tabId);
+  clearTimeout(timers.get(tabId));
+  timers.delete(tabId);
+  await settlePrepared(tabId, await update((s) => tabClosed(s, tabId)));
 });
+
+chrome.tabs.onActivated.addListener(({ tabId }) => schedule(tabId));
 
 // ---- Detected Videos from network responses ----
 
@@ -145,6 +187,10 @@ chrome.webRequest.onSendHeaders.addListener(
 chrome.webRequest.onResponseStarted.addListener(
   (details) => {
     if (details.tabId < 0) return;
+    if (isPagePlayerUrl(details.url)) {
+      notePagePlayer(details.tabId);
+      return;
+    }
     const kind = detectedVideoKind({
       url: details.url,
       contentType: headerValue(details.responseHeaders, 'content-type'),
@@ -154,6 +200,7 @@ chrome.webRequest.onResponseStarted.addListener(
     const { tabId } = details;
     const { referrer, origin } = sentHeadersFor(sentHeaders, details);
     sentHeaders.delete(details.requestId);
+    let added = false; // players ask for the same file again and again (ranges): only a new video restarts the delay
     changeTab(tabId, async (s) => {
       let state = s;
       if (!state[tabId]) {
@@ -162,12 +209,145 @@ chrome.webRequest.onResponseStarted.addListener(
         if (!tab) return s;
         state = pageChanged(state, tabId, { url: tab.url, title: tab.title });
       }
-      return videoDetected(state, tabId, { url: details.url, kind, referrer, origin });
-    });
+      const next = videoDetected(state, tabId, { url: details.url, kind, referrer, origin });
+      added = next !== s;
+      return next;
+    }).then(() => added && schedule(tabId));
   },
   { urls: ['<all_urls>'], types: MEDIA_REQUEST_TYPES },
   ['responseHeaders'],
 );
+
+// ---- Prepared Formats: the active tab's Formats asked in advance, so the popup's picker shows at once ----
+
+/** Running List Formats requests: `${tabId} ${key}` -> { tabId, key, controller, counted, promise }. In memory. */
+const preparing = new Map();
+/** Tabs waiting PREPARE_DELAY_MS after their last Detected Video: tabId -> timer. */
+const timers = new Map();
+/** Tabs whose page was seen playing a stream from YouTube's servers (noted once per page). */
+const pagePlayerTabs = new Set();
+
+const runningKeys = (tabId) => new Set([...preparing.values()].filter((r) => r.tabId === tabId).map((r) => r.key));
+const countedRunning = () => [...preparing.values()].filter((r) => r.counted).length;
+
+function notePagePlayer(tabId) {
+  if (pagePlayerTabs.has(tabId)) return;
+  pagePlayerTabs.add(tabId);
+  changeTab(tabId, (s) => pagePlayerSeen(s, tabId)).then(() => schedule(tabId));
+}
+
+/** Prepare the tab once it has spotted no new video for PREPARE_DELAY_MS. */
+function schedule(tabId, delay = PREPARE_DELAY_MS) {
+  clearTimeout(timers.get(tabId));
+  timers.set(tabId, setTimeout(() => prepareTab(tabId).catch((e) => console.error('prepare failed', e)), delay));
+}
+
+async function scheduleActiveTabs() {
+  for (const t of await chrome.tabs.query({ active: true })) schedule(t.id);
+}
+
+/** A request ended: start the next waiting entries of active tabs that aren't in their delay. */
+async function pump() {
+  for (const t of await chrome.tabs.query({ active: true })) if (!timers.has(t.id)) prepareTab(t.id).catch((e) => console.error('prepare failed', e));
+}
+
+function stopPreparing() {
+  for (const [id, r] of preparing) {
+    if (!r.counted) continue;
+    r.controller.abort();
+    preparing.delete(id);
+  }
+}
+
+/** Ask for the tab's entries (prepare.toPrepare) if it's the active tab, the App is paired and preparing is on. */
+async function prepareTab(tabId) {
+  timers.delete(tabId);
+  const [{ prepareEnabled = PREPARE_DEFAULT }, health, tab, { tabs: state = {}, prepared = {} }] = await Promise.all([
+    chrome.storage.local.get('prepareEnabled'),
+    getHealth(),
+    chrome.tabs.get(tabId).catch(() => null),
+    chrome.storage.session.get(['tabs', 'prepared']),
+  ]);
+  if (!prepareEnabled || health !== 'paired' || !tab?.active || !state[tabId]) return;
+  const candidates = toPrepare(videosFor(state, tabId), { pagePlayer: !!state[tabId].pagePlayer });
+  for (const video of pickNext(candidates, prepared[tabId], runningKeys(tabId), countedRunning(), Date.now())) {
+    startPreparing(tabId, video, true);
+  }
+}
+
+/** Player headers for a Detected Video, as the popup sends them: Referer / Origin, user agent, its cookies. */
+async function headersFor(video) {
+  if (!video.mediaUrl) return {};
+  const cookies = await chrome.cookies.getAll({ url: video.mediaUrl }).catch(() => []);
+  return playerHeaders(video, { cookies: cookieHeader(cookies), userAgent: navigator.userAgent });
+}
+
+/**
+ * List Formats for one entry of a tab, once: a second ask while it runs gets the same answer. counted = a preparing
+ * request (MAX_PREPARING applies); a click in the popup isn't. The answer is kept if it's worth keeping and the
+ * tab still lists the entry. Resolves with the List Formats result ({ status, body } or { error }).
+ */
+function startPreparing(tabId, video, counted) {
+  const key = entryKey(video);
+  const id = `${tabId} ${key}`;
+  const running = preparing.get(id);
+  if (running) return running.promise;
+  const run = { tabId, key, counted, controller: new AbortController() };
+  const current = () => preparing.get(id) === run;
+  preparing.set(id, run);
+  run.promise = (async () => {
+    updatePrepared((all) => (current() ? { ...all, [tabId]: { ...all[tabId], [key]: { state: 'preparing', at: Date.now() } } } : all));
+    const r = await listFormats(video, await headersFor(video), run.controller.signal);
+    if (!current()) return r; // the tab left the page: aborted, nothing kept
+    preparing.delete(id);
+    const kept = keptFor(r, Date.now());
+    await updatePrepared((all) => {
+      const tab = { ...all[tabId] };
+      if (kept) tab[key] = kept;
+      else delete tab[key];
+      return { ...all, [tabId]: tab };
+    });
+    await repaint(tabId);
+    pump();
+    return r;
+  })();
+  run.promise.catch((e) => {
+    if (current()) preparing.delete(id);
+    console.error('List Formats failed', e);
+  });
+  return run.promise;
+}
+
+/** After the tab's state changed: aborts and drops what it no longer lists (new page, tab closed). */
+function settlePrepared(tabId, state) {
+  const videos = videosFor(state, tabId);
+  const listed = new Set(videos.map(entryKey));
+  for (const [id, r] of preparing) {
+    if (r.tabId !== tabId || listed.has(r.key)) continue;
+    r.controller.abort();
+    preparing.delete(id);
+  }
+  const keys = runningKeys(tabId);
+  return updatePrepared((all) => {
+    if (!all[tabId]) return all;
+    const pruned = pruneKept(all[tabId], videos, keys, Date.now());
+    return pruned === all[tabId] ? all : { ...all, [tabId]: pruned };
+  });
+}
+
+/** The worker was stopped: requests it was running are gone, so are their 'preparing' hints. */
+updatePrepared((all) => {
+  const out = {};
+  let changed = false;
+  for (const [tabId, kept] of Object.entries(all)) {
+    out[tabId] = Object.fromEntries(Object.entries(kept).filter(([, p]) => p.state !== 'preparing'));
+    if (Object.keys(out[tabId]).length !== Object.keys(kept).length) changed = true;
+  }
+  return changed ? out : all;
+});
+
+/** A List Formats result as a message: an Error doesn't survive messaging, its name does (picker.formatsOutcome). */
+const asMessage = (r) => (r?.error ? { error: { name: r.error.name ?? 'Error' } } : { status: r?.status, body: r?.body });
 
 // ---- popup ----
 
@@ -179,6 +359,15 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
       reply({ health, videos: videosFor(state, msg.tabId) });
     })();
     return true; // async reply
+  }
+  if (msg?.type === 'formats') {
+    // A click in the popup: the kept answer, the running request's, or a new request at once.
+    (async () => {
+      const { prepared = {} } = await chrome.storage.session.get('prepared');
+      const kept = prepared[msg.tabId]?.[entryKey(msg.video)];
+      reply(asMessage(isFresh(kept, Date.now()) ? kept.response : await startPreparing(msg.tabId, msg.video, false)));
+    })().catch((e) => reply({ error: { name: e?.name ?? 'Error' } }));
+    return true;
   }
   return false;
 });

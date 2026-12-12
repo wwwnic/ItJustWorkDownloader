@@ -1,7 +1,8 @@
 // Per-tab Detected Video bookkeeping. Pure and JSON-serialisable, so the
 // background worker can keep it in chrome.storage.session across restarts.
 //
-// State shape: { [tabId]: { pageUrl, loadedUrl, title, videos: [{ mediaUrl, kind, referrer, origin, pageUrl?, pageTitle? }] } }
+// State shape: { [tabId]: { pageUrl, loadedUrl, title, pagePlayer?, videos: [{ mediaUrl, kind, referrer, origin, pageUrl?, pageTitle? }] } }
+//   pagePlayer = the page played a stream the Extension doesn't list (YouTube's): its page entry is the video.
 //   loadedUrl = last URL that really loaded a page (pageUrl also follows history API changes).
 //   A video's own pageUrl / pageTitle are only set once the tab's query changed after it was spotted.
 //   videos = Detected Videos spotted in the tab's network responses (the page itself is added by videosFor),
@@ -102,6 +103,13 @@ export function videoDetected(state, tabId, { url, kind, referrer = null, origin
     kept = videos.filter((_, i) => i !== old);
   }
   return put(state, tabId, { ...tab, videos: [...kept, { mediaUrl: url, kind, referrer, origin }] });
+}
+
+/** The tab's page played a stream from YouTube's servers (prepare.isPagePlayerUrl). Kept until the page changes. */
+export function pagePlayerSeen(state, tabId) {
+  const tab = state[tabId];
+  if (!tab || tab.pagePlayer) return state;
+  return put(state, tabId, { ...tab, pagePlayer: true });
 }
 
 export function tabClosed(state, tabId) {

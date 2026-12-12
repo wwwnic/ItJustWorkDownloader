@@ -189,3 +189,16 @@ test('state saved before player headers existed still lists its videos', () => {
   assert.equal(media.referrer, null);
   assert.equal(media.origin, null);
 });
+
+test('a page playing YouTube-style streams is marked until the page changes', async () => {
+  const { pagePlayerSeen } = await import('./tabs.js');
+  let s = pageLoaded({}, 1, { url: 'https://yt.test/watch?v=1' });
+  s = pagePlayerSeen(s, 1);
+  assert.equal(s[1].pagePlayer, true);
+  assert.equal(pagePlayerSeen(s, 1), s, 'already marked: same state');
+  assert.equal(titleChanged(s, 1, 'Song')[1].pagePlayer, true);
+  assert.equal(pageChanged(s, 1, { url: 'https://yt.test/watch?v=2' })[1].pagePlayer, undefined);
+  assert.equal(pageLoaded(s, 1, { url: 'https://other.test/' })[1].pagePlayer, undefined);
+  const none = {};
+  assert.equal(pagePlayerSeen(none, 9), none, 'unknown tab: unchanged');
+});

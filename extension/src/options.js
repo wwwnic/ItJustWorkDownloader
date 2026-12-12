@@ -1,6 +1,7 @@
 import { getSettings, checkHealth, DEFAULT_PORT } from './api.js';
 import { HEALTH_TEXT } from './health.js';
 import { openList, OFFLINE_TEXT } from './applist.js';
+import { PREPARE_DEFAULT } from './prepare.js';
 
 const tokenEl = document.getElementById('token');
 const portEl = document.getElementById('port');
@@ -40,6 +41,12 @@ chrome.commands
       : 'You can set a keyboard shortcut for the download list at chrome://extensions/shortcuts.';
   })
   .catch(() => {});
+
+// "Prepare video info in advance" (Prepared Formats), saved at once.
+const prepareBox = document.getElementById('prepare');
+const { prepareEnabled = PREPARE_DEFAULT } = await chrome.storage.local.get('prepareEnabled');
+prepareBox.checked = prepareEnabled;
+prepareBox.addEventListener('change', () => chrome.storage.local.set({ prepareEnabled: prepareBox.checked }));
 
 const { token, port } = await getSettings();
 tokenEl.value = token;

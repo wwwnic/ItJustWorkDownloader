@@ -18,10 +18,14 @@ export function baseUrl(port) {
  * fetch() against the App with the token header and a timeout.
  * Throws on network error / timeout; returns the Response otherwise (check .status).
  */
-export async function apiFetch(path, { timeoutMs = 3000, headers, ...init } = {}) {
+export async function apiFetch(path, { timeoutMs = 3000, headers, signal, ...init } = {}) {
   const { token, port } = await getSettings();
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  // signal: the caller gave up (Prepared Formats: the tab left the page). Aborts like the timeout.
+  const giveUp = () => ctrl.abort();
+  if (signal?.aborted) giveUp();
+  signal?.addEventListener('abort', giveUp);
   try {
     return await fetch(baseUrl(port) + path, {
       ...init,
@@ -30,6 +34,7 @@ export async function apiFetch(path, { timeoutMs = 3000, headers, ...init } = {}
     });
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener('abort', giveUp);
   }
 }
 
@@ -37,13 +42,14 @@ export async function apiFetch(path, { timeoutMs = 3000, headers, ...init } = {}
  * POST JSON; never throws.
  * @returns {Promise<{status?: number, body?: any, error?: unknown}>}
  */
-async function postJson(path, data, timeoutMs) {
+async function postJson(path, data, timeoutMs, signal) {
   try {
     const res = await apiFetch(path, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data),
       timeoutMs,
+      signal,
     });
     const body = await res.json().catch(() => undefined);
     return { status: res.status, body };
@@ -59,9 +65,12 @@ const CREATE_TIMEOUT_MS = 10_000;
 /**
  * List Formats. Feed the result to picker.formatsOutcome.
  * headers: player.playerHeaders for the media URL (the App tries the page URL without them).
+ * kind tells the App what the media URL is (it reads plain files and HLS playlists itself: Quick Formats).
+ * signal: abort when the answer is no longer wanted.
  */
-export function listFormats({ pageUrl, mediaUrl }, headers = {}) {
-  return postJson('/formats', { pageUrl, mediaUrl, ...headers }, FORMATS_TIMEOUT_MS);
+export function listFormats({ pageUrl, mediaUrl, kind }, headers = {}, signal) {
+  const body = { pageUrl, mediaUrl, ...(mediaUrl && kind ? { kind } : {}), ...headers };
+  return postJson('/formats', body, FORMATS_TIMEOUT_MS, signal);
 }
 
 /** Create Download. Build the body with picker.createBody; feed the result to picker.createOutcome. */

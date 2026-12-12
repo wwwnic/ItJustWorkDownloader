@@ -32,3 +32,9 @@ test('badge shows "key" when the token is wrong or missing', () => {
   assert.deepEqual(badgeFor('bad-token', 3), { text: 'key', color: '#d93025' });
   assert.deepEqual(badgeFor('unpaired', 0), { text: 'key', color: '#d93025' });
 });
+
+test('paired with Formats ready for one of the videos: green badge, same count', () => {
+  assert.deepEqual(badgeFor('paired', 3, 1), { text: '3', color: '#188038' });
+  assert.deepEqual(badgeFor('paired', 3, 0), { text: '3', color: '#1a73e8' });
+  assert.deepEqual(badgeFor('offline', 3, 2), { text: 'off', color: '#777777' });
+});

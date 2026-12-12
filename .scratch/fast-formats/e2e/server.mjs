@@ -5,6 +5,8 @@
 //   http://127.0.0.1:8781/w/host            a page with a hosting site's player in an iframe (http://localhost:8781/e/fm);
 //                                           its stream answers only with that player's Referer, as hosting sites do
 //   http://127.0.0.1:8781/w/many            a page with eight small videos
+//   http://127.0.0.1:8781/w/yt              a page whose player streams from rr1.googlevideo.com (map that host to this
+//                                           server in Chrome: --host-resolver-rules="MAP rr1.googlevideo.com 127.0.0.1:8781")
 //   GET /log                                every request: { t, path, ua, referer }  (DELETE /log empties it)
 // Media is the output of ../../watch-while-downloading/e2e/make-media.sh.
 import http from 'node:http';
@@ -48,6 +50,7 @@ const pages = {
   fm: hls('/m/fm/master.m3u8'),
   // The player lives on another host, like VOE or Filemoon in an iframe.
   host: `<iframe src="http://localhost:${PORT}/e/fm" width="520" height="320"></iframe>`,
+  yt: `<video muted autoplay controls width="480" src="http://rr1.googlevideo.com/videoplayback?id=1&itag=18"></video>`,
   many: Array.from({ length: 8 }, (_, i) => `<video muted autoplay width="120" src="/m/moovend.mp4?n=${i}"></video>`).join(''),
 };
 const PLAYER_REFERER = `http://localhost:${PORT}/`;
@@ -78,9 +81,10 @@ http.createServer((req, res) => {
       res.end(`<!doctype html><html><head><meta charset="utf-8"><title>player</title></head><body>${hls('/m/fm/master.m3u8')}</body></html>`);
       return;
     }
+    if (url.pathname === '/videoplayback') { sendFile(req, res, path.join(MEDIA, 'moovend.mp4')); return; }
     if (url.pathname.startsWith('/m/')) {
-      // Streams played inside the hosting player answer only with its Referer (Chrome sends the origin + "/").
-      if (req.headers.host?.startsWith('localhost') && req.headers.referer !== PLAYER_REFERER) { res.writeHead(403).end(); return; }
+      // Streams played inside the hosting player answer only with a Referer from the player's site.
+      if (req.headers.host?.startsWith('localhost') && !req.headers.referer?.startsWith(PLAYER_REFERER)) { res.writeHead(403).end(); return; }
       const local = path.join(MEDIA, path.normalize(decodeURIComponent(url.pathname.slice(3))));
       if (!local.startsWith(MEDIA + path.sep)) { res.writeHead(400).end(); return; }
       sendFile(req, res, local);

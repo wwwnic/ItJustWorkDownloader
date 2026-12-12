@@ -13,12 +13,16 @@ export function healthFromResponse(r) {
 const BLUE = '#1a73e8';
 const GREY = '#777777';
 const RED = '#d93025';
+const GREEN = '#188038';
 
-/** @returns {{text: string, color: string}} */
-export function badgeFor(health, count) {
+/**
+ * Badge for the tab: its Detected Video count, green once the Formats of one of them are ready (Prepared Formats).
+ * @returns {{text: string, color: string}}
+ */
+export function badgeFor(health, count, ready = 0) {
   if (health === 'offline') return { text: 'off', color: GREY };
   if (health === 'bad-token' || health === 'unpaired') return { text: 'key', color: RED };
-  return { text: count > 0 ? String(count) : '', color: BLUE };
+  return { text: count > 0 ? String(count) : '', color: ready > 0 ? GREEN : BLUE };
 }
 
 /** Human text for popup and settings page. */
