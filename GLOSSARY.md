@@ -29,8 +29,28 @@ A download Chrome started that the Extension took over and handed to the App.
 _Avoid_: Intercept, hijack, grab
 
 **Segment**:
-One byte range of a File Download, fetched over its own connection and resumed on its own.
+One small byte range of a plain file (1 to 8 MiB), fetched over one connection and resumed on its own. The connections take them in order from the Play Position.
 _Avoid_: Thread, chunk, piece, part
+
+**Fragment**:
+One piece of an HLS or DASH stream as its playlist lists it (yt-dlp's word), saved as its own file until the video is assembled.
+_Avoid_: Chunk, segment (that's a byte range), part
+
+**Track**:
+One stream a video is fetched as: the whole video, or its video and its audio separately.
+_Avoid_: Stream, rendition, part
+
+**Connections**:
+How many Segments or Fragments of one Download are fetched at the same time. Set for files and for streams on the web page, and per Download.
+_Avoid_: Threads, workers
+
+**Play Position**:
+Where a player last read a Download's Track; the connections fetch from there onward, then fill what's missing before it.
+_Avoid_: Play head, cursor
+
+**Playback Link**:
+The App's local address (127.0.0.1) where a player such as VLC reads a Download, also while it downloads.
+_Avoid_: Stream URL, play URL
 
 **Format**:
 One quality option for a video (resolution, or audio only), chosen before a Download starts.
