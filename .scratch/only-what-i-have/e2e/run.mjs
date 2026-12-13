@@ -178,8 +178,10 @@ check('G popup: deleted video rows, Download adds it again without a warning', !
   && (await list()).filter((d) => d.kind === 'Video').length === 1);
 const openTabs = ctx.pages().length;
 await popup.click('#format-panel button:has-text("Open download list")');
-const listTab = await waitFor(async () => ctx.pages().find((p) => p.url().startsWith(`http://127.0.0.1:${PORT}/`)), 'list tab', 5000);
-check('D popup: Open download list opens the App page', !!listTab, `pages ${openTabs} -> ${ctx.pages().length}`);
+// The side panel (side-panel feature) opens when Chrome counts the click as a user gesture, and the popup closes;
+// otherwise the list opens in a tab.
+const listTab = await waitFor(async () => popup.isClosed() || ctx.pages().find((p) => p.url().startsWith(`http://127.0.0.1:${PORT}/`)), 'list panel or tab', 5000);
+check('D popup: Open download list opens the list (side panel or tab)', !!listTab, `popup closed=${popup.isClosed()} pages ${openTabs} -> ${ctx.pages().length}`);
 
 await browser.close().catch(() => {});
 const failed = results.filter((r) => !r.ok);
