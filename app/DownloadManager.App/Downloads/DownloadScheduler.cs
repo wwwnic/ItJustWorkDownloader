@@ -575,22 +575,21 @@ public sealed class DownloadScheduler(
         foreach (var row in store.WithDuplicateKey(key))
         {
             var d = Get(row.Id) ?? row; // live progress
-            if (d.State == DownloadState.Done && FileDeleted(d.FilePath)) continue; // deleted outside the App
-            return new PreviousDownload(d.Title, d.CreatedAt, FileNameOf(d.FilePath), FileThere(d.FilePath), true, d);
+            var fileThere = FileThere(d.FilePath); // once: a slow or offline drive is asked as little as possible
+            if (d.State == DownloadState.Done && !fileThere && !DriveOutOfReach(d.FilePath)) continue; // deleted outside the App
+            return new PreviousDownload(d.Title, d.CreatedAt, FileNameOf(d.FilePath), fileThere, true, d);
         }
         return null;
     }
 
     /// <summary>
-    /// The file is gone while its drive is there: deleted. An unplugged drive or an offline share is not a delete
-    /// (you still have the file, it's just out of reach), so the check keeps warning.
+    /// The file's drive or share isn't there (unplugged, offline). Its file missing then is not a delete (you still
+    /// have it, it's just out of reach), so the check keeps warning. Otherwise a missing file was deleted.
     /// </summary>
-    static bool FileDeleted(string? path)
+    static bool DriveOutOfReach(string? path)
     {
-        if (path is null) return true;
-        if (File.Exists(path)) return false;
-        var root = Path.GetPathRoot(path);
-        return string.IsNullOrEmpty(root) || Directory.Exists(root);
+        var root = path is null ? null : Path.GetPathRoot(path);
+        return !string.IsNullOrEmpty(root) && !Directory.Exists(root);
     }
 
     /// <summary>
