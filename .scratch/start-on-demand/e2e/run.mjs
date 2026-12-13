@@ -32,7 +32,7 @@ const writeSettings = (extra = {}) => {
 writeSettings();
 
 // The App and the Native Host Chrome starts find the same settings and profile through the environment.
-const env = { ...process.env, SettingsPath: SETTINGS, ChromeHostsDir: HOSTS };
+const env = { ...process.env, SettingsPath: SETTINGS, ChromeHostsDir: HOSTS, LoginStart: 'off' };
 
 // Site: a page with a video and a download link.
 const site = http.createServer((req, res) => {

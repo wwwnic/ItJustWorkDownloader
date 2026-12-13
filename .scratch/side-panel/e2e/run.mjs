@@ -25,7 +25,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 fs.rmSync(ROOT, { recursive: true, force: true });
 for (const d of [APPDATA, DL, `${PROFILE}/Default`]) fs.mkdirSync(d, { recursive: true });
 fs.writeFileSync(SETTINGS, JSON.stringify({ DownloadFolder: DL, Port: PORT, YtDlpPath: 'yt-dlp', FfmpegPath: 'ffmpeg' }));
-const env = { ...process.env, SettingsPath: SETTINGS, ChromeHostsDir: HOSTS };
+const env = { ...process.env, SettingsPath: SETTINGS, ChromeHostsDir: HOSTS, LoginStart: 'off' };
 
 // Site: a slow 40 MB file (so a download stays Downloading), and a page that tries to frame the App's pages.
 const BIG = 40 * 1024 * 1024;

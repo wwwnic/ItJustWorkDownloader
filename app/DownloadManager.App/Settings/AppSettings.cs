@@ -28,6 +28,8 @@ public sealed class AppSettings
     public List<string> ChromeExtensions { get; set; } = [];
     /// <summary>The one-time "its icon is in the notification area" message was shown (Tray Icon).</summary>
     public bool TrayHintShown { get; set; }
+    /// <summary>Start the App when the person logs in (Windows Run key, Linux XDG autostart). On by default.</summary>
+    public bool StartAtLogin { get; set; } = true;
 
     public const int DefaultFileConnections = 8;
     public const int DefaultStreamConnections = 3;

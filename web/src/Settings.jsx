@@ -1,4 +1,4 @@
-// Settings section: connections for plain files and for streams, and where VLC is (for Play).
+// Settings section: connections for plain files and for streams, where VLC is (for Play), and start at login.
 // Saved by the App in its settings file; running Downloads use new numbers at once.
 
 import { useEffect, useState } from 'react'
@@ -18,7 +18,8 @@ export default function Settings({ onLoaded }) {
   if (!draft) return null
   const range = Array.from({ length: draft.maxConnections - draft.minConnections + 1 }, (_, i) => draft.minConnections + i)
   const changed = saved && (draft.fileConnections !== saved.fileConnections
-    || draft.streamConnections !== saved.streamConnections || draft.vlcPath !== saved.vlcPath)
+    || draft.streamConnections !== saved.streamConnections || draft.vlcPath !== saved.vlcPath
+    || draft.startAtLogin !== saved.startAtLogin)
 
   async function save(e) {
     e.preventDefault()
@@ -27,7 +28,12 @@ export default function Settings({ onLoaded }) {
     try {
       const s = await api('/settings', {
         method: 'PUT',
-        body: { fileConnections: draft.fileConnections, streamConnections: draft.streamConnections, vlcPath: draft.vlcPath },
+        body: {
+          fileConnections: draft.fileConnections,
+          streamConnections: draft.streamConnections,
+          vlcPath: draft.vlcPath,
+          startAtLogin: draft.startAtLogin,
+        },
       })
       setSaved(s)
       setDraft(s)
@@ -64,6 +70,16 @@ export default function Settings({ onLoaded }) {
             <input type="text" value={draft.vlcPath} placeholder="Found automatically" onChange={(e) => setDraft({ ...draft, vlcPath: e.target.value })} />
             <small>Leave empty to look in the usual places, or give the full path to vlc.exe.</small>
           </label>
+          {'startAtLogin' in draft && (
+            <label className="check">
+              <span>
+                <input type="checkbox" checked={draft.startAtLogin} disabled={!draft.startAtLoginAvailable}
+                  onChange={(e) => setDraft({ ...draft, startAtLogin: e.target.checked })} />
+                {loginStartLabel(draft.platform)}
+              </span>
+              <small>{draft.startAtLoginNote ?? 'The App starts in the background, so Chrome never waits for it. Off: Chrome starts it when you need it.'}</small>
+            </label>
+          )}
           {!embedded && <PairingToken />}
           <div>
             <button type="submit" disabled={busy || !changed}>Save</button>
@@ -73,6 +89,11 @@ export default function Settings({ onLoaded }) {
       )}
     </section>
   )
+}
+
+/** The checkbox's words: Windows says it its own way. */
+function loginStartLabel(platform) {
+  return platform === 'windows' ? 'Start with Windows' : 'Start when I log in'
 }
 
 /**

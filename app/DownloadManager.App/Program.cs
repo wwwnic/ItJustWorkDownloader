@@ -14,6 +14,13 @@ if (NativeHost.IsChromeLaunch(args)) return await NativeHost.RunAsync(args);
 // Windows: the App is a GUI program (no console window). Started from a terminal, it still logs there.
 if (OperatingSystem.IsWindows()) WindowsUi.AttachToParentConsole();
 
+// Started at login: Windows' Run key gives no working folder, and it's where a built-from-source App finds its web page.
+if (StartedBy.IsLoginStart(args))
+{
+    try { Directory.SetCurrentDirectory(AppLauncher.WorkingFolder(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))); }
+    catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* the exe's folder then; logged as a missing page */ }
+}
+
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddSingleton(sp =>
@@ -34,6 +41,8 @@ builder.Services.AddSingleton<FormatLister>();
 builder.Services.AddHostedService<StartupChecks>();
 builder.Services.AddSingleton<ChromeRegistration>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<ChromeRegistration>());
+builder.Services.AddSingleton<LoginStart>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<LoginStart>());
 builder.Services.AddAppCors();
 builder.Services.AddDownloads();
 builder.Services.AddPlayback();

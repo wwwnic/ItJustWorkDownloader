@@ -46,6 +46,7 @@ td.progress { white-space: nowrap; }
 .settings label { display: grid; gap: .2rem; font-weight: 600; font-size: .9rem; }
 .settings small { font-weight: normal; color: #6b7280; }
 .settings select { width: 5rem; }
+.settings .check span { display: flex; align-items: center; gap: .4rem; }
 .settings .token-field { display: grid; gap: .2rem; font-weight: 600; font-size: .9rem; }
 .settings .token-row { display: flex; gap: .4rem; }
 .settings .token-row input { flex: 1; font-family: monospace; }
