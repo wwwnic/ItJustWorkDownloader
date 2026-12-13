@@ -57,7 +57,7 @@ const site = http.createServer((req, res) => {
 }).listen(SITE, '127.0.0.1');
 
 const appAnswers = async () => { try { await fetch(`http://127.0.0.1:${PORT}/api/health`, { signal: AbortSignal.timeout(1000) }); return true; } catch { return false; } };
-const appPids = () => { try { return execFileSync('pgrep', ['-f', `^${APP_EXE}$`]).toString().trim().split('\n').filter(Boolean); } catch { return []; } };
+const appPids = () => { try { return execFileSync('pgrep', ['-f', `^${APP_EXE}( --StartedBy=[a-z]+)?$`]).toString().trim().split('\n').filter(Boolean); } catch { return []; } };
 const hostPids = () => { try { return execFileSync('pgrep', ['-f', `^${APP_EXE} chrome-extension://`]).toString().trim().split('\n').filter(Boolean); } catch { return []; } };
 async function stopApp() {
   for (const pid of appPids()) try { process.kill(Number(pid), 'SIGTERM'); } catch {}
@@ -77,7 +77,7 @@ first.stderr.on('data', (d) => process.stderr.write('[app] ' + d));
 await waitFor(appAnswers, 'App by hand');
 const token = JSON.parse(fs.readFileSync(SETTINGS, 'utf8')).Token;
 const manifest0 = JSON.parse(fs.readFileSync(MANIFEST, 'utf8'));
-check('1 started by hand, the App registers its exe with Chrome', manifest0.path === APP_EXE && manifest0.type === 'stdio' && manifest0.allowed_origins.length === 0, JSON.stringify(manifest0));
+check('1 started by hand, the App registers its exe with Chrome', manifest0.path === APP_EXE && manifest0.type === 'stdio' && JSON.stringify(manifest0.allowed_origins) === JSON.stringify(['chrome-extension://hnpnenekjhbndncnjlblfndiincggdai/']), JSON.stringify(manifest0));
 
 fs.writeFileSync(`${PROFILE}/Default/Preferences`, JSON.stringify({ download: { default_directory: CHROME_DL, prompt_for_download: false, directory_upgrade: true }, profile: { exit_type: 'Normal' } }));
 const chromeProc = spawn(CHROME, [`--user-data-dir=${PROFILE}`, '--remote-debugging-port=9336', '--no-first-run', '--no-default-browser-check',

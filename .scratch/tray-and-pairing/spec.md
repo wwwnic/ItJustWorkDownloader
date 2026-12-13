@@ -144,3 +144,13 @@ Tests go through the App's public seams, as before: the in-process test host (`T
 4. Pairing by hand: Claude's pick, the token with a Copy button on the App's page (Settings).
 5. Current Extension gets a new id: Claude's pick, go ahead (needed for automatic pairing); remove it and Load unpacked once, it pairs itself.
 6. First-run balloon: yes, with a short message saying where the icon is and what clicking it does.
+
+
+## What changed while building (2026-12-12)
+
+- **Linux gets a simple tray after all** (Nicolas: "a small thought for Linux, doesn't need to be as cool but I'd like it to work"). `Tray/YadTrayIcon.cs` runs `yad --notification`: a left click opens the download list (yad 0.40, in Ubuntu and Debian, can't show a menu on a left click), a right click shows the same menu as on Windows. Quit is yad's own "quit"; the App then asks with `yad --question` while Downloads run. Without yad, or without a display, the App runs with no icon and the log says how to stop it. Tried for real under Xvfb with a tray (stalonetray): the icon shows, every menu item works, Quit stops the App.
+- **Linux scripts**: `Start Download Manager.sh` (starts the App in its own session with `--StartedBy=launcher`, waits, opens the list) and `Stop Download Manager.sh` (the quit endpoint with the token on curl's stdin, then `pkill` after 10 s). The Native Host manifest on Linux goes to `~/.config/google-chrome/NativeMessagingHosts`, as before.
+- **Windows file names**: the Win32 code is `Tray/WindowsTrayIcon.cs` (a hidden top-level window, so it gets `TaskbarCreated` when Explorer restarts), behind `Tray/TrayHost.cs`, which picks the Windows icon or yad. `Tray/TrayActions.cs` holds what the menu does (unit-tested on Linux).
+- **Quit endpoint**: the stop starts once the 202 is sent, so the caller always gets its answer.
+- **Who started the App**: `--StartedBy=chrome|launcher`. A start by hand (Explorer, Start menu) that finds the App running opens its list; a start error shows in a message box unless Chrome started it (`notify-send` on Linux).
+- **Extension**: `src/pairing.js` (`autoPair`, `makeEnsureApp`); the popup also pairs when it opens unpaired. A pair that didn't work isn't retried by itself for a minute.

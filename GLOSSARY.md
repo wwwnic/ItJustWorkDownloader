@@ -16,6 +16,14 @@ _Avoid_: Client, server, manager
 The App's own exe when Chrome starts it for the Extension (Chrome native messaging): it starts the App in the background if it isn't running, answers and exits. The App registers it with Chrome every time it starts.
 _Avoid_: Helper, launcher, bridge
 
+**Tray Icon**:
+The App's icon in the notification area (Windows) or yad's icon (Linux). Its menu opens the download list, the downloads folder or the log, and quits the App (asking first while Downloads run).
+_Avoid_: Systray, taskbar icon, status icon
+
+**Pairing**:
+Giving the Extension the App's token and port. The Extension pairs itself through the Native Host (our fixed Extension id is always allowed); pasting the token from the App's page (Settings) is the way by hand.
+_Avoid_: Linking, connecting, login
+
 **Detected Video**:
 A video the Extension has spotted on a page, not yet sent to the App.
 _Avoid_: Capture, find, media

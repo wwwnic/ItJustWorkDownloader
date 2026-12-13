@@ -6,13 +6,13 @@ Spec: `.scratch/tray-and-pairing/spec.md` (part 4)
 
 **Blocked by:** 03
 
-**Status:** ready-for-agent
+**Status:** done, waiting for review (built 2026-12-12, local commits; Windows parts not run yet, see 05)
 
-- [ ] `pairing.js`: outcome mapping (`paired`, `not-set-up` on not found / forbidden, `failed`, 10 s timeout); saves `token`, `port`, `pairedBy`
-- [ ] `onInstalled` / `onStartup` without a token → pair
-- [ ] `ensureApp`: unpaired / bad-token → pair, Health again, then start when offline; no automatic retry for a minute after a failed pair; never from the alarm or Prepared Formats
-- [ ] Port taken from `pair` and `start` replies when different
-- [ ] `health.js` texts updated; "(automatically)" when `pairedBy` is `auto`
-- [ ] Settings page: Pair with the App button with its messages; "Pair by hand" section (sets `pairedBy: 'manual'`)
-- [ ] `web/src/Settings.jsx`: "Pairing token" hidden with Copy, left out when `embedded`
-- [ ] `node --test`: pairing outcomes, `ensureApp` order and retry rule, port adoption
+- [x] `pairing.js`: outcome mapping (`paired`, `not-set-up` on not found / forbidden, `failed`, 10 s timeout); saves `token`, `port`, `pairedBy`
+- [x] `onInstalled` / `onStartup` without a token → pair
+- [x] `ensureApp`: unpaired / bad-token → pair, Health again, then start when offline; no automatic retry for a minute after a failed pair; never from the alarm or Prepared Formats
+- [x] Port taken from `pair` and `start` replies when different
+- [x] `health.js` texts updated; "(automatically)" when `pairedBy` is `auto`
+- [x] Settings page: Pair with the App button with its messages; "Pair by hand" section (sets `pairedBy: 'manual'`)
+- [x] `web/src/Settings.jsx`: "Pairing token" hidden with Copy, left out when `embedded`
+- [x] `node --test`: pairing outcomes, `ensureApp` order and retry rule, port adoption

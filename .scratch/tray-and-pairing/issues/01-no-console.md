@@ -6,15 +6,15 @@ Spec: `.scratch/tray-and-pairing/spec.md` (part 1)
 
 **Blocked by:** none
 
-**Status:** ready-for-agent
+**Status:** done, waiting for review (built 2026-12-12, local commits; Windows parts not run yet, see 05)
 
-- [ ] `<OutputType>WinExe</OutputType>`; Linux build unchanged
-- [ ] `FileLogger` provider: `logs/app.log`, 1 MB then `app.1.log`, never throws; console logger kept
-- [ ] Token no longer printed or logged; first run logs "Pairing token created" and the settings file path
-- [ ] `AttachConsole(ATTACH_PARENT_PROCESS)` on Windows before any Console use, not in Native Host mode
-- [ ] `StartedBy` from configuration; `AppLauncher` passes `--StartedBy=chrome`, drops `CREATE_NEW_CONSOLE` and the minimized window, keeps the job breakaway and its retry
-- [ ] Start error: `start-error.txt` and log as today; message box on Windows when not started by Chrome
-- [ ] `POST /api/app/quit` (token) → 202, `StopApplication()`
-- [ ] `Start Download Manager.cmd`: `--StartedBy=launcher`, shows `start-error.txt` / points at the log when it didn't start
-- [ ] `Build Download Manager.cmd`: stops through the quit endpoint (token from settings), waits 10 s, today's kill as fallback; starts with `--StartedBy=launcher`
-- [ ] Tests: logger roll-over and failure, no token in the log, quit endpoint 401/202
+- [x] `<OutputType>WinExe</OutputType>`; Linux build unchanged
+- [x] `FileLogger` provider: `logs/app.log`, 1 MB then `app.1.log`, never throws; console logger kept
+- [x] Token no longer printed or logged; first run logs "Pairing token created" and the settings file path
+- [x] `AttachConsole(ATTACH_PARENT_PROCESS)` on Windows before any Console use, not in Native Host mode
+- [x] `StartedBy` from configuration; `AppLauncher` passes `--StartedBy=chrome`, drops `CREATE_NEW_CONSOLE` and the minimized window, keeps the job breakaway and its retry
+- [x] Start error: `start-error.txt` and log as today; message box on Windows when not started by Chrome
+- [x] `POST /api/app/quit` (token) → 202, `StopApplication()`
+- [x] `Start Download Manager.cmd`: `--StartedBy=launcher`, shows `start-error.txt` / points at the log when it didn't start
+- [x] `Build Download Manager.cmd`: stops through the quit endpoint (token from settings), waits 10 s, today's kill as fallback; starts with `--StartedBy=launcher`
+- [x] Tests: logger roll-over and failure, no token in the log, quit endpoint 401/202
