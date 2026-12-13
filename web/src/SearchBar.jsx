@@ -1,12 +1,14 @@
-// Search box and quick filters above the Download List. The search runs 250 ms after the last key (no Enter
-// needed); Escape clears it; "/" focuses it when no field has the focus.
+// Search box and quick filters above the Download List. The list follows the box as you type (250 ms after the
+// last key). Enter keeps the text as a Search tag (a round tag with an x); every tag must match, so "great show"
+// then "s01" finds that season. The x, or Backspace in an empty box, removes a tag; Escape empties the box, then
+// removes the tags. "/" focuses the box when no field has the focus. A site is found by typing its name.
 
 import { useEffect, useRef, useState } from 'react'
-import { DATES, SORTS, STATES } from './listQuery.js'
+import { DATES, SORTS, STATES, addTag, removeTag } from './listQuery.js'
 
 const TYPING_MS = 250
 
-export default function SearchBar({ filter, sites, onChange }) {
+export default function SearchBar({ filter, onChange }) {
   const [text, setText] = useState(filter.q)
   const box = useRef(null)
   const timer = useRef(null)
@@ -35,21 +37,45 @@ export default function SearchBar({ filter, sites, onChange }) {
     timer.current = setTimeout(() => onChange({ ...latest.current, q: value }), TYPING_MS)
   }
 
-  function clearText() {
+  /** A change made at once (Enter, a tag removed, Escape): the pending typing is part of it. */
+  function now(next) {
     clearTimeout(timer.current)
-    setText('')
-    if (filter.q) onChange({ ...filter, q: '' })
+    setText(next.q)
+    onChange(next)
   }
 
-  // A site picked earlier that has no Download any more stays in the list, so the select still shows it.
-  const siteOptions = filter.site && !sites.some((s) => s.site === filter.site) ? [{ site: filter.site, count: 0 }, ...sites] : sites
+  function onKeyDown(e) {
+    const current = { ...latest.current, q: text }
+    if (e.key === 'Enter') {
+      e.preventDefault()
+      if (text.trim()) now(addTag(current))
+    } else if (e.key === 'Backspace' && text === '' && current.tags.length > 0) {
+      e.preventDefault()
+      now(removeTag(current))
+    } else if (e.key === 'Escape') {
+      e.preventDefault()
+      if (text) now({ ...current, q: '' })
+      else if (current.tags.length > 0) now({ ...current, tags: [], q: '' })
+    }
+  }
 
   return (
     <div className="search-bar">
-      <input ref={box} type="search" className="search-box" value={text} placeholder="Search title, file name or site"
-        aria-label="Search the Download List" title="Every word must match. Press / to search."
-        onChange={(e) => type(e.target.value)}
-        onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); clearText() } }} />
+      {/* Clicking anywhere in the field (between tags too) puts the cursor in the box. */}
+      <div className="search-field" onClick={(e) => { if (e.target === e.currentTarget) box.current?.focus() }}>
+        {filter.tags.map((tag, i) => (
+          <span key={tag} className="tag">
+            <span className="tag-text">{tag}</span>
+            <button type="button" aria-label={`Remove ${tag} from the search`} title="Remove"
+              onClick={() => { now(removeTag({ ...latest.current, q: text }, i)); box.current?.focus() }}>×</button>
+          </span>
+        ))}
+        <input ref={box} type="search" className="search-box" value={text}
+          placeholder={filter.tags.length ? 'Add a word' : 'Search title, file or site'}
+          aria-label="Search the Download List"
+          title="Every word must match. Enter keeps it as a tag; Backspace removes the last tag. Press / to search."
+          onChange={(e) => type(e.target.value)} onKeyDown={onKeyDown} />
+      </div>
       <div className="chips" role="radiogroup" aria-label="State">
         {STATES.map((s) => (
           <button key={s.value} type="button" role="radio" aria-checked={filter.state === s.value}
@@ -58,10 +84,6 @@ export default function SearchBar({ filter, sites, onChange }) {
         ))}
       </div>
       <div className="selects">
-        <select value={filter.site} aria-label="Site" onChange={(e) => onChange({ ...filter, site: e.target.value })}>
-          <option value="">All sites</option>
-          {siteOptions.map((s) => <option key={s.site} value={s.site}>{s.site} ({s.count})</option>)}
-        </select>
         <select value={filter.date} aria-label="Date" onChange={(e) => onChange({ ...filter, date: e.target.value })}>
           {DATES.map((d) => <option key={d.value} value={d.value}>{d.label}</option>)}
         </select>

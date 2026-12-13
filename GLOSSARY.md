@@ -111,8 +111,8 @@ Every Download the App knows about, past and present.
 _Avoid_: Queue, history
 
 **Search**:
-Words typed above the Download List. A Download matches when its title, file name or site contains every word, ignoring case and accents ("great show s01" finds a whole season).
-_Avoid_: Filter (the State, Site and Date choices next to it are the quick filters)
+Words typed above the Download List. A Download matches when its title, file name or site contains every word, ignoring case and accents ("great show s01" finds a whole season). Enter keeps the typed words as a **Search tag** (a round tag with an x); every tag must match.
+_Avoid_: Filter (the State and Date choices next to it are the quick filters), pill, chip (the State buttons are chips)
 
 **Running block**:
 The Downloading and Waiting Downloads, always shown on top of the Download List and never paged. When one stops (Paused, Done, Failed) it moves to its place in the list.

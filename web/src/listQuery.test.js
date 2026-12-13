@@ -1,12 +1,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  EMPTY_FILTER, appendPage, bulkFilter, cleared, filterFromParams, filterToParams, isEmptyFilter, keepUnchanged, needsRefresh,
+  EMPTY_FILTER, MAX_TAGS, addTag, appendPage, bulkFilter, cleared, removeTag, searchText, filterFromParams, filterToParams, isEmptyFilter, keepUnchanged, needsRefresh,
   rowsToShow, sinceFor, viewQuery,
 } from './listQuery.js'
 
 test('filter round trip through the address', () => {
-  const f = { q: 'show s01', state: 'Done', site: 'youtube.com', date: '7d', sort: 'name' }
+  const f = { tags: ['great show', 's01'], q: 'e0', state: 'Done', date: '7d', sort: 'name' }
   assert.deepEqual(filterFromParams(filterToParams(f)), f)
   assert.equal(filterToParams(EMPTY_FILTER), '')
   assert.deepEqual(filterFromParams('state=bogus&date=never'), EMPTY_FILTER)
@@ -35,10 +35,10 @@ test('date choices start at local midnight', () => {
 
 test('view query: running is Downloading and Waiting, extra parameters added', () => {
   const now = new Date(2026, 11, 13)
-  const q = new URLSearchParams(viewQuery({ q: ' show ', state: 'running', site: 'a.com', date: 'any' }, { after: 'c1', limit: null }, now).slice(1))
-  assert.equal(q.get('q'), 'show')
+  const q = new URLSearchParams(viewQuery({ ...EMPTY_FILTER, tags: ['great show'], q: ' s01 ', state: 'running' }, { after: 'c1', limit: null }, now).slice(1))
+  assert.equal(q.get('q'), 'great show s01')
   assert.deepEqual(q.getAll('state'), ['Downloading', 'Waiting'])
-  assert.equal(q.get('site'), 'a.com')
+  assert.equal(q.has('site'), false)
   assert.equal(q.get('after'), 'c1')
   assert.equal(q.has('limit'), false)
   assert.equal(viewQuery(EMPTY_FILTER), '')
@@ -62,4 +62,27 @@ test('unchanged rows keep their object so they are not redrawn', () => {
   const next = keepUnchanged([a, b], [{ id: 1, state: 'Done' }, { id: 2, progressPercent: 20 }])
   assert.equal(next[0], a)
   assert.notEqual(next[1], b)
+})
+
+test('Search tags: Enter keeps the text as a tag, x or Backspace removes one', () => {
+  let f = { ...EMPTY_FILTER, q: '  great   show ' }
+  f = addTag(f)
+  assert.deepEqual(f.tags, ['great show'])
+  assert.equal(f.q, '')
+  f = addTag({ ...f, q: 'S01' })
+  f = addTag({ ...f, q: 'GREAT SHOW' }) // already there: not twice, the box still empties
+  assert.deepEqual(f.tags, ['great show', 'S01'])
+  assert.equal(f.q, '')
+  assert.equal(addTag({ ...f, q: '   ' }).tags.length, 2)
+  assert.equal(searchText({ ...f, q: 'e0' }), 'great show S01 e0')
+  assert.deepEqual(removeTag(f).tags, ['great show'])
+  assert.deepEqual(removeTag(f, 0).tags, ['S01'])
+  assert.equal(removeTag(EMPTY_FILTER), EMPTY_FILTER)
+  assert.ok(!isEmptyFilter(f))
+  assert.deepEqual(cleared(f).tags, [])
+  let many = EMPTY_FILTER
+  for (let i = 0; i < MAX_TAGS + 2; i++) many = addTag(many, `w${i}`)
+  assert.equal(many.tags.length, MAX_TAGS)
+  assert.equal(addTag({ ...many, q: 'kept' }).q, 'kept') // full: the typed text stays in the box
+  assert.deepEqual(filterFromParams('tag=a&tag=A&tag=b&site=youtube.com').tags, ['a', 'b'])
 })

@@ -120,8 +120,36 @@ check('3 Name A to Z lists the episodes in order', byName.length === 30 && byNam
 await order.selectOption('newest');
 await waitFor(async () => !page.url().includes('sort=name'), 'newest again', 5000);
 
-// 4. Clear, then scroll to the end: every row once.
+// 3b. Search tags: Enter keeps the text as a round tag; tags combine; Backspace or the x removes one.
+const box = page.locator('.search-box');
+const tags = () => page.locator('.search-field .tag-text').allInnerTexts();
+const matchCount = async (n) => !!(await waitFor(async () => (await countLine()).startsWith(`${n} match`), `${n} match`, 5000));
 await page.locator('.count-line button', { hasText: 'Clear' }).click();
+await waitFor(async () => (await countLine()).startsWith(`${COUNT} Downloads`), 'cleared', 5000);
+await box.fill('great show');
+await box.press('Enter');
+check('3b Enter turns "great show" into a tag and empties the box',
+  JSON.stringify(await tags()) === '["great show"]' && (await box.inputValue()) === '' && await matchCount(30), `"${await countLine()}"`);
+await box.pressSequentially('e0');
+const live = await matchCount(9);
+await box.press('Enter');
+check('3b a second tag narrows it: great show + e0 → 9 episodes', live && (await tags()).length === 2 && await matchCount(9), `"${await countLine()}"`);
+await page.reload();
+await waitFor(async () => (await tags()).length === 2, 'tags after reload', 5000);
+check('3b reload keeps the tags', JSON.stringify(await tags()) === '["great show","e0"]' && await matchCount(9), page.url());
+await box.focus();
+await box.press('Backspace');
+check('3b Backspace in the empty box removes the last tag', JSON.stringify(await tags()) === '["great show"]' && await matchCount(30));
+await page.getByRole('button', { name: 'Remove great show from the search' }).click();
+const allBack = await waitFor(async () => (await countLine()).startsWith(`${COUNT} Downloads`), 'all again', 5000);
+check('3b the x removes the tag: the whole list again', (await tags()).length === 0 && !!allBack, `"${await countLine()}"`);
+check('3b no All sites menu any more', (await page.getByLabel('Site').count()) === 0);
+await box.pressSequentially('site7');
+check('3b typing a site name finds its Downloads', await matchCount(84), `"${await countLine()}"`);
+await box.press('Escape');
+await waitFor(async () => (await countLine()).startsWith(`${COUNT} Downloads`), 'escape', 5000);
+
+// 4. Scroll to the end: every row once.
 await waitFor(async () => (await countLine()).startsWith(`${COUNT} Downloads`), 'cleared', 5000);
 await page.evaluate(() => { window.__longTasks.length = 0; });
 t = Date.now();
@@ -176,12 +204,19 @@ check('6 the 30 episodes are deleted', left === 0 && (await rows()) === 0, `"${a
 await page.locator('.count-line button', { hasText: 'Clear' }).click();
 await page.setViewportSize({ width: 380, height: 800 });
 await sleep(500);
+await box.fill('episode');
+await box.press('Enter');
+await box.fill('49');
+await box.press('Enter');
+await sleep(500);
 const fits = await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth);
 const barVisible = await page.locator('.search-box').isVisible();
 await page.locator('tbody tr').first().locator('td.pick input').click();
 const fixedBar = await page.locator('.selection-bar').evaluate((el) => getComputedStyle(el).position);
 check('7 at 380 px the page fits, search visible, selection bar at the bottom', fits && barVisible && fixedBar === 'fixed', `fits ${fits}, bar ${fixedBar}`);
 await page.screenshot({ path: `${ROOT}/narrow.png` });
+await page.locator('.search-field .tag button').first().click();
+await page.locator('.search-field .tag button').first().click();
 await page.setViewportSize({ width: 1280, height: 900 });
 await page.locator('.search-box').fill('concert');
 await sleep(800);

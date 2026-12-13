@@ -150,6 +150,14 @@ He kept all three picks: 1. Open folder once per distinct folder (VLC playlist l
 
 - **From the code review**: a bulk action on "all results" sends the number the person saw (`expect`); if the matches changed meanwhile the App answers 409 `changed` and does nothing (a Download added during the Delete dialog is never deleted unseen). The List Version starts at a random number each run, so an open page can't mistake a new run's number for an old one. By-name cursors use the first 200 characters of the search text (index on `substr(search_text, 1, 200), id`), so a very long title can't make a cursor too long. Ticked rows that leave the view leave the Selection. The Site filter accepts `www.` hosts.
 
+## After Nicolas's first test (2026-12-13)
+
+It works on Windows. He found the search more advanced than it looks and asked for something more intuitive, and for the All sites menu to go:
+
+- **Search tags**: the list still follows the box as you type. Enter turns the typed text into a round tag with an x and empties the box; several tags must all match ("great show" then "e0" gives episodes 1 to 9). The x, or Backspace in an empty box, removes a tag; Escape empties the box, then removes the tags. Tags are kept in the address (`?tag=great+show&tag=e0`) or, in the Side Panel, in the session. At most 10 tags (the App matches at most 10 words). Pure helpers `addTag`, `removeTag`, `searchText` in `listQuery.js`.
+- **No Site menu**: typing a site's name finds its Downloads (the search text holds the site). The page no longer asks `/downloads/sites`; the App's `site=` parameter and `/downloads/sites` stay for now (tested, unused by the page).
+- Nothing else in the search syntax: words are separated by spaces and must all match; `&&` worked only because symbols count as spaces, and isn't mentioned anywhere.
+
 ## Questions for Nicolas (answered above)
 
 1. **"Open" for many selected Downloads**: my pick is Open folder, once per distinct folder, so a series in one folder opens one window. The other choice is Play: send the selected videos to VLC as one playlist, in list order. Both can come later; which one first?

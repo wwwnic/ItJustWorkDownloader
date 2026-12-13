@@ -8,7 +8,7 @@ button.link.open-tab { font-size: .9rem; }
 /* Fixed columns: a running row's speed or buttons never change the width of thousands of rows (no jump, fast layout). */
 table { width: 100%; border-collapse: collapse; background: #fff; table-layout: fixed; }
 col.c-pick { width: 2.4rem; } col.c-format { width: 5.5rem; } col.c-state { width: 7rem; } col.c-progress { width: 11.5rem; }
-col.c-speed { width: 6rem; } col.c-connections { width: 6.5rem; } col.c-size { width: 7.5rem; } col.c-actions { width: 15rem; }
+col.c-speed { width: 6rem; } col.c-connections { width: 7.5rem; } col.c-size { width: 7.5rem; } col.c-actions { width: 15rem; }
 @media (max-width: 1200px) {
   col.c-pick { width: 2.2rem; } col.c-format { width: 4.5rem; } col.c-state { width: 6rem; } col.c-progress { width: 8.5rem; }
   col.c-speed { width: 5rem; } col.c-connections { width: 7rem; } col.c-size { width: 5.5rem; } col.c-actions { width: 8.5rem; }
@@ -79,7 +79,17 @@ button.link { background: none; border: none; padding: 0; cursor: pointer; font-
 
 /* Search, quick filters, Selection (download-list-search) */
 .search-bar { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .8rem; margin: .4rem 0 .3rem; }
-.search-box { flex: 1 1 18rem; min-width: 0; font-size: 1rem; padding: .45rem .6rem; border: 1px solid #cbd5e1; border-radius: 6px; }
+/* The search field: Search tags (round, with an x) and the box, wrapping on as many lines as they need. */
+.search-field { flex: 1 1 18rem; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: .3rem;
+  background: #fff; border: 1px solid #cbd5e1; border-radius: 6px; padding: .25rem .4rem; cursor: text; }
+.search-field:focus-within { border-color: #1d4ed8; box-shadow: 0 0 0 2px #bfdbfe; }
+.search-box { flex: 1 1 8rem; min-width: 6rem; font-size: 1rem; padding: .2rem .2rem; border: none; outline: none; background: none; }
+.tag { display: inline-flex; align-items: center; max-width: 100%; background: #dbeafe; color: #1e3a8a; border-radius: 999px;
+  padding: .1rem .15rem .1rem .65rem; font-size: .95rem; cursor: default; }
+.tag-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tag button { border: none; background: none; color: inherit; cursor: pointer; font-size: 1.05rem; line-height: 1;
+  width: 1.5rem; height: 1.5rem; border-radius: 999px; padding: 0; margin-left: .15rem; }
+.tag button:hover, .tag button:focus-visible { background: #bfdbfe; outline: none; }
 .chips { display: flex; gap: .3rem; }
 .chip { border: 1px solid #cbd5e1; background: #fff; border-radius: 999px; padding: .25rem .7rem; cursor: pointer; font-size: .9rem; white-space: nowrap; }
 .chip.on { background: #1d4ed8; border-color: #1d4ed8; color: #fff; }
@@ -99,7 +109,7 @@ tr.selected td { background: #eef2ff; }
 .sentinel { height: 1px; }
 
 @media (max-width: 960px) {
-  .search-box { flex-basis: 100%; }
+  .search-field { flex-basis: 100%; }
   .chips { flex: 1 1 100%; overflow-x: auto; padding-bottom: .15rem; }
   .selects { flex: 1 1 100%; }
   .selects select { flex: 1; max-width: none; min-width: 0; }

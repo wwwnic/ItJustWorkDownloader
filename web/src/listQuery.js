@@ -1,10 +1,11 @@
 // The Download List's Search and quick filters, and what the page asks the App for (pure: tested with node --test).
 //
-// A filter is { q, state, site, date, sort }:
-//   q     the Search text ('' = none)
+// A filter is { tags, q, state, date, sort }:
+//   tags  Search tags: words kept with Enter, shown as round tags with an x (every one must match)
+//   q     the text still being typed ('' = none); it searches too, live
 //   state 'all' | 'running' | 'Paused' | 'Done' | 'Failed'   (Running = Downloading + Waiting)
-//   site  '' or a site from /downloads/sites
 //   date  'any' | 'today' | '7d' | '30d' | 'year'
+// A site is found by typing its name (the search text holds title, file name and site).
 //   sort  'newest' | 'name'   (the order of the rows below the Running block; not a filter: Clear keeps it)
 
 export const STATES = [
@@ -28,7 +29,29 @@ export const SORTS = [
   { value: 'name', label: 'Name A to Z' },
 ]
 
-export const EMPTY_FILTER = Object.freeze({ q: '', state: 'all', site: '', date: 'any', sort: 'newest' })
+export const EMPTY_FILTER = Object.freeze({ tags: Object.freeze([]), q: '', state: 'all', date: 'any', sort: 'newest' })
+
+/** Most Search tags (the App matches at most 10 words). */
+export const MAX_TAGS = 10
+
+/** Everything searched: the tags, then the text being typed. */
+export function searchText(f) {
+  return [...f.tags, f.q].map((t) => t.trim()).filter(Boolean).join(' ')
+}
+
+/** Enter: the typed text becomes a tag (not twice, at most MAX_TAGS) and the box empties. */
+export function addTag(f, text = f.q) {
+  const tag = text.trim().replace(/\s+/g, ' ').slice(0, 100)
+  const known = f.tags.some((t) => t.toLowerCase() === tag.toLowerCase())
+  if (!tag || known || f.tags.length >= MAX_TAGS) return { ...f, q: known || !tag ? '' : f.q }
+  return { ...f, tags: [...f.tags, tag], q: '' }
+}
+
+/** The x on a tag (index), or Backspace in an empty box (the last tag). */
+export function removeTag(f, index = f.tags.length - 1) {
+  if (index < 0 || index >= f.tags.length) return f
+  return { ...f, tags: f.tags.filter((_, i) => i !== index) }
+}
 
 const stateValues = new Set(STATES.map((s) => s.value))
 const dateValues = new Set(DATES.map((d) => d.value))
@@ -40,18 +63,20 @@ export function cleared(f) {
 
 /** True when the filter shows the whole list (no search, no filter). */
 export function isEmptyFilter(f) {
-  return !f.q.trim() && f.state === 'all' && !f.site && f.date === 'any'
+  return !searchText(f) && f.state === 'all' && f.date === 'any'
 }
 
-/** The filter kept in the page's address (?q=&state=&site=&date=); unknown values fall back to the defaults. */
+/** The filter kept in the page's address (?tag=&tag=&q=&state=&date=&sort=); unknown values fall back to the defaults. */
 export function filterFromParams(params) {
   const p = params instanceof URLSearchParams ? params : new URLSearchParams(params ?? '')
   const state = p.get('state') ?? 'all'
   const date = p.get('date') ?? 'any'
+  let f = { ...EMPTY_FILTER }
+  for (const t of p.getAll('tag')) f = addTag(f, t)
   return {
+    tags: f.tags,
     q: (p.get('q') ?? '').slice(0, 500),
     state: stateValues.has(state) ? state : 'all',
-    site: (p.get('site') ?? '').slice(0, 300),
     date: dateValues.has(date) ? date : 'any',
     sort: p.get('sort') === 'name' ? 'name' : 'newest',
   }
@@ -60,9 +85,9 @@ export function filterFromParams(params) {
 /** The address form of a filter: only what differs from the defaults, so an empty filter is ''. */
 export function filterToParams(f) {
   const p = new URLSearchParams()
+  for (const t of f.tags) p.append('tag', t)
   if (f.q.trim()) p.set('q', f.q)
   if (f.state !== 'all') p.set('state', f.state)
-  if (f.site) p.set('site', f.site)
   if (f.date !== 'any') p.set('date', f.date)
   if (f.sort === 'name') p.set('sort', 'name')
   return p.toString()
@@ -86,12 +111,12 @@ export function statesFor(state) {
   return state === 'all' ? [] : [state]
 }
 
-/** Query string for the App's view endpoints (q, state, site, since), plus extra parameters. */
+/** Query string for the App's view endpoints (q, state, since, sort), plus extra parameters. */
 export function viewQuery(f, extra = {}, now = new Date()) {
   const p = new URLSearchParams()
-  if (f.q.trim()) p.set('q', f.q.trim())
+  const q = searchText(f)
+  if (q) p.set('q', q)
   for (const s of statesFor(f.state)) p.append('state', s)
-  if (f.site) p.set('site', f.site)
   const since = sinceFor(f.date, now)
   if (since) p.set('since', since)
   if (f.sort === 'name') p.set('sort', 'name')
@@ -102,7 +127,7 @@ export function viewQuery(f, extra = {}, now = new Date()) {
 
 /** The filter as a bulk body's "filter" (same meaning as the view's parameters). */
 export function bulkFilter(f, now = new Date()) {
-  return { q: f.q.trim() || null, state: statesFor(f.state), site: f.site || null, since: sinceFor(f.date, now) }
+  return { q: searchText(f) || null, state: statesFor(f.state), site: null, since: sinceFor(f.date, now) }
 }
 
 /** Should the page refresh the rows it shows? Yes when the App's List Version moved since the page last read it. */

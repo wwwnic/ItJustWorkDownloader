@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { api, embedded, openInTab, reportUnreachable } from './api.js'
 import {
-  EMPTY_FILTER, appendPage, cleared, filterFromParams, filterToParams, isEmptyFilter, keepUnchanged, needsRefresh, rowsToShow,
+  EMPTY_FILTER, appendPage, cleared, filterFromParams, filterToParams, isEmptyFilter, keepUnchanged, needsRefresh, rowsToShow, searchText,
   viewQuery,
 } from './listQuery.js'
 import { NONE, clear, isSelected, keepShown, selectAll, selectRange, selectedCount, toggle } from './selection.js'
@@ -57,7 +57,6 @@ export default function DownloadList() {
   const [error, setError] = useState(null)
   const [loadingMore, setLoadingMore] = useState(false)
   const [settings, setSettings] = useState(null)
-  const [sites, setSites] = useState([])
   const [selection, setSelection] = useState(NONE)
 
   const filterRef = useRef(filter)
@@ -94,7 +93,6 @@ export default function DownloadList() {
         : 'The App rejected the token. Reload the page from the App (http://127.0.0.1:<port>/).')
   }, [])
 
-  const loadSites = useCallback(() => { api('/downloads/sites').then(setSites).catch(() => {}) }, [])
 
   /** First page of a (new) search: Running block, 50 rows, total. */
   const loadFirst = useCallback(async () => {
@@ -177,7 +175,6 @@ export default function DownloadList() {
         if (gen === generation.current) {
           if (needsRefresh(version.current, v.version)) {
             await refresh()
-            loadSites()
           } else {
             const old = viewRef.current
             show({ ...old, running: keepUnchanged(old.running, v.running) })
@@ -190,20 +187,21 @@ export default function DownloadList() {
     }
     clearTimeout(timer.current) // a refresh() from a row action may have raced this one
     if (alive.current) timer.current = setTimeout(poll, POLL_MS)
-  }, [failed, loadFirst, loadSites, refresh, show])
+  }, [failed, loadFirst, refresh, show])
 
   useEffect(() => {
     alive.current = true
-    loadSites()
     poll()
     return () => { alive.current = false; clearTimeout(timer.current) }
-  }, [poll, loadSites])
+  }, [poll])
 
   // A new search or filter: start over from the top.
   const changeFilter = useCallback((next) => {
+    const sameRows = viewQuery(next) === viewQuery(filterRef.current) // e.g. Enter on text already searched
     filterRef.current = next
     setFilter(next)
     saveFilter(next)
+    if (sameRows) return
     setSelection(clear())
     last.current = null
     window.scrollTo({ top: 0 })
@@ -231,7 +229,7 @@ export default function DownloadList() {
     setSelection((s) => (shift ? selectRange(s, id, ordered) : toggle(s, id)))
   }, [])
 
-  const onChanged = useCallback(() => { refresh(); loadSites() }, [refresh, loadSites])
+  const onChanged = useCallback(() => { refresh() }, [refresh])
   const filtered = !isEmptyFilter(filter)
   const allSelected = selection.all && selection.except.size === 0
 
@@ -242,7 +240,7 @@ export default function DownloadList() {
         {embedded && <button type="button" className="link open-tab" onClick={openInTab} title="The full page in a tab">Open in a tab ↗</button>}
       </header>
       <Settings onLoaded={setSettings} />
-      <SearchBar filter={filter} sites={sites} onChange={changeFilter} />
+      <SearchBar filter={filter} onChange={changeFilter} />
       {view && (
         <p className="count-line">
           {filtered ? `${total} match` : `${total} Download${total === 1 ? '' : 's'}`}
@@ -261,7 +259,7 @@ export default function DownloadList() {
       )}
       {view && rows.length === 0 && filtered && (
         <p className="empty">
-          Nothing matches{filter.q.trim() ? ` "${filter.q.trim()}"` : ' these filters'}.{' '}
+          Nothing matches{searchText(filter) ? ` "${searchText(filter)}"` : ' these filters'}.{' '}
           <button type="button" className="link" onClick={() => changeFilter(cleared(filter))}>Clear the search.</button>
         </p>
       )}
