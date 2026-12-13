@@ -45,7 +45,7 @@ fs.writeFileSync(`${APPDATA}/settings.json`, JSON.stringify({
 }));
 
 const site = spawn('node', [`${HERE}/server.mjs`, `${ROOT}/media`, String(RATE)], { stdio: 'inherit' });
-const app = spawn(APP, [`--SettingsPath=${APPDATA}/settings.json`], { cwd: path.dirname(APP), stdio: ['ignore', 'ignore', 'pipe'] });
+const app = spawn(APP, [`--SettingsPath=${APPDATA}/settings.json`, '--LoginStart=off'], { cwd: path.dirname(APP), stdio: ['ignore', 'ignore', 'pipe'] });
 app.stderr.on('data', (d) => process.stderr.write('[app] ' + d));
 let chromeProc;
 const children = [];

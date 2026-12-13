@@ -79,6 +79,9 @@ public sealed class AppFactory : WebApplicationFactory<Program>
         builder.UseSetting("ChromeHosts", ChromeHosts); // never the real Chrome profile / registry
         if (ChromeHostsDir is not null) builder.UseSetting("ChromeHostsDir", ChromeHostsDir);
         if (NativeHostPath is not null) builder.UseSetting("NativeHostPath", NativeHostPath);
+        builder.UseSetting("LoginStart", LoginStart); // never the real Run key / autostart folder
+        if (LoginStartDir is not null) builder.UseSetting("LoginStartDir", LoginStartDir);
+        if (LoginStartExe is not null) builder.UseSetting("LoginStartExe", LoginStartExe);
         builder.UseSetting("Tray", Tray); // never a real tray icon
         if (TrayYadPath is not null) builder.UseSetting("TrayYadPath", TrayYadPath);
         builder.ConfigureTestServices(s =>
@@ -93,6 +96,11 @@ public sealed class AppFactory : WebApplicationFactory<Program>
     public string ChromeHosts { get; set; } = "off";
     public string? ChromeHostsDir { get; set; }
     public string? NativeHostPath { get; set; }
+
+    /// <summary>"off" (default): no start at login. Set "on" together with <see cref="LoginStartDir"/>.</summary>
+    public string LoginStart { get; set; } = "off";
+    public string? LoginStartDir { get; set; }
+    public string? LoginStartExe { get; set; }
 
     /// <summary>"off" (default): no Tray Icon. "on" with <see cref="TrayYadPath"/>: a fake yad draws it.</summary>
     public string Tray { get; set; } = "off";

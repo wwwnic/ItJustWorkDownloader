@@ -26,7 +26,7 @@ for (const d of [APPDATA, DL, `${PROFILE}/Default`]) fs.mkdirSync(d, { recursive
 fs.writeFileSync(SETTINGS, JSON.stringify({ DownloadFolder: DL, Port: PORT, YtDlpPath: 'yt-dlp', FfmpegPath: 'ffmpeg' }));
 
 // The App and the Native Host Chrome starts find the same settings and profile through the environment.
-const env = { ...process.env, SettingsPath: SETTINGS, ChromeHostsDir: HOSTS, Tray: 'off' };
+const env = { ...process.env, SettingsPath: SETTINGS, ChromeHostsDir: HOSTS, Tray: 'off', LoginStart: 'off' };
 
 const appAnswers = async () => { try { return (await fetch(`http://127.0.0.1:${PORT}/api/health`, { signal: AbortSignal.timeout(1000) })).status > 0; } catch { return false; } };
 const appPids = () => { try { return execFileSync('pgrep', ['-f', `^${APP_EXE}( --StartedBy=[a-z]+)?$`]).toString().trim().split('\n').filter(Boolean); } catch { return []; } };

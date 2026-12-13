@@ -31,7 +31,7 @@ for (const d of [APPDATA, DL, `${ROOT}/bin`, `${ROOT}/hosts`]) fs.mkdirSync(d, {
 // No video in this check: stand-ins for yt-dlp and ffmpeg that only answer --version / -version.
 for (const tool of ['yt-dlp', 'ffmpeg']) fs.writeFileSync(`${ROOT}/bin/${tool}`, '#!/bin/sh\necho 2026.01.01\n', { mode: 0o755 });
 fs.writeFileSync(SETTINGS, JSON.stringify({ DownloadFolder: DL, Port: PORT, YtDlpPath: `${ROOT}/bin/yt-dlp`, FfmpegPath: `${ROOT}/bin/ffmpeg` }));
-const env = { ...process.env, SettingsPath: SETTINGS, ChromeHostsDir: `${ROOT}/hosts`, Tray: 'off', WebPageDir: WEB };
+const env = { ...process.env, SettingsPath: SETTINGS, ChromeHostsDir: `${ROOT}/hosts`, Tray: 'off', WebPageDir: WEB, LoginStart: 'off' };
 const token = () => JSON.parse(fs.readFileSync(SETTINGS, 'utf8')).Token;
 const appAnswers = async () => { try { return (await fetch(`${BASE}/api/health`, { signal: AbortSignal.timeout(1000) })).status > 0; } catch { return false; } };
 const api = (p, init = {}) => fetch(`${BASE}/api${p}`, { ...init, headers: { 'X-Token': token(), 'Content-Type': 'application/json', ...init.headers } });

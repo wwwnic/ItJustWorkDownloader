@@ -27,7 +27,7 @@ fs.mkdirSync(APPDATA, { recursive: true });
 fs.writeFileSync(`${APPDATA}/settings.json`, JSON.stringify({ DownloadFolder: DL, Port: PORT, YtDlpPath: 'yt-dlp', FfmpegPath: 'ffmpeg' }));
 
 const site = spawn('node', [`${HERE}/server.mjs`, `${ROOT}/media`], { stdio: 'inherit' });
-const app = spawn('/home/claude/app-out/DownloadManager.App', [`--SettingsPath=${APPDATA}/settings.json`], { cwd: '/home/claude/app-out', stdio: ['ignore', 'ignore', 'pipe'] });
+const app = spawn('/home/claude/app-out/DownloadManager.App', [`--SettingsPath=${APPDATA}/settings.json`, '--LoginStart=off'], { cwd: '/home/claude/app-out', stdio: ['ignore', 'ignore', 'pipe'] });
 app.stderr.on('data', (d) => process.stderr.write('[app] ' + d));
 let chromeProc;
 process.on('exit', () => { for (const p of [app, site, chromeProc]) try { p?.kill('SIGKILL'); } catch {} });

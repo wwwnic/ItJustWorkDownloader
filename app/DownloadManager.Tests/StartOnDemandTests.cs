@@ -281,6 +281,7 @@ public class StartOnDemandTests
         };
         psi.Environment["SettingsPath"] = settings;
         psi.Environment["ChromeHosts"] = "off"; // never the real Chrome profile / registry
+        psi.Environment["LoginStart"] = "off"; // never the real Run key / autostart folder
         var p = System.Diagnostics.Process.Start(psi)!;
         p.OutputDataReceived += (_, _) => { };
         p.ErrorDataReceived += (_, _) => { };

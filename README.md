@@ -34,9 +34,12 @@ winget install Gyan.FFmpeg
 
 Files go to `Downloads\DownloadManager` in your user folder.
 
-The Extension pairs with the App by itself, and once the App has run once, Chrome starts it when needed.
-Next time you only need **Start Download Manager.cmd**, or nothing at all. After a `git pull`, run the Build
+The Extension pairs with the App by itself. Once the App has run once, it starts with Windows (you can
+turn that off in the App's Settings), and Chrome starts it when needed if it isn't running. Next time you only need **Start Download Manager.cmd**, or nothing at all. After a `git pull`, run the Build
 script again and reload the Extension on `chrome://extensions`.
+
+Before you delete this folder for good, untick **Start with Windows** in the App's Settings, so
+Windows doesn't keep trying to start an App that isn't there.
 
 ## Try it on Linux
 
@@ -49,7 +52,8 @@ dotnet build app/DownloadManager.slnx -c Release
 ```
 
 Then do steps 3 to 5 above. Install `yad` if you want a tray icon; without it the App still runs, and
-`./"Stop Download Manager.sh"` stops it. Files go to `~/Downloads/DownloadManager`.
+`./"Stop Download Manager.sh"` stops it. Files go to `~/Downloads/DownloadManager`. It starts when you log in
+(an entry in `~/.config/autostart`), unless you turn that off in the App's Settings.
 
 ## If something goes wrong
 

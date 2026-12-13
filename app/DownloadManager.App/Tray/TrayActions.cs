@@ -72,11 +72,11 @@ public sealed class TrayActions(
 
     /// <summary>
     /// Show the one-time "its icon is in the notification area" message now? Only once ever, and not when
-    /// Chrome started the App (the person is busy in Chrome). Marks it shown.
+    /// Chrome started the App (the person is busy in Chrome) or at login (it stays quiet). Marks it shown.
     /// </summary>
     public bool TakeFirstRunHint(string? startedBy)
     {
-        if (settings.Current.TrayHintShown || StartedBy.IsChrome(startedBy)) return false;
+        if (settings.Current.TrayHintShown || StartedBy.IsChrome(startedBy) || StartedBy.IsLogin(startedBy)) return false;
         settings.Current.TrayHintShown = true;
         try { settings.Save(); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
