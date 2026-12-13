@@ -315,6 +315,20 @@ public class TrayAndPairingTests
     }
 
     [Fact]
+    public async Task Without_a_caller_id_from_Chrome_pairing_gives_nothing_and_reads_nothing()
+    {
+        var read = false;
+        var host = new NativeHost(5191, Path.Combine(TempDir(), NativeHost.StartErrorFileName),
+            _ => throw new InvalidOperationException("pair never checks the App"),
+            () => throw new InvalidOperationException("pair never starts the App"),
+            callerId: null, readPairing: () => { read = true; return new PairingInfo("tok", 5222, []); });
+        var reply = Reply(await host.HandleAsync(Pair));
+        Assert.Equal("failed", (string?)reply["status"]);
+        Assert.Null(reply["token"]);
+        Assert.False(read);
+    }
+
+    [Fact]
     public async Task Before_the_App_ever_ran_pairing_says_to_start_it_once()
     {
         var reply = Reply(await PairHost(ChromeRegistration.BuiltInExtensionIds[0], null).HandleAsync(Pair));
@@ -338,6 +352,7 @@ public class TrayAndPairingTests
 
     // ---- Linux tray (yad) ----
 
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")] // only the Linux tests call it
     static string FakeYad(string dir, string exitAfter)
     {
         var path = Path.Combine(dir, "yad");

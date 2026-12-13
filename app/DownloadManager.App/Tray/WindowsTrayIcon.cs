@@ -34,7 +34,10 @@ public sealed class WindowsTrayIcon(TrayActions actions, string? startedBy, ILog
     IntPtr hwnd, hicon;
     uint taskbarCreated;
     string tooltip = TrayMenu.Name;
-    bool menuOpen;
+    // The menu or a command (the Quit question) is open: clicks wait, so a second menu or question can't stack up.
+    bool busy;
+    // After a double click the shell sends one more left-button-up: it must not open the menu too.
+    bool swallowNextUp;
 
     /// <summary>The icon file next to the exe (copied there by the build), else the exe's own icon.</summary>
     public static string IconPath => Path.Combine(AppContext.BaseDirectory, "app.ico");
@@ -157,7 +160,7 @@ public sealed class WindowsTrayIcon(TrayActions actions, string? startedBy, ILog
                     return IntPtr.Zero;
                 case WM_TIMER when wParam == (IntPtr)ClickTimer:
                     KillTimer(h, ClickTimer);
-                    ShowMenu(); // a single left click (no second click came)
+                    if (!busy) ShowMenu(); // a single left click (no second click came)
                     return IntPtr.Zero;
                 case WM_CLOSE:
                     var data = Data(0);
@@ -178,19 +181,24 @@ public sealed class WindowsTrayIcon(TrayActions actions, string? startedBy, ILog
 
     void OnIconMessage(uint mouse)
     {
+        if (busy) return;
         switch (mouse)
         {
             case WM_LBUTTONUP:
+                // A double click comes as up, double-click, up: the last up is part of it.
+                if (swallowNextUp) { swallowNextUp = false; break; }
                 // Wait for a possible second click: a double click opens the list, a single one the menu.
                 SetTimer(hwnd, ClickTimer, GetDoubleClickTime(), IntPtr.Zero);
                 break;
             case WM_LBUTTONDBLCLK:
                 KillTimer(hwnd, ClickTimer);
+                swallowNextUp = true;
                 Run(TrayMenu.Default);
                 break;
             case WM_RBUTTONUP:
             case WM_CONTEXTMENU:
                 KillTimer(hwnd, ClickTimer);
+                swallowNextUp = false;
                 ShowMenu();
                 break;
         }
@@ -198,7 +206,7 @@ public sealed class WindowsTrayIcon(TrayActions actions, string? startedBy, ILog
 
     void ShowMenu()
     {
-        if (menuOpen) return;
+        if (busy) return;
         var menu = CreatePopupMenu();
         try
         {
@@ -210,9 +218,10 @@ public sealed class WindowsTrayIcon(TrayActions actions, string? startedBy, ILog
             SetMenuDefaultItem(menu, (uint)TrayMenu.Default, 0);
             GetCursorPos(out var at);
             SetForegroundWindow(hwnd); // else the menu doesn't close when clicking elsewhere
-            menuOpen = true;
-            var chosen = TrackPopupMenuEx(menu, TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY | TPM_BOTTOMALIGN, at.X, at.Y, hwnd, IntPtr.Zero);
-            menuOpen = false;
+            busy = true;
+            int chosen;
+            try { chosen = TrackPopupMenuEx(menu, TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY | TPM_BOTTOMALIGN, at.X, at.Y, hwnd, IntPtr.Zero); }
+            finally { busy = false; }
             PostMessageW(hwnd, WM_NULL, IntPtr.Zero, IntPtr.Zero);
             if (chosen > 0) Run((TrayCommand)chosen);
         }
@@ -222,7 +231,13 @@ public sealed class WindowsTrayIcon(TrayActions actions, string? startedBy, ILog
         }
     }
 
-    void Run(TrayCommand command) => actions.Run(command, question => WindowsUi.AskYesNo(question, hwnd));
+    void Run(TrayCommand command)
+    {
+        // The Quit question is a message box: its own message loop keeps delivering icon clicks meanwhile.
+        busy = true;
+        try { actions.Run(command, question => WindowsUi.AskYesNo(question, hwnd)); }
+        finally { busy = false; }
+    }
 
     public void Dispose()
     {

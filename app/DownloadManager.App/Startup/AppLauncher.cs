@@ -70,6 +70,9 @@ public static class AppLauncher
     // may have put the Native Host in. It shows its Tray Icon.
 
     const uint CREATE_BREAKAWAY_FROM_JOB = 0x01000000;
+    // A GUI program started without this shows the "working in background" cursor until it shows a window,
+    // which the App never does (only its Tray Icon).
+    const int STARTF_FORCEOFFFEEDBACK = 0x00000080;
     const int ERROR_ACCESS_DENIED = 5;
 
     static void StartWindows(string exe, string cwd)
@@ -82,7 +85,7 @@ public static class AppLauncher
 
     static bool TryCreateProcess(string exe, string cwd, uint flags, out int error)
     {
-        var si = new STARTUPINFO { cb = Marshal.SizeOf<STARTUPINFO>() };
+        var si = new STARTUPINFO { cb = Marshal.SizeOf<STARTUPINFO>(), dwFlags = STARTF_FORCEOFFFEEDBACK };
         var commandLine = new StringBuilder($"\"{exe}\" {StartedBy.ChromeArgument}");
         if (!CreateProcessW(exe, commandLine, IntPtr.Zero, IntPtr.Zero, false, flags, IntPtr.Zero, cwd, ref si, out var pi))
         {

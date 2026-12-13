@@ -136,12 +136,14 @@ public sealed class NativeHost(
     /// </summary>
     object Pair()
     {
+        // No caller id (not started by Chrome for an Extension): refused before the settings file is even read.
+        if (callerId is null) return new { status = "failed", message = NotAllowedText };
         PairingInfo? info;
         try { info = readPairing?.Invoke(); }
         catch (Exception) { info = null; }
         if (info is null || string.IsNullOrWhiteSpace(info.Token))
             return new { status = "failed", message = NotRunYetText };
-        if (callerId is null || !ChromeRegistration.AllowedIds(info.Extensions).Contains(callerId))
+        if (!ChromeRegistration.AllowedIds(info.Extensions).Contains(callerId))
             return new { status = "failed", message = NotAllowedText };
         return new { status = "paired", token = info.Token, port = info.Port };
     }

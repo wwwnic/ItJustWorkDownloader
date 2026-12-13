@@ -21,7 +21,9 @@ Real Chrome (Linux):
 
 Windows, by hand:
 - [ ] No console window: `.cmd` launcher, double-click on the exe, Build script, Chrome starting it
-- [ ] Tray Icon shows (100% and 150% scaling); left and right click show the menu; each menu item; double click opens the list
+- [ ] Tray Icon shows (100% and 150% scaling); left and right click show the menu; each menu item; double click opens the list once and no menu pops up after it
+- [ ] While the Quit question is open, clicking the icon opens no second menu or question
+- [ ] Chrome starting the App shows no busy (spinning) cursor for seconds
 - [ ] Tooltip changes while downloading
 - [ ] Quit while downloading asks; Downloads Paused after a restart
 - [ ] Explorer restarted from Task Manager → icon back
@@ -30,5 +32,5 @@ Windows, by hand:
 - [ ] yt-dlp path broken → message box when started by hand; reason in the popup when Chrome starts it
 - [ ] `%APPDATA%\DownloadManager\logs\app.log` written; `dotnet run` in a terminal shows log lines
 - [ ] Build script stops the App without killing it (no "stopping it" fallback line)
-- [ ] Chrome talks to the GUI exe as Native Host (start, pair)
+- [ ] Chrome talks to the GUI exe as Native Host (start, pair). Check this first: it's the one change that could stop the Extension starting the App on Windows. If it fails, the fix is a small console exe just for the Native Host.
 - [ ] Old Extension removed, Load unpacked again → pairs with no typing
