@@ -13,6 +13,7 @@ import { openListView } from './panel.js';
 import { shouldCapture, fileBody, captureOutcome, capturedMessage, notePost, wasPosted, cookieHeader, CAPTURE_DEFAULT } from './capture.js';
 import { duplicateText } from './picker.js';
 import { startApp, oneAtATime, offlineText, recentlyFailed, startFailed, downloadStartText } from './launch.js';
+import { autoPair, makeEnsureApp, newPort } from './pairing.js';
 import {
   entryKey, isPagePlayerUrl, toPrepare, keptFor, isFresh, pickNext, pruneKept, readyCount, PREPARE_DELAY_MS, PREPARE_DEFAULT,
 } from './prepare.js';
@@ -103,24 +104,40 @@ async function refreshHealth() {
 }
 
 /**
- * The Extension needs the App now (popup, a download to take over, the download list): if it isn't answering,
- * Chrome starts it (Native Host), then Health is checked again. One start at a time; never for an Extension
- * that isn't paired. Not used by the health alarm or Prepared Formats: a page with a video doesn't start it.
- * @returns {Promise<{health: string, start?: {kind: string, message?: string}}>}
+ * The Extension needs the App now (popup, a download to take over, the download list): if it isn't paired, it
+ * pairs through the Native Host; if the App isn't answering, Chrome starts it (Native Host); Health is checked
+ * after each. One at a time. Not used by the health alarm or Prepared Formats: a page with a video doesn't
+ * start the App or pair.
+ * @returns {Promise<{health: string, pair?: {kind: string, message?: string}, start?: {kind: string, message?: string}}>}
  */
 /** When the last start ran and failed (0: it didn't); Chrome downloads don't try again for a minute after one. */
 let failedStartAt = 0;
 const START_FAILED_NOTIFICATION = 'start-failed';
 
-const ensureApp = oneAtATime(async () => {
-  const health = await refreshHealth();
-  if (health !== 'offline') return { health };
-  const start = await startApp();
-  if (startFailed(start)) console.warn('could not start the App:', start.message);
-  // Only a start that ran and failed waits or launches an App each time; "not set up" answers at once.
-  failedStartAt = start.kind === 'failed' ? Date.now() : 0;
-  return { health: await refreshHealth(), start };
+/** Stores the port a Native Host reply gave, when it differs from the one in use. */
+async function adoptPort(port) {
+  const { port: current } = await getSettings();
+  const changed = newPort(port, current);
+  if (changed !== null) await chrome.storage.local.set({ port: changed });
+}
+
+const ensureSteps = makeEnsureApp({
+  refreshHealth,
+  pair: async () => {
+    const out = await autoPair();
+    if (out.kind !== 'paired') console.warn('could not pair with the App:', out.message);
+    return out;
+  },
+  start: async () => {
+    const start = await startApp();
+    if (startFailed(start)) console.warn('could not start the App:', start.message);
+    // Only a start that ran and failed waits or launches an App each time; "not set up" answers at once.
+    failedStartAt = start.kind === 'failed' ? Date.now() : 0;
+    if (start.port !== undefined) await adoptPort(start.port);
+    return start;
+  },
 });
+const ensureApp = oneAtATime(ensureSteps);
 
 /** A Chrome download the App would take: the App's Health now, starting it unless a start just failed. */
 async function healthForDownload() {
@@ -163,13 +180,21 @@ async function seedTabs() {
   await paintAll();
 }
 
+/** Installed or Chrome started without a token: pair now (the App doesn't have to be running). */
+async function pairIfNoToken() {
+  const { token } = await getSettings();
+  if (token) return;
+  const out = await autoPair();
+  if (out.kind !== 'paired') console.info('not paired yet:', out.message);
+}
+
 chrome.runtime.onInstalled.addListener(() => {
   ensureAlarm();
-  seedTabs();
+  pairIfNoToken().catch((e) => console.warn('pairing failed', e)).finally(seedTabs);
 });
 chrome.runtime.onStartup.addListener(() => {
   ensureAlarm();
-  seedTabs();
+  pairIfNoToken().catch((e) => console.warn('pairing failed', e)).finally(seedTabs);
 });
 
 // ---- navigation: a new page resets the tab's Detected Videos ----
@@ -460,10 +485,10 @@ chrome.downloads.onDeterminingFilename.addListener((item, suggest) => {
     const posted = wasPosted(posts, item.url, Date.now());
     const ctx = { enabled: captureEnabled, extensionId: chrome.runtime.id, posted };
     let health = known;
-    // A download the App would take: check the App now (the last check may be 30 s old) and, if it isn't
-    // answering, start it first (Chrome keeps downloading meanwhile).
+    // A download the App would take: check the App now (the last check may be 30 s old), pair if needed and,
+    // if it isn't answering, start it first (Chrome keeps downloading meanwhile).
     let waited = false;
-    if (health !== 'unpaired' && health !== 'bad-token' && shouldCapture(item, { ...ctx, health: 'paired' })) {
+    if (shouldCapture(item, { ...ctx, health: 'paired' })) {
       health = await healthForDownload();
       waited = true;
     }

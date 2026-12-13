@@ -7,6 +7,11 @@ let token = document.querySelector('meta[name="dm-token"]')?.content ?? ''
 /** In the Extension's side panel: the page sits in a frame and the App served it without the token. */
 export const embedded = token === '' && window.parent !== window
 
+/** The pairing token this page uses (the App put it in the page). Shown on the Settings section for pairing by hand. */
+export function pairingToken() {
+  return token
+}
+
 /** Resolves once the token is known: at once in a tab; in the side panel, when the panel sends it. */
 export function tokenReady() {
   if (!embedded) return Promise.resolve()

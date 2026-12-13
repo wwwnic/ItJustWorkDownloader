@@ -28,7 +28,7 @@ export function badgeFor(health, count, ready = 0) {
 /** Human text for popup and settings page. */
 export const HEALTH_TEXT = {
   paired: 'Paired with the App.',
-  'bad-token': 'The App rejected the token. Paste the token shown by the App in Settings.',
-  unpaired: 'Not paired yet. Paste the token shown by the App in Settings.',
+  'bad-token': 'The App rejected the token. Open Settings to pair again.',
+  unpaired: 'Not paired yet. Start the App once, or paste its token in Settings.',
   offline: 'App offline. Start the App, then try again.',
 };

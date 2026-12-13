@@ -8,6 +8,8 @@
     label { display: block; margin: 12px 0 4px; }
     input { width: 100%; padding: 6px; box-sizing: border-box; }
     button { margin-top: 16px; padding: 6px 16px; }
+    details { margin-top: 16px; }
+    summary { cursor: pointer; }
     #pairing { margin-top: 16px; padding: 8px; border-radius: 4px; background: #f1f3f4; }
     #pairing.paired { background: #e6f4ea; color: #137333; }
     #pairing.bad { background: #fce8e6; color: #a50e0e; }
@@ -18,14 +20,20 @@
 </head>
 <body>
   <h1>Download Manager</h1>
-  <form id="form">
-    <label for="token">Token (shown by the App)</label>
-    <input id="token" type="password" autocomplete="off" />
-    <label for="port">App port</label>
-    <input id="port" type="number" min="1" max="65535" />
-    <button type="submit">Save</button>
-  </form>
   <p id="pairing">Checking…</p>
+  <button id="pair" type="button">Pair with the App</button>
+  <p id="pair-note" class="note"></p>
+  <details id="by-hand">
+    <summary>Pair by hand</summary>
+    <p class="note">Copy the token from the App's page: open the download list, then Settings, then Pairing token.</p>
+    <form id="form">
+      <label for="token">Token</label>
+      <input id="token" type="password" autocomplete="off" />
+      <label for="port">App port</label>
+      <input id="port" type="number" min="1" max="65535" />
+      <button type="submit">Save</button>
+    </form>
+  </details>
   <label class="switch"><input id="prepare" type="checkbox" /> Prepare video info in advance</label>
   <p class="note">As soon as a video is found on the tab you're looking at, the App is asked for its qualities, so they show at once when you open the popup.</p>
   <p><a href="#" id="open-list">Open download list</a> <span id="open-list-note" class="note"></span></p>

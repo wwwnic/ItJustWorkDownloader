@@ -7,6 +7,7 @@ import { CAPTURE_DEFAULT, cookieHeader } from './capture.js';
 import { playerHeaders } from './player.js';
 import { entryKey, isFresh, preparedText } from './prepare.js';
 import { offlineText, STARTING_TEXT } from './launch.js';
+import { PAIRING_TEXT } from './pairing.js';
 
 const KIND_TEXT = { page: 'page', mp4: 'mp4', webm: 'webm', hls: 'hls', dash: 'dash', video: 'video' };
 
@@ -172,7 +173,7 @@ async function play(download, seq) {
   else showMessage(out.message, 'note error');
 }
 
-function renderStatus(health, start) {
+function renderStatus(health, start, pair) {
   const node = document.getElementById('status');
   if (health === 'paired') {
     node.className = 'status'; // .starting sets display: flex, which would keep it showing
@@ -181,14 +182,16 @@ function renderStatus(health, start) {
   }
   node.hidden = false;
   node.className = health === 'offline' ? 'status offline' : 'status';
-  node.textContent = health === 'offline' ? offlineText(start, HEALTH_TEXT.offline) : HEALTH_TEXT[health];
+  // A pair that was tried and didn't work says why (e.g. the App never ran); else the usual Health text.
+  const pairText = pair && pair.kind !== 'paired' ? pair.message : null;
+  node.textContent = health === 'offline' ? offlineText(start, HEALTH_TEXT.offline) : pairText ?? HEALTH_TEXT[health];
 }
 
-function renderStarting() {
+function renderStarting(text = STARTING_TEXT) {
   const node = document.getElementById('status');
   node.hidden = false;
   node.className = 'status starting';
-  node.replaceChildren(el('span', { className: 'spinner' }), STARTING_TEXT);
+  node.replaceChildren(el('span', { className: 'spinner' }), text);
 }
 
 /** Starts the App through the worker if it isn't answering. Resolves with { health, start?, videos }. */
@@ -286,10 +289,10 @@ prepared = prepared[tabId] ?? {};
 const opened = await chrome.runtime.sendMessage({ type: 'popup-opened', tabId });
 renderStatus(opened.health);
 renderVideos(opened.videos);
-if (opened.health === 'offline') {
-  // Start on demand: Chrome starts the App; the list shows what the tab found meanwhile.
-  renderStarting();
-  const { health, start, videos } = await startApp();
-  renderStatus(health, start);
+if (opened.health !== 'paired') {
+  // Pair and start on demand: Chrome pairs and starts the App; the list shows what the tab found meanwhile.
+  renderStarting(opened.health === 'offline' ? STARTING_TEXT : PAIRING_TEXT);
+  const { health, start, pair, videos } = await startApp();
+  renderStatus(health, start, pair);
   renderVideos(videos ?? opened.videos);
 }

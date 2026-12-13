@@ -2,7 +2,7 @@
 // Saved by the App in its settings file; running Downloads use new numbers at once.
 
 import { useEffect, useState } from 'react'
-import { api } from './api.js'
+import { api, embedded, pairingToken } from './api.js'
 
 export default function Settings({ onLoaded }) {
   const [open, setOpen] = useState(false)
@@ -64,6 +64,7 @@ export default function Settings({ onLoaded }) {
             <input type="text" value={draft.vlcPath} placeholder="Found automatically" onChange={(e) => setDraft({ ...draft, vlcPath: e.target.value })} />
             <small>Leave empty to look in the usual places, or give the full path to vlc.exe.</small>
           </label>
+          {!embedded && <PairingToken />}
           <div>
             <button type="submit" disabled={busy || !changed}>Save</button>
             {message && <span className="saved">{message}</span>}
@@ -71,5 +72,38 @@ export default function Settings({ onLoaded }) {
         </form>
       )}
     </section>
+  )
+}
+
+/**
+ * The token, for pairing the Extension by hand (it normally pairs itself). Hidden until asked; Copy puts it on
+ * the clipboard. Only on the page in a tab: the side panel never shows it.
+ */
+function PairingToken() {
+  const [shown, setShown] = useState(false)
+  const [note, setNote] = useState(null)
+  const token = pairingToken()
+  if (!token) return null
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(token)
+      setNote('Copied.')
+    } catch {
+      setShown(true)
+      setNote('Could not copy: select it and copy it yourself.')
+    }
+  }
+
+  return (
+    <div className="token-field">
+      <span>Pairing token</span>
+      <span className="token-row">
+        <input type="text" readOnly value={shown ? token : '•'.repeat(16)} aria-label="Pairing token" onFocus={(e) => shown && e.target.select()} />
+        <button type="button" onClick={() => setShown(!shown)}>{shown ? 'Hide' : 'Show'}</button>
+        <button type="button" onClick={copy}>Copy</button>
+      </span>
+      <small>{note ?? 'The Extension pairs itself. If it asks for a token, paste this one in its settings.'}</small>
+    </div>
   )
 }

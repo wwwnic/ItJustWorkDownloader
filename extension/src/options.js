@@ -4,24 +4,47 @@ import { openList, OFFLINE_TEXT } from './applist.js';
 import { PREPARE_DEFAULT } from './prepare.js';
 import { offlineText } from './launch.js';
 import { openListView } from './panel.js';
+import { autoPair, PAIRING_TEXT } from './pairing.js';
 
 const tokenEl = document.getElementById('token');
 const portEl = document.getElementById('port');
 const pairingEl = document.getElementById('pairing');
 
+const pairNote = document.getElementById('pair-note');
+
 async function showPairing() {
   pairingEl.className = '';
   pairingEl.textContent = 'Checking…';
-  const health = await checkHealth();
+  const [health, { pairedBy }] = await Promise.all([checkHealth(), chrome.storage.local.get('pairedBy')]);
   pairingEl.className = health === 'paired' ? 'paired' : health === 'offline' ? '' : 'bad';
-  pairingEl.textContent = HEALTH_TEXT[health];
+  pairingEl.textContent = health === 'paired' && pairedBy === 'auto' ? 'Paired with the App (automatically).' : HEALTH_TEXT[health];
 }
+
+// "Pair with the App": the App's token and port through Chrome (the App doesn't have to be running).
+const pairButton = document.getElementById('pair');
+pairButton.addEventListener('click', async () => {
+  pairButton.disabled = true;
+  pairNote.textContent = PAIRING_TEXT;
+  try {
+    const out = await autoPair();
+    pairNote.textContent = out.kind === 'paired' ? '' : out.message;
+    if (out.kind === 'paired') {
+      const { token, port } = await getSettings();
+      tokenEl.value = token;
+      portEl.value = port;
+    }
+    await showPairing();
+  } finally {
+    pairButton.disabled = false;
+  }
+});
 
 document.getElementById('form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const port = Number(portEl.value) || DEFAULT_PORT;
   portEl.value = port;
-  await chrome.storage.local.set({ token: tokenEl.value.trim(), port });
+  await chrome.storage.local.set({ token: tokenEl.value.trim(), port, pairedBy: 'manual' });
+  pairNote.textContent = '';
   await showPairing();
 });
 

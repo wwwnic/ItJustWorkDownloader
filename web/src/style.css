@@ -35,6 +35,9 @@ td.progress { white-space: nowrap; }
 .settings label { display: grid; gap: .2rem; font-weight: 600; font-size: .9rem; }
 .settings small { font-weight: normal; color: #6b7280; }
 .settings select { width: 5rem; }
+.settings .token-field { display: grid; gap: .2rem; font-weight: 600; font-size: .9rem; }
+.settings .token-row { display: flex; gap: .4rem; }
+.settings .token-row input { flex: 1; font-family: monospace; }
 .settings .saved { margin-left: .6rem; color: #15803d; font-size: .9em; }
 button.link { background: none; border: none; padding: 0; cursor: pointer; font-size: 1rem; color: #1d4ed8; }
 .connections select { font-size: .85em; }

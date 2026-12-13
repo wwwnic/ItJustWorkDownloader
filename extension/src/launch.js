@@ -51,7 +51,9 @@ export async function startApp({ chromeApi = chrome, timeoutMs = START_TIMEOUT_M
   });
   try {
     const reply = await Promise.race([chromeApi.runtime.sendNativeMessage(HOST_NAME, { type: 'start' }), timeout]);
-    return startOutcome({ reply });
+    const out = startOutcome({ reply });
+    // The App's port from its settings file: the Extension adopts it when it differs (port changed in the App).
+    return Number.isInteger(reply?.port) ? { ...out, port: reply.port } : out;
   } catch (error) {
     return startOutcome({ error });
   } finally {
