@@ -6,16 +6,16 @@ Spec: `.scratch/download-list-search/spec.md` (part 1)
 
 **Blocked by:** none
 
-**Status:** ready-for-agent
+**Status:** done (details that changed while building: see the spec, "What changed while building")
 
-- [ ] `SearchText.Normalize` (lower case, accents off, `œ`/`æ`/`ß`, non letters and digits → space, spaces collapsed) and `SearchText.Of(download)` (title + file name + site)
-- [ ] `site` from page URL, else media URL, else referrer; lower case, no leading `www.`
-- [ ] Columns added one at a time if missing; rows with `search_text IS NULL` filled at startup; rebuilt on every Insert and Update
-- [ ] Indexes: `(created_at DESC, id DESC)`, `(state, waiting_order)`, `(site)`, `(output_stem COLLATE NOCASE)`
-- [ ] `ListFilter(Query, States, Site, Since)`; word rule: every word (max 10) `LIKE '%word%'` on `search_text`
-- [ ] `Running(filter)`, `Page(filter, after, limit)` (keyset on `created_at, id`, limit + 1), `Through(filter, cursor)`, `Count(filter)`, `Sites()`, `CountByState()`
-- [ ] List Version in memory: raised by Insert, Delete, and an Update that changes state, title, file path or format label; not by progress saves
-- [ ] `TrayActions.Counts` → `CountByState()`; `StemTaken`, `FilePathTaken`, `FilesOf` → SQL on `output_stem` instead of `All()`
-- [ ] Tests (`DownloadListSearchTests`): normalising, search rule, upgrade of an old database, filters, paging with a Download added between pages, version rules, sites
-- [ ] Speed test: 10,000 seeded rows, each query under 50 ms (median of 5 after a warm-up)
-- [ ] Existing tests still pass
+- [x] `SearchText.Normalize` (lower case, accents off, `œ`/`æ`/`ß`, non letters and digits → space, spaces collapsed) and `SearchText.Of(download)` (title + file name + site)
+- [x] `site` from page URL, else media URL, else referrer; lower case, no leading `www.`
+- [x] Columns added one at a time if missing; rows with `search_text IS NULL` filled at startup; rebuilt on every Insert and Update
+- [x] Indexes: `(created_at DESC, id DESC)`, `(state, waiting_order)`, `(site)`, `(output_stem COLLATE NOCASE)`
+- [x] `ListFilter(Query, States, Site, Since)`; word rule: every word (max 10) `LIKE '%word%'` on `search_text`
+- [x] `Running(filter)`, `Page(filter, after, limit)` (keyset on `created_at, id`, limit + 1), `Through(filter, cursor)`, `Count(filter)`, `Sites()`, `CountByState()`
+- [x] List Version in memory: raised by Insert, Delete, and an Update that changes state, title, file path or format label; not by progress saves
+- [x] `TrayActions.Counts` → `CountByState()`; `StemTaken`, `FilePathTaken`, `FilesOf` → SQL on `output_stem` instead of `All()`
+- [x] Tests (`DownloadListSearchTests`): normalising, search rule, upgrade of an old database, filters, paging with a Download added between pages, version rules, sites
+- [x] Speed test: 10,000 seeded rows, each query under 50 ms (median of 5 after a warm-up)
+- [x] Existing tests still pass

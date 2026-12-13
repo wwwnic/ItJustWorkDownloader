@@ -269,9 +269,9 @@ public sealed class DownloadScheduler(
     }
 
     /// <summary>The rows a page already shows, from the top through a cursor (at most <paramref name="max"/>).</summary>
-    public ListPage Through(ListFilter filter, ListCursor through, int max)
+    public ListPage Through(ListFilter filter, ListCursor through, int max, ListCursor? after = null)
     {
-        var page = store.Through(filter, through, max);
+        var page = store.Through(filter, through, max, after);
         return page with { Items = page.Items.Select(Live).ToList() };
     }
 

@@ -19,7 +19,7 @@ public static class ListEndpoints
 {
     public const int DefaultLimit = 50;
     public const int MaxLimit = 200;
-    /// <summary>Most rows one refresh (<c>through</c>) answers; beyond that the page starts over from the top.</summary>
+    /// <summary>Most rows one refresh (<c>through</c>) answers; beyond that, <c>rest</c> says where the next part starts.</summary>
     public const int MaxThrough = 2000;
     public const int MaxIds = 10_000;
     /// <summary>Open folder on a Selection opens this many folders without asking first.</summary>
@@ -31,21 +31,37 @@ public static class ListEndpoints
     {
         // View: { version, running, items, next, last, total }. First page (no after) and refresh (through) carry
         // running and total; a next page only items, next and last. last: cursor of the last item (for a later refresh).
+        // A refresh answers at most MaxThrough rows; rest then says where its next part starts (through + after=rest).
+        // sort: newest (default) or name; cursors belong to one order.
         app.MapGet("/api/downloads/view", (HttpRequest request, DownloadScheduler scheduler, DownloadStore store) =>
         {
             if (Filter(request.Query["q"], request.Query["state"], request.Query["site"], request.Query["since"]) is not { } filter)
                 return BadFilter();
             var q = request.Query;
+            switch ((string?)q["sort"])
+            {
+                case null or "" or "newest": break;
+                case "name": filter = filter with { ByName = true }; break;
+                default: return Bad("sort must be newest or name");
+            }
+            bool Fits(ListCursor? c) => c is null || c.ByName == filter.ByName; // a cursor from the other order: start over
             if (q.ContainsKey("through"))
             {
-                if (!ListCursor.TryDecode(q["through"], out var through))
+                if (!ListCursor.TryDecode(q["through"], out var through) || !Fits(through))
                     return Bad("through is not a cursor from this list");
+                ListCursor? from = null;
+                if (q.ContainsKey("after") && (!ListCursor.TryDecode(q["after"], out from) || !Fits(from)))
+                    return Bad("after is not a cursor from this list");
                 var version = scheduler.ListVersion; // read first: a change during the reads shows on the next poll
-                var page = scheduler.Through(filter, through!, MaxThrough);
+                var page = scheduler.Through(filter, through!, MaxThrough, from);
+                // rest: the cap stopped this part before `through`; the page asks again with after=rest.
+                var rest = page.Items.Count == MaxThrough && page.Last != through ? Last(page) : null;
+                if (from is not null)
+                    return Results.Ok(new { version, items = page.Items, next = page.Next?.Encode(), last = Last(page), rest });
                 return Results.Ok(new
                 {
                     version, running = scheduler.Running(filter), items = page.Items, next = page.Next?.Encode(), last = Last(page),
-                    total = store.Count(filter),
+                    rest, total = store.Count(filter),
                 });
             }
             var limit = DefaultLimit;
@@ -53,7 +69,7 @@ public static class ListEndpoints
                                           || limit < 1 || limit > MaxLimit))
                 return Bad($"limit must be 1 to {MaxLimit}");
             ListCursor? after = null;
-            if (q.ContainsKey("after") && !ListCursor.TryDecode(q["after"], out after))
+            if (q.ContainsKey("after") && (!ListCursor.TryDecode(q["after"], out after) || !Fits(after)))
                 return Bad("after is not a cursor from this list");
             if (after is not null)
             {
@@ -203,7 +219,7 @@ public static class ListEndpoints
         return new ListFilter(string.IsNullOrWhiteSpace(q) ? null : q, parsed, string.IsNullOrWhiteSpace(site) ? null : site, from);
     }
 
-    static string? Last(ListPage page) => page.Items.Count > 0 ? DownloadStore.CursorOf(page.Items[^1]).Encode() : null;
+    static string? Last(ListPage page) => page.Last?.Encode();
 
     static IResult BadFilter() =>
         Bad("bad filter: state must be Downloading, Waiting, Paused, Done or Failed, since an ISO date and time");

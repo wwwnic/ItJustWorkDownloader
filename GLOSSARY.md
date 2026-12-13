@@ -110,6 +110,18 @@ _Avoid_: Error, broken
 Every Download the App knows about, past and present.
 _Avoid_: Queue, history
 
+**Search**:
+Words typed above the Download List. A Download matches when its title, file name or site contains every word, ignoring case and accents ("great show s01" finds a whole season).
+_Avoid_: Filter (the State, Site and Date choices next to it are the quick filters)
+
+**Running block**:
+The Downloading and Waiting Downloads, always shown on top of the Download List and never paged. When one stops (Paused, Done, Failed) it moves to its place in the list.
+_Avoid_: Queue, active list
+
+**Selection**:
+The Downloads ticked in the Download List, or "all results" of the current Search and filters (minus the ones unticked), for Pause, Resume, Retry, Open folder or Delete in one go.
+_Avoid_: Batch, multi-select
+
 **Side Panel**:
 Chrome's panel beside the page, where the Extension shows the App's web page (the Download List). "Open download list" opens it; the full page in a tab is one click away.
 _Avoid_: Drawer, sidebar (Firefox's name for the same thing)

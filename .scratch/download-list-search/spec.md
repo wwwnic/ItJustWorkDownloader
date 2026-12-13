@@ -1,6 +1,6 @@
 # Spec: find any Download fast, even with thousands in the list
 
-Status: needs-info (spec for Nicolas to read; open questions in the last section)
+Status: ready-for-human (built on branch download-list-search; Nicolas tests on Windows)
 
 ## Problem Statement
 
@@ -77,7 +77,7 @@ All under `/api` with the token, as today. Filter parameters, the same on every 
 ### 3. The page: search, filters, scrolling
 
 - **Layout** (wide): under the title, one bar: search box (grows, placeholder "Search title, file name or site"), then State chips (All, Running, Paused, Done, Failed; one at a time), Site select ("All sites", then each site with its count), Date select. A line under the bar: "128 Downloads" or, when searching or filtering, "30 match · Clear" (Clear empties the search and resets the filters).
-- **Narrow** (the Side Panel, ≤ 640 px): the search box takes the full width; under it the State chips in one row that scrolls sideways, then Site and Date side by side. Rows stay cards as today.
+- **Narrow** (the Side Panel, ≤ 960 px since building; was 640 px): the search box takes the full width; under it the State chips in one row that scrolls sideways, then Site and Date side by side. Rows stay cards as today.
 - **Typing**: the search runs 250 ms after the last key (no button, no Enter needed); Escape clears it. `/` focuses the box when focus isn't in a field.
 - **Kept on reload**: in a tab, search and filters live in the page's address (`?q=show+s01&state=Done`, `history.replaceState`), so a reload or a bookmark keeps them. In the Side Panel's frame, in `sessionStorage`, so they survive the panel's reloads until Chrome closes.
 - **Order on screen**: the running block (Downloading, then Waiting in start order) on top, then the rest newest first. When the State filter excludes running states, no running block.
@@ -133,7 +133,22 @@ Through the App's public seams, as before: the in-process test host (`AppFactory
 - **Saved searches** or a "series" grouping in the list.
 - **Play a selection in VLC** as a playlist. See question 1.
 
-## Questions for Nicolas
+## Answers from Nicolas (2026-12-13)
+
+He kept all three picks: 1. Open folder once per distinct folder (VLC playlist later). 2. A Newest / Name switch next to the filters. 3. Paused Downloads stay in the list, not in the Running block.
+
+## What changed while building
+
+- **Order switch** ("Newest first" / "Name A to Z", `sort=newest|name`): by name sorts on the search text (title first, then file name), so case and accents don't count. Cursors carry their order (`n:` + search text for name); a cursor from the other order → 400 and the page starts over. Index `(search_text, id)`. Clear keeps the order.
+- **`last`** in every view answer: the cursor of the last row, used by the page for its refresh (`through`).
+- **Long refresh in parts**: a refresh answers at most 2,000 rows and then `rest`; the page asks again with `after=rest` until done, so rows far down never drop out (found by the 5,000-row check: the list was cut at 2,000 and the view jumped).
+- **Fixed table columns** (`table-layout: fixed`): a running row's speed or buttons used to widen columns for all rows, so thousands of rows moved and the layout took ~300 ms. Rows on screen are also kept in place by the page itself when rows come or go above them. Cards from 960 px down (titles had no room below that).
+- **Paged reads use `+state`** so SQLite walks the list-order index instead of sorting every match (first page 17 ms → 0.6 ms with 10,000 rows).
+- **List Version** moves on state, title, file path or connections (not on the format label, which never changes after creation).
+- The "counting fake" for file checks was dropped: the test checks a view returns only `limit` rows, and only returned rows are decorated.
+- Action counts in the selection bar show for ticked rows; with "all results" the buttons show without a count. Open folder on more than 5 folders answers 409 `confirm` and the page asks first.
+
+## Questions for Nicolas (answered above)
 
 1. **"Open" for many selected Downloads**: my pick is Open folder, once per distinct folder, so a series in one folder opens one window. The other choice is Play: send the selected videos to VLC as one playlist, in list order. Both can come later; which one first?
 2. **Order within a search**: my pick is to add a small "Newest / Name" switch next to the filters, so a series can be read in episode order. Otherwise results stay newest first like the rest of the list.

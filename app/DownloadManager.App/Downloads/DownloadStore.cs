@@ -67,6 +67,7 @@ public sealed class DownloadStore
             CREATE INDEX IF NOT EXISTS downloads_stem ON downloads (output_stem COLLATE NOCASE);
             """);
         FillSearchText();
+        Execute("CREATE INDEX IF NOT EXISTS downloads_name ON downloads (search_text, id);");
         // Download History: one entry per Download ever created, kept when the row is deleted.
         Execute("""
             CREATE TABLE IF NOT EXISTS history (
@@ -211,45 +212,67 @@ public sealed class DownloadStore
     }
 
     /// <summary>
-    /// One page of the rest (Paused, Done, Failed) matching <paramref name="filter"/>, newest first, after
-    /// <paramref name="after"/> (keyset: as fast at the end as at the start, and stable when rows are added).
+    /// One page of the rest (Paused, Done, Failed) matching <paramref name="filter"/> in its order (newest first, or by
+    /// name), after <paramref name="after"/> (keyset: as fast at the end as at the start, and stable when rows are added).
     /// </summary>
     public ListPage Page(ListFilter filter, ListCursor? after, int limit)
     {
         var states = filter.StatesAmong(ListFilter.ListedStates);
         if (states.Count == 0) return new ListPage([], null);
         var (where, args) = Where(filter, states, inListOrder: true);
-        if (after is not null)
-        {
-            where += " AND (created_at < $afterAt OR (created_at = $afterAt AND id < $afterId))";
-            args.Add(("$afterAt", after.Stamp));
-            args.Add(("$afterId", after.Id));
-        }
+        var order = Order.Of(filter);
+        if (after is not null) where += " AND " + order.After(after, args);
         args.Add(("$limit", limit + 1));
-        var rows = Query($"WHERE {where} ORDER BY created_at DESC, id DESC LIMIT $limit", [.. args]);
-        if (rows.Count <= limit) return new ListPage(rows, null);
+        var rows = Query($"WHERE {where} ORDER BY {order.By} LIMIT $limit", [.. args]);
+        if (rows.Count <= limit) return new ListPage(rows, null, rows.Count > 0 ? CursorOf(rows[^1], filter) : null);
         rows.RemoveAt(limit);
-        return new ListPage(rows, CursorOf(rows[^1]));
+        var last = CursorOf(rows[^1], filter);
+        return new ListPage(rows, last, last);
     }
 
     /// <summary>
-    /// The rows a page already shows: the same order as <see cref="Page"/>, from the top through <paramref name="through"/>
-    /// (at most <paramref name="max"/>; Next is set when more follow).
+    /// The rows a page already shows: the same order as <see cref="Page"/>, from the top (or after <paramref name="after"/>,
+    /// for the next part of a long refresh) through <paramref name="through"/>, at most <paramref name="max"/>; Next is set
+    /// when more follow.
     /// </summary>
-    public ListPage Through(ListFilter filter, ListCursor through, int max)
+    public ListPage Through(ListFilter filter, ListCursor through, int max, ListCursor? after = null)
     {
         var states = filter.StatesAmong(ListFilter.ListedStates);
         if (states.Count == 0) return new ListPage([], null);
         var (where, args) = Where(filter, states, inListOrder: true);
-        args.Add(("$throughAt", through.Stamp));
-        args.Add(("$throughId", through.Id));
+        var order = Order.Of(filter);
+        if (after is not null) where += " AND " + order.After(after, args);
+        where += " AND " + order.UpTo(through, args);
         args.Add(("$limit", max));
-        var rows = Query(
-            $"WHERE {where} AND (created_at > $throughAt OR (created_at = $throughAt AND id >= $throughId)) " +
-            "ORDER BY created_at DESC, id DESC LIMIT $limit", [.. args]);
-        var last = rows.Count > 0 ? CursorOf(rows[^1]) : through;
+        var rows = Query($"WHERE {where} ORDER BY {order.By} LIMIT $limit", [.. args]);
+        var last = rows.Count > 0 ? CursorOf(rows[^1], filter) : after ?? through;
         var more = Page(filter, last, 1).Items.Count > 0;
-        return new ListPage(rows, more ? last : null);
+        return new ListPage(rows, more ? last : null, rows.Count > 0 ? last : null);
+    }
+
+    /// <summary>The list order (newest first, or by name: the search text starts with the title) as SQL.</summary>
+    sealed record Order(string Key, string By, string Before, string AfterOp)
+    {
+        static readonly Order Newest = new("created_at", "created_at DESC, id DESC", ">", "<");
+        static readonly Order Name = new("search_text", "search_text, id", "<", ">");
+
+        public static Order Of(ListFilter filter) => filter.ByName ? Name : Newest;
+
+        /// <summary>Rows after the cursor's row.</summary>
+        public string After(ListCursor c, List<(string, object)> args)
+        {
+            args.Add(("$afterKey", c.Key));
+            args.Add(("$afterId", c.Id));
+            return $"({Key} {AfterOp} $afterKey OR ({Key} = $afterKey AND id {AfterOp} $afterId))";
+        }
+
+        /// <summary>Rows from the top through the cursor's row.</summary>
+        public string UpTo(ListCursor c, List<(string, object)> args)
+        {
+            args.Add(("$throughKey", c.Key));
+            args.Add(("$throughId", c.Id));
+            return $"({Key} {Before} $throughKey OR ({Key} = $throughKey AND id {(Before == ">" ? ">=" : "<=")} $throughId))";
+        }
     }
 
     /// <summary>How many Downloads match <paramref name="filter"/> (all states it allows, Running ones included).</summary>
@@ -326,8 +349,9 @@ public sealed class DownloadStore
         }
     }
 
-    /// <summary>The paging position of a row (its place in the list order).</summary>
-    public static ListCursor CursorOf(Download d) => new(Stamp(d.CreatedAt), d.Id);
+    /// <summary>The paging position of a row (its place in the list order: newest first, or by name).</summary>
+    public static ListCursor CursorOf(Download d, ListFilter? filter = null) =>
+        filter?.ByName == true ? ListCursor.ForName(SearchText.Of(d), d.Id) : new(Stamp(d.CreatedAt), d.Id);
 
     /// <summary>SQL condition and parameters for a filter, limited to <paramref name="states"/> (never empty).</summary>
     /// <param name="inListOrder">

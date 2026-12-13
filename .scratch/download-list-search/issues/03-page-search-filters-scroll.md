@@ -6,16 +6,16 @@ Spec: `.scratch/download-list-search/spec.md` (part 3)
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** done (details that changed while building: see the spec, "What changed while building")
 
-- [ ] `web/src/listQuery.js` (pure, `node --test`): filter ↔ address, date choice → `since` in local time, refresh decision from the version, merging a `through` answer (order kept, deleted ids dropped)
-- [ ] Bar: search box (250 ms after the last key, Escape clears, `/` focuses), State chips (All, Running, Paused, Done, Failed), Site select with counts, Date select (Any time, Today, Last 7 days, Last 30 days, This year)
-- [ ] Count line: "128 Downloads", or "30 match · Clear" when searching or filtering
-- [ ] Running block on top, then the rest newest first; no running block when the State filter excludes it
-- [ ] `IntersectionObserver` loads the next 50 about a screen before the end; "Loading…" while it comes; new search or filter starts over at the top
-- [ ] Poll every second (`setTimeout` after each answer) on `view/running`; version changed → one `through` call; scroll position kept; rows memoised
-- [ ] Search and filters in the address in a tab (`replaceState`), in `sessionStorage` in the Side Panel's frame
-- [ ] Empty states: no Downloads (today's text), nothing matches ("Nothing matches "…". Clear the search.")
-- [ ] Narrow (≤ 640 px): search full width, chips scroll sideways, Site and Date side by side, cards as today
-- [ ] `GLOSSARY.md`: Search, Running block
-- [ ] `WebPageTests` still pass; web build has no new dependency
+- [x] `web/src/listQuery.js` (pure, `node --test`): filter ↔ address, date choice → `since` in local time, refresh decision from the version, merging a `through` answer (order kept, deleted ids dropped)
+- [x] Bar: search box (250 ms after the last key, Escape clears, `/` focuses), State chips (All, Running, Paused, Done, Failed), Site select with counts, Date select (Any time, Today, Last 7 days, Last 30 days, This year)
+- [x] Count line: "128 Downloads", or "30 match · Clear" when searching or filtering
+- [x] Running block on top, then the rest newest first; no running block when the State filter excludes it
+- [x] `IntersectionObserver` loads the next 50 about a screen before the end; "Loading…" while it comes; new search or filter starts over at the top
+- [x] Poll every second (`setTimeout` after each answer) on `view/running`; version changed → one `through` call; scroll position kept; rows memoised
+- [x] Search and filters in the address in a tab (`replaceState`), in `sessionStorage` in the Side Panel's frame
+- [x] Empty states: no Downloads (today's text), nothing matches ("Nothing matches "…". Clear the search.")
+- [x] Narrow (≤ 640 px): search full width, chips scroll sideways, Site and Date side by side, cards as today
+- [x] `GLOSSARY.md`: Search, Running block
+- [x] `WebPageTests` still pass; web build has no new dependency

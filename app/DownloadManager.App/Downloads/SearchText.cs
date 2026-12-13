@@ -81,7 +81,8 @@ public static class SearchText
 
 /// <summary>Search and quick filters, shared by every Download List view query. Null / empty parts filter nothing.</summary>
 public sealed record ListFilter(
-    string? Query = null, IReadOnlyList<DownloadState>? States = null, string? Site = null, DateTimeOffset? Since = null)
+    string? Query = null, IReadOnlyList<DownloadState>? States = null, string? Site = null, DateTimeOffset? Since = null,
+    bool ByName = false)
 {
     public static readonly ListFilter None = new();
 
@@ -97,25 +98,37 @@ public sealed record ListFilter(
 }
 
 /// <summary>
-/// Keyset paging position: a row's creation stamp and id (the list order, newest first). Opaque to the page
-/// (base64url of "stamp|id").
+/// Keyset paging position: a row's creation stamp and id (newest first), or "n:" and its search text and id (by name).
+/// Opaque to the page (base64url of "stamp|id").
 /// </summary>
 public sealed record ListCursor(string Stamp, long Id)
 {
+    const string NamePrefix = "n:";
+
+    public static ListCursor ForName(string searchText, long id) => new(NamePrefix + searchText, id);
+
+    /// <summary>A position in the list by name (else newest first).</summary>
+    public bool ByName => Stamp.StartsWith(NamePrefix, StringComparison.Ordinal);
+
+    /// <summary>The value compared in SQL: creation stamp, or search text.</summary>
+    public string Key => ByName ? Stamp[NamePrefix.Length..] : Stamp;
+
     public string Encode() =>
         Convert.ToBase64String(Encoding.UTF8.GetBytes($"{Stamp}|{Id}")).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 
     public static bool TryDecode(string? text, out ListCursor? cursor)
     {
         cursor = null;
-        if (string.IsNullOrWhiteSpace(text) || text.Length > 200) return false;
+        if (string.IsNullOrWhiteSpace(text) || text.Length > 4000) return false;
         try
         {
             var b64 = text.Replace('-', '+').Replace('_', '/');
             b64 += new string('=', (4 - b64.Length % 4) % 4);
             var parts = Encoding.UTF8.GetString(Convert.FromBase64String(b64)).Split('|');
-            if (parts.Length != 2 || !long.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out var id)
-                || !DateTimeOffset.TryParse(parts[0], CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out _))
+            if (parts.Length != 2 || !long.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out var id))
+                return false;
+            if (!parts[0].StartsWith(NamePrefix, StringComparison.Ordinal)
+                && !DateTimeOffset.TryParse(parts[0], CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out _))
                 return false;
             cursor = new ListCursor(parts[0], id);
             return true;
@@ -128,4 +141,5 @@ public sealed record ListCursor(string Stamp, long Id)
 }
 
 /// <summary>A page of the Download List: rows, and where the next page starts (null at the end).</summary>
-public sealed record ListPage(IReadOnlyList<Download> Items, ListCursor? Next);
+/// <summary>A page of rows; Next: where the following page starts (null at the end); Last: the last row's position.</summary>
+public sealed record ListPage(IReadOnlyList<Download> Items, ListCursor? Next, ListCursor? Last = null);

@@ -121,7 +121,7 @@ public class DownloadListSearchTests
             {
                 c.Open();
                 using var cmd = c.CreateCommand();
-                cmd.CommandText = "DROP INDEX downloads_site; ALTER TABLE downloads DROP COLUMN site; ALTER TABLE downloads DROP COLUMN search_text;";
+                cmd.CommandText = "DROP INDEX downloads_site; DROP INDEX downloads_name; ALTER TABLE downloads DROP COLUMN site; ALTER TABLE downloads DROP COLUMN search_text;";
                 cmd.ExecuteNonQuery();
             }
             using var again = new AppFactory(writeSettings: false, rootDir: root);
@@ -320,6 +320,60 @@ public class DownloadListSearchTests
         var poll = await Get(client, "/api/downloads/view/running");
         Assert.Equal(running.Id, (long)poll["running"]![0]!["id"]!);
         Assert.Equal((long)first["version"]!, (long)poll["version"]!);
+    }
+
+    [Fact]
+    public async Task Sorted_by_name_pages_and_refreshes_in_name_order()
+    {
+        using var app = new AppFactory();
+        using var client = app.CreateAuthedClient();
+        string[] titles = ["banana", "Écureuil", "apple", "cherry", "date", "Apple"];
+        for (var i = 0; i < titles.Length; i++) Add(app, titles[i], minutes: i);
+
+        var first = await Get(client, "/api/downloads/view?sort=name&limit=4");
+        // Case and accents don't count (apple and Apple tie on the title; their file names decide).
+        Assert.Equal(["apple", "apple", "banana", "cherry"], Titles(first["items"]).Select(t => t.ToLowerInvariant()));
+        var more = await Get(client, $"/api/downloads/view?sort=name&limit=4&after={Q((string)first["next"]!)}");
+        Assert.Equal(["date", "Écureuil"], Titles(more["items"]));
+        Assert.Null(more["next"]);
+
+        var refreshed = await Get(client, $"/api/downloads/view?sort=name&through={Q((string)first["last"]!)}");
+        Assert.Equal(Titles(first["items"]), Titles(refreshed["items"]));
+        Assert.NotNull(refreshed["next"]);
+
+        // A cursor from the other order is refused (the page starts over).
+        var newest = await Get(client, "/api/downloads/view?limit=2");
+        var mixed = await client.GetAsync($"/api/downloads/view?sort=name&after={Q((string)newest["next"]!)}");
+        Assert.Equal(HttpStatusCode.BadRequest, mixed.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync("/api/downloads/view?sort=size")).StatusCode);
+    }
+
+    [Fact]
+    public async Task A_long_refresh_comes_in_parts_and_keeps_every_row()
+    {
+        using var app = new AppFactory();
+        using var client = app.CreateAuthedClient();
+        Seed(app, 4_600); // 4,570 listed rows, 30 Running
+        var lastRow = Store(app).Through(ListFilter.None, new ListCursor("0000", 0), 10_000).Items[^1];
+        var through = Q(DownloadStore.CursorOf(lastRow).Encode());
+
+        var first = await Get(client, $"/api/downloads/view?through={through}");
+        Assert.Equal(ListEndpoints.MaxThrough, first["items"]!.AsArray().Count);
+        var ids = first["items"]!.AsArray().Select(r => (long)r!["id"]!).ToList();
+        var rest = (string?)first["rest"];
+        var parts = 1;
+        while (rest is not null)
+        {
+            var part = await Get(client, $"/api/downloads/view?through={through}&after={Q(rest)}");
+            Assert.Null(part["running"]);
+            ids.AddRange(part["items"]!.AsArray().Select(r => (long)r!["id"]!));
+            rest = (string?)part["rest"];
+            parts++;
+        }
+        Assert.Equal(3, parts);
+        Assert.Equal(4_570, ids.Count);
+        Assert.Equal(ids.Count, ids.Distinct().Count());
+        Assert.Equal(lastRow.Id, ids[^1]);
     }
 
     [Theory]
@@ -539,6 +593,7 @@ public class DownloadListSearchTests
         var timings = new Dictionary<string, double>
         {
             ["first page"] = MedianMs(() => scheduler.Page(ListFilter.None, null, 50)),
+            ["first page by name"] = MedianMs(() => Assert.Equal(50, scheduler.Page(new ListFilter(ByName: true), null, 50).Items.Count)),
             ["series search"] = MedianMs(() => Assert.Equal(30, store.Page(series, null, 50).Items.Count)),
             ["running"] = MedianMs(() => Assert.Equal(30, scheduler.Running(ListFilter.None).Count)),
             ["through 500"] = MedianMs(() => Assert.Equal(500, scheduler.Through(ListFilter.None, through500, 2000).Items.Count)),

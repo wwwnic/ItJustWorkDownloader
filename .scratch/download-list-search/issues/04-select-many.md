@@ -6,15 +6,15 @@ Spec: `.scratch/download-list-search/spec.md` (part 4)
 
 **Blocked by:** 02, 03
 
-**Status:** ready-for-agent
+**Status:** done (details that changed while building: see the spec, "What changed while building")
 
-- [ ] `POST /api/downloads/bulk`: `action`, `deleteFile`, either `ids` (≤ 10,000) or `filter` + `except`; both or neither → 400; unknown ids and rows whose state doesn't allow it are skipped
-- [ ] Each row through the existing scheduler method (same rules and locks); answer `{ done, skipped, filesNotDeleted, foldersOpened }`
-- [ ] Open folder: once per distinct folder of the selected Done Downloads with a file
-- [ ] Page: checkbox per row and card; Shift+click range (wide); selection bar (top wide, stuck to the bottom narrow) with "N selected", actions with their counts, Clear selection
-- [ ] "Select all N results" = the current filter minus unchecked rows (also rows not loaded); a new search or filter clears the selection
-- [ ] Delete dialog: "Delete N Downloads from the list?", "also delete their files" (off), Delete / Cancel; one message listing files that couldn't be deleted
-- [ ] More than 5 distinct folders → "Open N folders?" first
-- [ ] Selection model in `listQuery.js` (or `selection.js`) with `node --test`: toggle, range, all-results minus exceptions, cleared on new search
-- [ ] App tests: bulk by ids, by filter with except, skipped counts, delete with and without files (Download History kept), folders opened once each (`RecordingFolderOpener`), 400 cases
-- [ ] `GLOSSARY.md`: Selection
+- [x] `POST /api/downloads/bulk`: `action`, `deleteFile`, either `ids` (≤ 10,000) or `filter` + `except`; both or neither → 400; unknown ids and rows whose state doesn't allow it are skipped
+- [x] Each row through the existing scheduler method (same rules and locks); answer `{ done, skipped, filesNotDeleted, foldersOpened }`
+- [x] Open folder: once per distinct folder of the selected Done Downloads with a file
+- [x] Page: checkbox per row and card; Shift+click range (wide); selection bar (top wide, stuck to the bottom narrow) with "N selected", actions with their counts, Clear selection
+- [x] "Select all N results" = the current filter minus unchecked rows (also rows not loaded); a new search or filter clears the selection
+- [x] Delete dialog: "Delete N Downloads from the list?", "also delete their files" (off), Delete / Cancel; one message listing files that couldn't be deleted
+- [x] More than 5 distinct folders → "Open N folders?" first
+- [x] Selection model in `listQuery.js` (or `selection.js`) with `node --test`: toggle, range, all-results minus exceptions, cleared on new search
+- [x] App tests: bulk by ids, by filter with except, skipped counts, delete with and without files (Download History kept), folders opened once each (`RecordingFolderOpener`), 400 cases
+- [x] `GLOSSARY.md`: Selection

@@ -6,16 +6,16 @@ Spec: `.scratch/download-list-search/spec.md` (Testing Decisions)
 
 **Blocked by:** 03, 04
 
-**Status:** ready-for-agent (e2e); ready-for-human (by hand)
+**Status:** done (e2e: `e2e/run.mjs`, 18/18); ready-for-human (by hand, on Windows)
 
-- [ ] Seed script: fresh settings folder, `downloads.db` with 5,000 Downloads (a 30-episode series, accents, 60 sites, a few Failed and Paused), App started on it
-- [ ] First rows visible within 1 s of opening the page
-- [ ] "show s01" → the 30 episodes and "30 match"
-- [ ] Scroll to the end: all 5,000 loaded, none twice; no long task over 200 ms while a Download runs
-- [ ] A Download created during the run shows in the running block, then moves into the list when Done, without the page jumping
-- [ ] Select all 30 results → Delete → gone, count updated, Download History kept
-- [ ] Reload keeps the search (address)
-- [ ] 380 px wide: bar and cards fit, no sideways scrolling of the page
+- [x] Seed script: fresh settings folder, `downloads.db` with 5,000 Downloads (a 30-episode series, accents, 60 sites, a few Failed and Paused), App started on it
+- [x] First rows visible within 1 s of opening the page
+- [x] "show s01" → the 30 episodes and "30 match"
+- [x] Scroll to the end: all 5,000 loaded, none twice; no long task over 200 ms while a Download runs
+- [x] A Download created during the run shows in the running block, then moves into the list when Done, without the page jumping
+- [x] Select all 30 results → Delete → gone, count updated, Download History kept
+- [x] Reload keeps the search (address)
+- [x] 380 px wide: bar and cards fit, no sideways scrolling of the page
 
 By hand (Nicolas, Windows and Linux, real list):
 
