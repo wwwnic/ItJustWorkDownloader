@@ -26,6 +26,17 @@ public sealed partial class ChromeRegistration(
     /// <summary>Most Extension ids kept (an unpacked Extension gets a new id when loaded from another folder).</summary>
     public const int MaxExtensions = 10;
 
+    /// <summary>
+    /// Our Extension's id, fixed by the public <c>key</c> in extension/manifest.json (the same from any folder, on
+    /// any PC). Always allowed to start the App and to pair (Native Host <c>pair</c>), from the App's first start.
+    /// A test checks it matches the key.
+    /// </summary>
+    public static readonly IReadOnlyList<string> BuiltInExtensionIds = ["hnpnenekjhbndncnjlblfndiincggdai"];
+
+    /// <summary>Every Extension id Chrome may let in: the built-in ones, then those that paired with the token.</summary>
+    public static IReadOnlyList<string> AllowedIds(IEnumerable<string> learned) =>
+        [.. BuiltInExtensionIds.Concat(learned).Distinct()];
+
     const string RegistryKey = @"Software\Google\Chrome\NativeMessagingHosts\" + NativeHost.Name;
     static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
 
@@ -61,7 +72,7 @@ public sealed partial class ChromeRegistration(
         lock (gate)
         {
             var known = store.Current.ChromeExtensions;
-            if (known.Contains(id)) return;
+            if (known.Contains(id) || BuiltInExtensionIds.Contains(id)) return;
             // A new list, never a change to the old one: a settings save (PUT /api/settings) may be writing it.
             store.Current.ChromeExtensions = [.. known.Append(id).TakeLast(MaxExtensions)];
             try { store.Save(); }
@@ -80,7 +91,7 @@ public sealed partial class ChromeRegistration(
         var exe = config[ExeKey] is { Length: > 0 } given ? Path.GetFullPath(given) : AppLauncher.OwnExe();
         if (exe is null) return null;
         string[] origins;
-        lock (gate) origins = store.Current.ChromeExtensions.Select(id => $"chrome-extension://{id}/").ToArray();
+        lock (gate) origins = AllowedIds(store.Current.ChromeExtensions).Select(id => $"chrome-extension://{id}/").ToArray();
         return new Dictionary<string, object>
         {
             ["name"] = NativeHost.Name,

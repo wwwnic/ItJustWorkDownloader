@@ -8,10 +8,11 @@ public sealed class StartupException(string message) : Exception(message);
 
 /// <summary>
 /// Runs before the server starts listening (StartingAsync): loads settings (creating the token
-/// on first run), prints the pairing token, and verifies yt-dlp and ffmpeg are reachable.
+/// on first run), logs where the settings file is, and verifies yt-dlp and ffmpeg are reachable. The token is never
+/// written to the log: it is in the settings file and on the App's page (Settings), and the Extension pairs itself.
 /// Later tickets add "Downloading/Waiting → Paused" here.
 /// </summary>
-public sealed class StartupChecks(SettingsStore settings, IEngine engine) : IHostedLifecycleService
+public sealed class StartupChecks(SettingsStore settings, IEngine engine, ILogger<StartupChecks> log) : IHostedLifecycleService
 {
     public async Task StartingAsync(CancellationToken ct)
     {
@@ -19,10 +20,9 @@ public sealed class StartupChecks(SettingsStore settings, IEngine engine) : IHos
         await CheckToolsAsync(s, ct);
         Directory.CreateDirectory(s.DownloadFolder);
 
-        Console.WriteLine(settings.TokenGenerated
-            ? $"First run: pairing token generated. Paste it in the Extension settings:\n  {s.Token}"
-            : $"Pairing token: {s.Token}");
-        Console.WriteLine($"Settings file: {settings.FilePath}");
+        if (settings.TokenGenerated)
+            log.LogInformation("First run: pairing token created. The Extension pairs itself; to pair by hand, copy it from the App's page (Settings).");
+        log.LogInformation("Settings file: {Path}", settings.FilePath);
     }
 
     async Task CheckToolsAsync(AppSettings s, CancellationToken ct)

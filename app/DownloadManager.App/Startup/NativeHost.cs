@@ -57,8 +57,10 @@ public static class NativeMessaging
 
 /// <summary>
 /// Native Host: what the App's exe does when Chrome starts it for the Extension (first argument
-/// <c>chrome-extension://…</c>). It starts the App in the background if it isn't answering, waits until it
-/// answers, replies and exits. Nothing but framed replies may reach stdout: Chrome reads it.
+/// <c>chrome-extension://…</c>, the caller's origin, set by Chrome). <c>start</c>: starts the App in the background
+/// if it isn't answering, waits until it answers, replies. <c>pair</c>: gives an allowed Extension the token and
+/// port from the settings file (Pairing), without starting the App. Nothing but framed replies may reach stdout:
+/// Chrome reads it. The token is never written anywhere else.
 /// </summary>
 public sealed class NativeHost(
     int port,
@@ -67,7 +69,9 @@ public sealed class NativeHost(
     Action launch,
     TimeSpan? startTimeout = null,
     TimeSpan? pollEvery = null,
-    Func<bool>? isLocked = null)
+    Func<bool>? isLocked = null,
+    string? callerId = null,
+    Func<PairingInfo?>? readPairing = null)
 {
     /// <summary>The name Chrome knows the Native Host by (registration and the Extension).</summary>
     public const string Name = "com.itjustwork.downloadmanager";
@@ -87,6 +91,7 @@ public sealed class NativeHost(
     public async Task<object> HandleAsync(JsonNode? message, CancellationToken ct = default)
     {
         var type = message?["type"]?.GetValueKind() == JsonValueKind.String ? message["type"]!.GetValue<string>() : null;
+        if (type == "pair") return Pair();
         if (type != "start")
             return new { status = "failed", message = $"Unknown request '{type}'.", port };
 
@@ -122,6 +127,25 @@ public sealed class NativeHost(
         return new { status = "failed", stuck = true, message = NotRespondingText(timeout), port };
     }
 
+    public const string NotRunYetText = "The App hasn't run yet. Start it once, then try again.";
+    public const string NotAllowedText = "This Extension can't pair automatically. Paste the token from the App's page (Settings) in its settings.";
+
+    /// <summary>
+    /// Pairing: the token and port, only for an Extension Chrome may let in (our built-in id, or one that already
+    /// paired with the token). Chrome already refuses any other caller; this is the second check.
+    /// </summary>
+    object Pair()
+    {
+        PairingInfo? info;
+        try { info = readPairing?.Invoke(); }
+        catch (Exception) { info = null; }
+        if (info is null || string.IsNullOrWhiteSpace(info.Token))
+            return new { status = "failed", message = NotRunYetText };
+        if (callerId is null || !ChromeRegistration.AllowedIds(info.Extensions).Contains(callerId))
+            return new { status = "failed", message = NotAllowedText };
+        return new { status = "paired", token = info.Token, port = info.Port };
+    }
+
     /// <summary>What to tell the user when the App holds on but never answers: end it, then try again.</summary>
     public static string NotRespondingText(TimeSpan waited) =>
         $"The App is not responding (no answer in {waited.TotalSeconds:0} seconds). " +
@@ -146,7 +170,7 @@ public sealed class NativeHost(
     }
 
     /// <summary>Entry point in Native Host mode (see <see cref="IsChromeLaunch"/>). Returns the exit code.</summary>
-    public static async Task<int> RunAsync()
+    public static async Task<int> RunAsync(string[] args)
     {
         using var stdin = Console.OpenStandardInput();
         using var stdout = Console.OpenStandardOutput();
@@ -156,7 +180,9 @@ public sealed class NativeHost(
             var port = ReadPort(settingsPath);
             var host = new NativeHost(port, Path.Combine(Path.GetDirectoryName(settingsPath)!, StartErrorFileName),
                 ct => AnswersAsync(port, ct), AppLauncher.StartDetached,
-                isLocked: () => InstanceLock.IsHeld(InstanceLock.PathFor(settingsPath)));
+                isLocked: () => InstanceLock.IsHeld(InstanceLock.PathFor(settingsPath)),
+                callerId: ChromeRegistration.ExtensionId(args.FirstOrDefault()),
+                readPairing: () => ReadPairing(settingsPath));
             // Chrome sends one message per sendNativeMessage(); answer each until it closes stdin.
             while (await NativeMessaging.ReadAsync(stdin) is { } message)
                 await NativeMessaging.WriteAsync(stdout, await host.HandleAsync(message));
@@ -191,6 +217,23 @@ public sealed class NativeHost(
         return AppSettings.DefaultPort;
     }
 
+    /// <summary>
+    /// Token, port and paired Extension ids from the settings file, without creating or changing it; null when
+    /// there is no settings file yet (the App never ran).
+    /// </summary>
+    public static PairingInfo? ReadPairing(string settingsPath)
+    {
+        if (!File.Exists(settingsPath)) return null;
+        if (JsonNode.Parse(File.ReadAllText(settingsPath)) is not JsonObject o) return null;
+        JsonNode? Get(string name) =>
+            o.FirstOrDefault(kv => string.Equals(kv.Key, name, StringComparison.OrdinalIgnoreCase)).Value;
+        var token = Get(nameof(AppSettings.Token)) is JsonValue t && t.TryGetValue<string>(out var s) ? s.Trim() : "";
+        var ids = Get(nameof(AppSettings.ChromeExtensions)) is JsonArray a
+            ? a.Select(x => x is JsonValue v && v.TryGetValue<string>(out var id) ? id : null).OfType<string>().ToList()
+            : [];
+        return new PairingInfo(token, ReadPort(settingsPath), ids);
+    }
+
     /// <summary>Is something answering HTTP on the App's port? Any status counts (no token needed).</summary>
     public static async Task<bool> AnswersAsync(int port, CancellationToken ct)
     {
@@ -215,3 +258,6 @@ public sealed class NativeHost(
         catch { /* best effort */ }
     }
 }
+
+/// <summary>What the Native Host needs from the settings file to pair an Extension.</summary>
+public sealed record PairingInfo(string Token, int Port, IReadOnlyList<string> Extensions);

@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using DownloadManager.App.Downloads;
 using DownloadManager.App.Playback;
+using DownloadManager.App.Startup;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -78,8 +79,11 @@ public sealed class AppFactory : WebApplicationFactory<Program>
         builder.UseSetting("ChromeHosts", ChromeHosts); // never the real Chrome profile / registry
         if (ChromeHostsDir is not null) builder.UseSetting("ChromeHostsDir", ChromeHostsDir);
         if (NativeHostPath is not null) builder.UseSetting("NativeHostPath", NativeHostPath);
+        builder.UseSetting("Tray", Tray); // never a real tray icon
+        if (TrayYadPath is not null) builder.UseSetting("TrayYadPath", TrayYadPath);
         builder.ConfigureTestServices(s =>
         {
+            s.AddSingleton<IShellOpener>(Shell); // never open a real browser or file
             s.AddSingleton<IFolderOpener>(FolderOpener); // never open real windows
             s.AddSingleton<IPlayerLauncher>(Player); // never start a real player
         });
@@ -89,6 +93,20 @@ public sealed class AppFactory : WebApplicationFactory<Program>
     public string ChromeHosts { get; set; } = "off";
     public string? ChromeHostsDir { get; set; }
     public string? NativeHostPath { get; set; }
+
+    /// <summary>"off" (default): no Tray Icon. "on" with <see cref="TrayYadPath"/>: a fake yad draws it.</summary>
+    public string Tray { get; set; } = "off";
+    public string? TrayYadPath { get; set; }
+
+    /// <summary>Records what the App opens (list page, folder, log) instead of opening it.</summary>
+    public RecordingShellOpener Shell { get; } = new();
+
+    public sealed class RecordingShellOpener : IShellOpener
+    {
+        readonly List<string> opened = [];
+        public IReadOnlyList<string> Opened { get { lock (opened) return opened.ToList(); } }
+        public void Open(string target) { lock (opened) opened.Add(target); }
+    }
 
     /// <summary>Records open-folder requests instead of launching Explorer / xdg-open.</summary>
     public RecordingFolderOpener FolderOpener { get; } = new();

@@ -6,8 +6,9 @@ using System.Text;
 namespace DownloadManager.App.Startup;
 
 /// <summary>
-/// Starts a normal App (its own exe, no arguments) in the background for the Native Host, so that it keeps
-/// running after Chrome closes the Native Host. It doesn't inherit the Native Host's stdin/stdout (Chrome's pipes).
+/// Starts a normal App (its own exe, <see cref="StartedBy.ChromeArgument"/>) in the background for the Native
+/// Host, so that it keeps running after Chrome closes the Native Host. It doesn't inherit the Native Host's
+/// stdin/stdout (Chrome's pipes). No window: on Windows the App is a GUI program with a Tray Icon.
 /// </summary>
 public static class AppLauncher
 {
@@ -42,9 +43,9 @@ public static class AppLauncher
     // ---- Linux / macOS: in the background, in a new session (setsid) so Chrome stopping the Native Host's
     // process group doesn't stop it; stdin/stdout/stderr to /dev/null.
     const string UnixScript =
-        "if command -v setsid >/dev/null 2>&1; then setsid \"$0\" </dev/null >/dev/null 2>&1 &\n" +
-        "elif command -v perl >/dev/null 2>&1; then perl -MPOSIX=setsid -e 'setsid(); exec @ARGV or exit 1' \"$0\" </dev/null >/dev/null 2>&1 &\n" +
-        "else \"$0\" </dev/null >/dev/null 2>&1 &\nfi";
+        "if command -v setsid >/dev/null 2>&1; then setsid \"$0\" \"$1\" </dev/null >/dev/null 2>&1 &\n" +
+        "elif command -v perl >/dev/null 2>&1; then perl -MPOSIX=setsid -e 'setsid(); exec @ARGV or exit 1' \"$0\" \"$1\" </dev/null >/dev/null 2>&1 &\n" +
+        "else \"$0\" \"$1\" </dev/null >/dev/null 2>&1 &\nfi";
 
     static void StartUnix(string exe, string cwd)
     {
@@ -59,37 +60,30 @@ public static class AppLauncher
         psi.ArgumentList.Add("-c");
         psi.ArgumentList.Add(UnixScript);
         psi.ArgumentList.Add(exe);
+        psi.ArgumentList.Add(StartedBy.ChromeArgument);
         using var sh = Process.Start(psi) ?? throw new InvalidOperationException("could not run /bin/sh");
         sh.StandardInput.Close();
         if (!sh.WaitForExit(5000)) throw new InvalidOperationException("/bin/sh did not return");
     }
 
-    // ---- Windows: its own console window, minimized without taking focus (like the .cmd launcher: closing
-    // that window stops the App), no inherited handles, out of any job Chrome may have put the Native Host in.
+    // ---- Windows: a GUI program (WinExe), so no console window; no inherited handles, out of any job Chrome
+    // may have put the Native Host in. It shows its Tray Icon.
 
-    const uint CREATE_NEW_CONSOLE = 0x00000010;
     const uint CREATE_BREAKAWAY_FROM_JOB = 0x01000000;
-    const int STARTF_USESHOWWINDOW = 0x00000001;
-    const short SW_SHOWMINNOACTIVE = 7;
     const int ERROR_ACCESS_DENIED = 5;
 
     static void StartWindows(string exe, string cwd)
     {
-        if (TryCreateProcess(exe, cwd, CREATE_NEW_CONSOLE | CREATE_BREAKAWAY_FROM_JOB, out var error)) return;
+        if (TryCreateProcess(exe, cwd, CREATE_BREAKAWAY_FROM_JOB, out var error)) return;
         // The job doesn't allow leaving it: start inside it rather than not at all.
-        if (error == ERROR_ACCESS_DENIED && TryCreateProcess(exe, cwd, CREATE_NEW_CONSOLE, out error)) return;
+        if (error == ERROR_ACCESS_DENIED && TryCreateProcess(exe, cwd, 0, out error)) return;
         throw new Win32Exception(error);
     }
 
     static bool TryCreateProcess(string exe, string cwd, uint flags, out int error)
     {
-        var si = new STARTUPINFO
-        {
-            cb = Marshal.SizeOf<STARTUPINFO>(),
-            dwFlags = STARTF_USESHOWWINDOW,
-            wShowWindow = SW_SHOWMINNOACTIVE,
-        };
-        var commandLine = new StringBuilder($"\"{exe}\"");
+        var si = new STARTUPINFO { cb = Marshal.SizeOf<STARTUPINFO>() };
+        var commandLine = new StringBuilder($"\"{exe}\" {StartedBy.ChromeArgument}");
         if (!CreateProcessW(exe, commandLine, IntPtr.Zero, IntPtr.Zero, false, flags, IntPtr.Zero, cwd, ref si, out var pi))
         {
             error = Marshal.GetLastWin32Error();

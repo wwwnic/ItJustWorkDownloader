@@ -385,8 +385,18 @@ public class StartOnDemandTests
     static JsonNode ManifestIn(string hostsDir) =>
         JsonNode.Parse(File.ReadAllText(Path.Combine(hostsDir, NativeHost.Name + ".json")))!;
 
-    static string[] Origins(JsonNode manifest) =>
+    static string[] AllOrigins(JsonNode manifest) =>
         manifest["allowed_origins"]!.AsArray().Select(o => o!.GetValue<string>()).ToArray();
+
+    /// <summary>The origins besides our built-in Extension's (always first).</summary>
+    static string[] Origins(JsonNode manifest)
+    {
+        var all = AllOrigins(manifest);
+        Assert.Equal(BuiltIn, all[0]);
+        return all[1..];
+    }
+
+    static readonly string BuiltIn = $"chrome-extension://{ChromeRegistration.BuiltInExtensionIds[0]}/";
 
     static HttpRequestMessage Health(string? origin)
     {
@@ -405,7 +415,7 @@ public class StartOnDemandTests
         Assert.Equal(NativeHost.Name, manifest["name"]!.GetValue<string>());
         Assert.Equal("stdio", manifest["type"]!.GetValue<string>());
         Assert.Equal(app.NativeHostPath, manifest["path"]!.GetValue<string>());
-        Assert.Empty(Origins(manifest)); // no Extension has paired yet
+        Assert.Equal([BuiltIn], AllOrigins(manifest)); // our Extension, before any pairing
     }
 
     [Fact]

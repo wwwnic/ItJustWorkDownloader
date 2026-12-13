@@ -26,6 +26,8 @@ public sealed class AppSettings
     public string VlcPath { get; set; } = "";
     /// <summary>Ids of the Extensions that paired with the App: Chrome lets them start it (Native Host).</summary>
     public List<string> ChromeExtensions { get; set; } = [];
+    /// <summary>The one-time "its icon is in the notification area" message was shown (Tray Icon).</summary>
+    public bool TrayHintShown { get; set; }
 
     public const int DefaultFileConnections = 8;
     public const int DefaultStreamConnections = 3;
