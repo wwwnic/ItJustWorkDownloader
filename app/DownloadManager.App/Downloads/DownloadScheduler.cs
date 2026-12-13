@@ -170,8 +170,7 @@ public sealed class DownloadScheduler(
                 // while these files exist (FileNames.FreeStem checks the disk).
                 files = !deleteFile ? []
                     : d.Kind == DownloadKind.File ? FileDownloadFiles(d)
-                    : FileNames.FilesOf(d.OutputStem, d.FormatId, d.FilePath, store.All().Select(o => o.OutputStem),
-                        store.All().Where(o => o.Kind == DownloadKind.File).SelectMany(FileDownloadPaths));
+                    : FilesOfVideo(d);
                 // Stream work files: with the file, or when Done (the file is whole, so they are only a second copy).
                 if (d.Kind == DownloadKind.Video && (deleteFile || d.State == DownloadState.Done))
                     partsDir = StreamEngine.PartsDir(d.OutputStem);
@@ -190,6 +189,14 @@ public sealed class DownloadScheduler(
             }
         }
         return new DeleteResult(id, deleted);
+    }
+
+    /// <summary>A video Download's files on disk, leaving out what other Downloads' stems and files claim.</summary>
+    IReadOnlyList<string> FilesOfVideo(Download d)
+    {
+        var stems = store.Stems();
+        return FileNames.FilesOf(d.OutputStem, d.FormatId, d.FilePath, stems.Select(o => o.OutputStem),
+            stems.Where(o => o.Kind == DownloadKind.File).SelectMany(o => FileDownloadPaths(o.OutputStem, o.FilePath)));
     }
 
     /// <summary>True when every file is gone. Retries locked files (ffmpeg may hold one briefly after a kill).</summary>
@@ -217,8 +224,10 @@ public sealed class DownloadScheduler(
     static IReadOnlyList<string> FileDownloadFiles(Download d) => FileDownloadPaths(d).Where(File.Exists).ToList();
 
     /// <summary>Every path a File Download owns: final file and work files.</summary>
-    static IEnumerable<string> FileDownloadPaths(Download d) =>
-        new[] { d.FilePath ?? d.OutputStem, d.OutputStem }.Concat(FileEngine.WorkFiles(d.OutputStem)).Distinct();
+    static IEnumerable<string> FileDownloadPaths(Download d) => FileDownloadPaths(d.OutputStem, d.FilePath);
+
+    static IEnumerable<string> FileDownloadPaths(string outputStem, string? filePath) =>
+        new[] { filePath ?? outputStem, outputStem }.Concat(FileEngine.WorkFiles(outputStem)).Distinct();
 
     /// <summary>
     /// A video stem "X" and a File Download path "X.ext" would share files on disk (yt-dlp writes "X.ext"),
@@ -226,11 +235,11 @@ public sealed class DownloadScheduler(
     /// </summary>
     bool StemTaken(string stem) =>
         store.IsStemTaken(stem)
-        || store.All().Any(o => o.Kind == DownloadKind.File && o.OutputStem.StartsWith(stem + ".", StringComparison.OrdinalIgnoreCase));
+        || store.Stems().Any(o => o.Kind == DownloadKind.File && o.OutputStem.StartsWith(stem + ".", StringComparison.OrdinalIgnoreCase));
 
     bool FilePathTaken(string path) =>
         store.IsStemTaken(path)
-        || store.All().Any(o => o.Kind == DownloadKind.Video && path.StartsWith(o.OutputStem + ".", StringComparison.OrdinalIgnoreCase));
+        || store.Stems().Any(o => o.Kind == DownloadKind.Video && path.StartsWith(o.OutputStem + ".", StringComparison.OrdinalIgnoreCase));
 
     const int DeleteRetries = 4; // waits 0.1 + 0.2 + 0.3 + 0.4 s
 
@@ -239,8 +248,32 @@ public sealed class DownloadScheduler(
         downloading.TryGetValue(id, out var r) ? Decorate(r.Snapshot(), r) : store.Get(id) is { } d ? Decorate(d, null) : null;
 
     /// <summary>The whole Download List, newest first, with live progress.</summary>
-    public IReadOnlyList<Download> List() =>
-        store.All().Select(d => downloading.TryGetValue(d.Id, out var r) ? Decorate(r.Snapshot(), r) : Decorate(d, null)).ToList();
+    public IReadOnlyList<Download> List() => store.All().Select(Live).ToList();
+
+    /// <summary>A stored row with its live progress (when Downloading) and play links.</summary>
+    Download Live(Download d) => downloading.TryGetValue(d.Id, out var r) ? Decorate(r.Snapshot(), r) : Decorate(d, null);
+
+    // ---- Download List views (download-list-search): only the rows returned are decorated ----
+
+    /// <summary>List Version (see <see cref="DownloadStore.Version"/>).</summary>
+    public long ListVersion => store.Version;
+
+    /// <summary>The Running block matching the filter, with live progress.</summary>
+    public IReadOnlyList<Download> Running(ListFilter filter) => store.Running(filter).Select(Live).ToList();
+
+    /// <summary>A page of the rest of the list (Paused, Done, Failed), newest first.</summary>
+    public ListPage Page(ListFilter filter, ListCursor? after, int limit)
+    {
+        var page = store.Page(filter, after, limit);
+        return page with { Items = page.Items.Select(Live).ToList() };
+    }
+
+    /// <summary>The rows a page already shows, from the top through a cursor (at most <paramref name="max"/>).</summary>
+    public ListPage Through(ListFilter filter, ListCursor through, int max)
+    {
+        var page = store.Through(filter, through, max);
+        return page with { Items = page.Items.Select(Live).ToList() };
+    }
 
     // ---- connections and playback ----
 

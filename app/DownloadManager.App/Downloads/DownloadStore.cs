@@ -56,8 +56,17 @@ public sealed class DownloadStore
                      ("kind", "TEXT NOT NULL DEFAULT 'Video'"), ("referrer", "TEXT NULL"),
                      ("cookies", "TEXT NULL"), ("user_agent", "TEXT NULL"), ("origin", "TEXT NULL"),
                      ("connections", "INTEGER NULL"),
+                     // Search and quick filters (download-list-search): filled below for rows from before.
+                     ("site", "TEXT NULL"), ("search_text", "TEXT NULL"),
                  })
             if (!HasColumn(column)) Execute($"ALTER TABLE downloads ADD COLUMN {column} {type}");
+        Execute("""
+            CREATE INDEX IF NOT EXISTS downloads_created ON downloads (created_at DESC, id DESC);
+            CREATE INDEX IF NOT EXISTS downloads_state ON downloads (state, waiting_order);
+            CREATE INDEX IF NOT EXISTS downloads_site ON downloads (site);
+            CREATE INDEX IF NOT EXISTS downloads_stem ON downloads (output_stem COLLATE NOCASE);
+            """);
+        FillSearchText();
         // Download History: one entry per Download ever created, kept when the row is deleted.
         Execute("""
             CREATE TABLE IF NOT EXISTS history (
@@ -116,7 +125,8 @@ public sealed class DownloadStore
 
     const string Columns =
         "page_url, media_url, title, format_id, format_label, state, progress_percent, downloaded_bytes, " +
-        "total_bytes, speed, file_path, error_message, created_at, output_stem, waiting_order, kind, referrer, cookies, user_agent, origin, connections";
+        "total_bytes, speed, file_path, error_message, created_at, output_stem, waiting_order, kind, referrer, cookies, user_agent, origin, connections, " +
+        "site, search_text";
 
     /// <summary>A Waiting order after every existing one (for a Download becoming Waiting).</summary>
     public long NextWaitingOrder() => Query<long>("SELECT COALESCE(MAX(waiting_order), 0) + 1 FROM downloads");
@@ -131,6 +141,7 @@ public sealed class DownloadStore
             cmd.CommandText = $"INSERT INTO downloads ({Columns}) VALUES ({Params}); SELECT last_insert_rowid();";
             Bind(cmd, d);
             d.Id = (long)cmd.ExecuteScalar()!;
+            Interlocked.Increment(ref version);
         }
     }
 
@@ -139,6 +150,7 @@ public sealed class DownloadStore
         lock (gate)
         {
             using var c = Open();
+            if (ShownChanged(c, d)) Interlocked.Increment(ref version);
             using var cmd = c.CreateCommand();
             cmd.CommandText = "UPDATE downloads SET " +
                 string.Join(", ", Columns.Split(", ").Select(col => $"{col} = ${col}")) + " WHERE id = $id";
@@ -172,11 +184,221 @@ public sealed class DownloadStore
             cmd.Parameters.AddWithValue("$done", nameof(DownloadState.Done));
             cmd.ExecuteNonQuery();
             tx.Commit();
+            Interlocked.Increment(ref version);
         }
     }
 
     /// <summary>The whole Download List, newest first.</summary>
     public IReadOnlyList<Download> All() => Query("ORDER BY created_at DESC, id DESC");
+
+    // ---- Download List views: Search, quick filters, Running block, keyset pages (download-list-search) ----
+
+    long version = 1;
+
+    /// <summary>
+    /// List Version: raised when a row is added or deleted, or its state, title, file or Connections change
+    /// (progress saves don't raise it). The page refreshes the rows it shows when it changes. Memory only.
+    /// </summary>
+    public long Version => Interlocked.Read(ref version);
+
+    /// <summary>The Running block matching <paramref name="filter"/>: Downloading, then Waiting in Waiting order.</summary>
+    public IReadOnlyList<Download> Running(ListFilter filter)
+    {
+        var states = filter.StatesAmong(ListFilter.RunningStates);
+        if (states.Count == 0) return [];
+        var (where, args) = Where(filter, states);
+        return Query($"WHERE {where} ORDER BY CASE state WHEN 'Downloading' THEN 0 ELSE 1 END, waiting_order, id", [.. args]);
+    }
+
+    /// <summary>
+    /// One page of the rest (Paused, Done, Failed) matching <paramref name="filter"/>, newest first, after
+    /// <paramref name="after"/> (keyset: as fast at the end as at the start, and stable when rows are added).
+    /// </summary>
+    public ListPage Page(ListFilter filter, ListCursor? after, int limit)
+    {
+        var states = filter.StatesAmong(ListFilter.ListedStates);
+        if (states.Count == 0) return new ListPage([], null);
+        var (where, args) = Where(filter, states, inListOrder: true);
+        if (after is not null)
+        {
+            where += " AND (created_at < $afterAt OR (created_at = $afterAt AND id < $afterId))";
+            args.Add(("$afterAt", after.Stamp));
+            args.Add(("$afterId", after.Id));
+        }
+        args.Add(("$limit", limit + 1));
+        var rows = Query($"WHERE {where} ORDER BY created_at DESC, id DESC LIMIT $limit", [.. args]);
+        if (rows.Count <= limit) return new ListPage(rows, null);
+        rows.RemoveAt(limit);
+        return new ListPage(rows, CursorOf(rows[^1]));
+    }
+
+    /// <summary>
+    /// The rows a page already shows: the same order as <see cref="Page"/>, from the top through <paramref name="through"/>
+    /// (at most <paramref name="max"/>; Next is set when more follow).
+    /// </summary>
+    public ListPage Through(ListFilter filter, ListCursor through, int max)
+    {
+        var states = filter.StatesAmong(ListFilter.ListedStates);
+        if (states.Count == 0) return new ListPage([], null);
+        var (where, args) = Where(filter, states, inListOrder: true);
+        args.Add(("$throughAt", through.Stamp));
+        args.Add(("$throughId", through.Id));
+        args.Add(("$limit", max));
+        var rows = Query(
+            $"WHERE {where} AND (created_at > $throughAt OR (created_at = $throughAt AND id >= $throughId)) " +
+            "ORDER BY created_at DESC, id DESC LIMIT $limit", [.. args]);
+        var last = rows.Count > 0 ? CursorOf(rows[^1]) : through;
+        var more = Page(filter, last, 1).Items.Count > 0;
+        return new ListPage(rows, more ? last : null);
+    }
+
+    /// <summary>How many Downloads match <paramref name="filter"/> (all states it allows, Running ones included).</summary>
+    public long Count(ListFilter filter)
+    {
+        var (where, args) = Where(filter, filter.StatesAmong(Enum.GetValues<DownloadState>()));
+        return Scalar<long>($"SELECT COUNT(*) FROM downloads WHERE {where}", args);
+    }
+
+    /// <summary>Ids of every Download matching <paramref name="filter"/>, in list order (a Selection of "all results").</summary>
+    public IReadOnlyList<long> Ids(ListFilter filter)
+    {
+        var (where, args) = Where(filter, filter.StatesAmong(Enum.GetValues<DownloadState>()));
+        lock (gate)
+        {
+            using var c = Open();
+            using var cmd = c.CreateCommand();
+            cmd.CommandText = $"SELECT id FROM downloads WHERE {where} ORDER BY created_at DESC, id DESC";
+            foreach (var (name, value) in args) cmd.Parameters.AddWithValue(name, value);
+            using var r = cmd.ExecuteReader();
+            var ids = new List<long>();
+            while (r.Read()) ids.Add(r.GetInt64(0));
+            return ids;
+        }
+    }
+
+    /// <summary>Every site in the Download List with its number of Downloads, most first.</summary>
+    public IReadOnlyList<(string Site, long Count)> Sites()
+    {
+        lock (gate)
+        {
+            using var c = Open();
+            using var cmd = c.CreateCommand();
+            cmd.CommandText = "SELECT site, COUNT(*) FROM downloads WHERE site IS NOT NULL GROUP BY site ORDER BY COUNT(*) DESC, site";
+            using var r = cmd.ExecuteReader();
+            var list = new List<(string, long)>();
+            while (r.Read()) list.Add((r.GetString(0), r.GetInt64(1)));
+            return list;
+        }
+    }
+
+    /// <summary>Downloading and Waiting counts (Tray tooltip).</summary>
+    public (int Downloading, int Waiting) CountRunning()
+    {
+        lock (gate)
+        {
+            using var c = Open();
+            using var cmd = c.CreateCommand();
+            cmd.CommandText = "SELECT state, COUNT(*) FROM downloads WHERE state IN ($d, $w) GROUP BY state";
+            cmd.Parameters.AddWithValue("$d", nameof(DownloadState.Downloading));
+            cmd.Parameters.AddWithValue("$w", nameof(DownloadState.Waiting));
+            using var r = cmd.ExecuteReader();
+            int downloading = 0, waiting = 0;
+            while (r.Read())
+                if (r.GetString(0) == nameof(DownloadState.Downloading)) downloading = (int)r.GetInt64(1);
+                else waiting = (int)r.GetInt64(1);
+            return (downloading, waiting);
+        }
+    }
+
+    /// <summary>Kind, output stem and file of every Download (file name checks), without reading whole rows.</summary>
+    public IReadOnlyList<(DownloadKind Kind, string OutputStem, string? FilePath)> Stems()
+    {
+        lock (gate)
+        {
+            using var c = Open();
+            using var cmd = c.CreateCommand();
+            cmd.CommandText = "SELECT kind, output_stem, file_path FROM downloads";
+            using var r = cmd.ExecuteReader();
+            var list = new List<(DownloadKind, string, string?)>();
+            while (r.Read())
+                list.Add((Enum.Parse<DownloadKind>(r.GetString(0)), r.GetString(1), r.IsDBNull(2) ? null : r.GetString(2)));
+            return list;
+        }
+    }
+
+    /// <summary>The paging position of a row (its place in the list order).</summary>
+    public static ListCursor CursorOf(Download d) => new(Stamp(d.CreatedAt), d.Id);
+
+    /// <summary>SQL condition and parameters for a filter, limited to <paramref name="states"/> (never empty).</summary>
+    /// <param name="inListOrder">
+    /// Read the rows in list order (index on created_at) and filter as they come, instead of through the state index
+    /// and a sort of every match: what keeps a page fast with thousands of Done rows.
+    /// </param>
+    static (string Where, List<(string Name, object Value)> Args) Where(ListFilter filter, IReadOnlyList<DownloadState> states,
+        bool inListOrder = false)
+    {
+        var parts = new List<string>();
+        var args = new List<(string, object)>();
+        parts.Add((inListOrder ? "+state" : "state") + " IN (" + string.Join(", ", states.Select((s, i) => "$state" + i)) + ")");
+        args.AddRange(states.Select((s, i) => ("$state" + i, (object)s.ToString())));
+        var words = SearchText.Words(filter.Query);
+        for (var i = 0; i < words.Count; i++)
+        {
+            // Normalised words hold only letters, digits: nothing for LIKE to read as a wildcard.
+            parts.Add($"search_text LIKE $word{i}");
+            args.Add(("$word" + i, "%" + words[i] + "%"));
+        }
+        if (!string.IsNullOrWhiteSpace(filter.Site))
+        {
+            parts.Add("site = $site");
+            args.Add(("$site", filter.Site.Trim().ToLowerInvariant()));
+        }
+        if (filter.Since is { } since)
+        {
+            parts.Add("created_at >= $since");
+            args.Add(("$since", Stamp(since)));
+        }
+        return (string.Join(" AND ", parts), args);
+    }
+
+    /// <summary>True when the stored row differs from <paramref name="d"/> in what the list shows apart from progress.</summary>
+    static bool ShownChanged(SqliteConnection c, Download d)
+    {
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "SELECT state, title, file_path, connections FROM downloads WHERE id = $id";
+        cmd.Parameters.AddWithValue("$id", d.Id);
+        using var r = cmd.ExecuteReader();
+        if (!r.Read()) return false;
+        return r.GetString(0) != d.State.ToString() || r.GetString(1) != d.Title
+            || (r.IsDBNull(2) ? null : r.GetString(2)) != d.FilePath
+            || (r.IsDBNull(3) ? null : (int?)r.GetInt32(3)) != d.ConnectionsOverride;
+    }
+
+    /// <summary>Fills site and search_text for rows from before the Search (one transaction; finishes next start if cut short).</summary>
+    void FillSearchText()
+    {
+        var rows = Query("WHERE search_text IS NULL");
+        if (rows.Count == 0) return;
+        lock (gate)
+        {
+            using var c = Open();
+            using var tx = c.BeginTransaction();
+            using var cmd = c.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = "UPDATE downloads SET site = $site, search_text = $text WHERE id = $id";
+            var site = cmd.Parameters.Add("$site", SqliteType.Text);
+            var text = cmd.Parameters.Add("$text", SqliteType.Text);
+            var id = cmd.Parameters.Add("$id", SqliteType.Integer);
+            foreach (var d in rows)
+            {
+                site.Value = (object?)SearchText.SiteOf(d) ?? DBNull.Value;
+                text.Value = SearchText.Of(d);
+                id.Value = d.Id;
+                cmd.ExecuteNonQuery();
+            }
+            tx.Commit();
+        }
+    }
 
     public Download? Get(long id) => Query("WHERE id = $id", ("$id", id)).SingleOrDefault();
 
@@ -217,6 +439,8 @@ public sealed class DownloadStore
         P("user_agent", d.UserAgent);
         P("origin", d.Origin);
         P("connections", d.ConnectionsOverride);
+        P("site", SearchText.SiteOf(d));
+        P("search_text", SearchText.Of(d));
     }
 
     List<Download> Query(string tail, params (string Name, object Value)[] args)
@@ -258,6 +482,18 @@ public sealed class DownloadStore
                 });
             }
             return list;
+        }
+    }
+
+    T Scalar<T>(string sql, List<(string Name, object Value)> args)
+    {
+        lock (gate)
+        {
+            using var c = Open();
+            using var cmd = c.CreateCommand();
+            cmd.CommandText = sql;
+            foreach (var (name, value) in args) cmd.Parameters.AddWithValue(name, value);
+            return (T)cmd.ExecuteScalar()!;
         }
     }
 

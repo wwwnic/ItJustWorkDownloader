@@ -18,11 +18,7 @@ public sealed class TrayActions(
     public string LogFilePath => logFile.FilePath;
 
     /// <summary>Downloads Downloading and Waiting now.</summary>
-    public (int Downloading, int Waiting) Counts()
-    {
-        var all = store.All();
-        return (all.Count(d => d.State == DownloadState.Downloading), all.Count(d => d.State == DownloadState.Waiting));
-    }
+    public (int Downloading, int Waiting) Counts() => store.CountRunning();
 
     public string Tooltip()
     {

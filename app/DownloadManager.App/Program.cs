@@ -66,6 +66,7 @@ app.UseExtensionLearning();
 app.MapGet("/api/health", () => Results.Ok(new { status = "ok" }));
 app.MapFormatsEndpoint();
 app.MapDownloadEndpoints();
+app.MapListEndpoints();
 app.MapSettingsEndpoints();
 app.MapPlaybackEndpoints();
 app.MapAppEndpoints();
