@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { panelView, frameMessage, openListView, panelUrl, appOrigin, STOPPED_TEXT } from './panel.js';
+import { panelView, frameMessage, openListView, panelUrl, appOrigin, latestWins, STOPPED_TEXT } from './panel.js';
 import { OFFLINE_TEXT } from './applist.js';
 import { HEALTH_TEXT } from './health.js';
 import { NOT_SET_UP_TEXT } from './launch.js';
@@ -63,4 +63,31 @@ test('open: a tab when there is no side panel, no window, or it refuses', async 
   const warn = console.warn; console.warn = () => {};
   try { assert.equal(await openListView({ chromeApi: refusing, windowId: 7, fallback }), 'tab'); } finally { console.warn = warn; }
   assert.equal(tabs, 3);
+});
+
+test('one load at a time: a call during a load makes exactly one more load after it, not lost', async () => {
+  const runs = [];
+  let release;
+  const load = latestWins(async () => {
+    runs.push(runs.length);
+    if (runs.length === 1) await new Promise((r) => { release = r; });
+  });
+  const first = load();
+  await Promise.resolve();
+  load(); load(); // e.g. token then port saved in Settings while the panel was starting the App
+  assert.equal(runs.length, 1);
+  release();
+  await first;
+  assert.deepEqual(runs, [0, 1]);
+  await load(); // idle again: runs right away
+  assert.deepEqual(runs, [0, 1, 2]);
+});
+
+test('one load at a time: a load that throws still lets the next one run', async () => {
+  let n = 0;
+  const load = latestWins(async () => { n += 1; if (n === 1) throw new Error('boom'); });
+  const err = console.error; console.error = () => {};
+  try { await load(); } finally { console.error = err; }
+  await load();
+  assert.equal(n, 2);
 });

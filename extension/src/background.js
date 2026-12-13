@@ -419,7 +419,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
   }
   if (msg?.type === 'check-health') {
     // Side panel: its page can't reach the App; check now so the panel can say so.
-    refreshHealth();
+    refreshHealth().catch((e) => console.error('could not check the App', e));
     return false;
   }
   if (msg?.type === 'formats') {

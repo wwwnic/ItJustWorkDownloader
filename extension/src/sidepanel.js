@@ -3,7 +3,7 @@
 
 import { getSettings } from './api.js';
 import { STARTING_TEXT } from './launch.js';
-import { panelView, panelUrl, appOrigin, frameMessage } from './panel.js';
+import { panelView, panelUrl, appOrigin, frameMessage, latestWins } from './panel.js';
 
 const frame = document.getElementById('frame');
 const message = document.getElementById('message');
@@ -36,9 +36,11 @@ function render(view) {
   else showMessage(view.text, { action: view.action, label: view.label });
 }
 
-/** Start the App if it isn't answering (same as the popup), then show the list. */
-async function load() {
-  if (loading) return;
+/**
+ * Start the App if it isn't answering (same as the popup), then show the list. One load at a time; a token or
+ * port saved in Settings during a load makes one more load after it, so the change isn't missed.
+ */
+const load = latestWins(async () => {
   loading = true;
   try {
     ({ port } = await getSettings());
@@ -51,7 +53,7 @@ async function load() {
   } finally {
     loading = false;
   }
-}
+});
 
 let lastCheck = 0;
 window.addEventListener('message', async (event) => {

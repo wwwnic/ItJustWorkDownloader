@@ -35,6 +35,27 @@ export function frameMessage(event, frameWindow, port) {
 }
 
 /**
+ * One run of fn at a time. A call while one runs isn't lost: fn runs once more when it ends (any number of
+ * calls meanwhile make one more run), so a Settings change during a load is still applied.
+ * @returns {() => Promise<void>} resolves when the runs it caused are done
+ */
+export function latestWins(fn) {
+  let running = null;
+  let again = false;
+  const run = () => {
+    if (running) { again = true; return running; }
+    running = (async () => {
+      do {
+        again = false;
+        try { await fn(); } catch (e) { console.error(e); }
+      } while (again);
+    })().finally(() => { running = null; });
+    return running;
+  };
+  return run;
+}
+
+/**
  * "Open download list": the side panel where the browser has one, else today's tab (fallback).
  * Called straight from the click or shortcut: sidePanel.open needs the user's gesture, so nothing is awaited first.
  * @returns {Promise<'panel'|'tab'>}
