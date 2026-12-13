@@ -471,20 +471,18 @@ public class DownloadListSearchTests
     }
 
     [Fact]
-    public async Task Bulk_delete_by_filter_minus_except_keeps_files_unless_asked_and_keeps_the_history()
+    public async Task Bulk_delete_by_filter_minus_except_keeps_files_unless_asked()
     {
         using var app = new AppFactory();
         using var client = app.CreateAuthedClient();
         var files = Enumerable.Range(1, 4).Select(i => DoneFile(app, "show", $"Show S01E0{i}")).ToList();
         var rows = files.Select((f, i) => Add(app, $"Show S01E0{i + 1}", minutes: i, filePath: f)).ToList();
-        foreach (var r in rows) Store(app).Remember(r, "key-" + r.Id);
         var other = Add(app, "Other");
 
         var result = await Bulk(client, new { action = "delete", filter = new { q = "show s01" }, except = new[] { rows[3].Id } });
         Assert.Equal(3, (int)result["done"]!);
         Assert.All(files.Take(3), f => Assert.True(File.Exists(f)));
         Assert.Equal([rows[3].Id, other.Id], Store(app).All().Select(d => d.Id).Order());
-        Assert.Single(Store(app).History("key-" + rows[0].Id)); // still remembered as downloaded
 
         result = await Bulk(client, new { action = "delete", deleteFile = true, ids = new[] { rows[3].Id, 999_999L } });
         Assert.Equal(1, (int)result["done"]!);

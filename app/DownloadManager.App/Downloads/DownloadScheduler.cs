@@ -22,8 +22,9 @@ public sealed record NewFileDownload(FileRequest Request, string? PageUrl, strin
 public sealed record CreateResult(Download? Download, PreviousDownload? Duplicate);
 
 /// <summary>
-/// The "already downloaded" answer: the newest Download History entry for the address. Download: its row while
-/// still in the Download List (with live progress), else null. FileExists: the file is on disk right now.
+/// The "already downloaded" answer: the newest row in the Download List asked for at that address, that you still have.
+/// Download: that row (with live progress). FileExists: the file is on disk right now. InList: always true (the
+/// check only reads the list; kept for the Extension's sake).
 /// </summary>
 public sealed record PreviousDownload(string Title, DateTimeOffset DownloadedAt, string? FileName, bool FileExists, bool InList,
     [property: System.Text.Json.Serialization.JsonIgnore] Download? Download);
@@ -485,7 +486,7 @@ public sealed class DownloadScheduler(
     {
         lock (gate) // duplicate check + reserve the file name + insert + take a slot atomically
         {
-            var key = HistoryKey.For(input.PageUrl) ?? HistoryKey.For(input.MediaUrl);
+            var key = DuplicateKey.For(input.PageUrl) ?? DuplicateKey.For(input.MediaUrl);
             if (!input.Force && FindPrevious(key) is { } previous)
                 return new CreateResult(null, previous);
 
@@ -508,8 +509,7 @@ public sealed class DownloadScheduler(
             }
             d.OutputStem = FileNames.FreeStem(settings.DownloadFolder, TrimToNull(input.Title), StemTaken);
             d.WaitingOrder = store.NextWaitingOrder();
-            store.Insert(d);
-            if (key is not null) store.Remember(d, key);
+            store.Insert(d, key);
             StartWaiting();
             return new CreateResult(downloading.TryGetValue(d.Id, out var r) ? r.Snapshot() : store.Get(d.Id) ?? d, null);
         }
@@ -523,7 +523,7 @@ public sealed class DownloadScheduler(
     {
         lock (gate)
         {
-            var key = HistoryKey.For(input.LinkUrl) ?? HistoryKey.For(input.Request.Url);
+            var key = DuplicateKey.For(input.LinkUrl) ?? DuplicateKey.For(input.Request.Url);
             if (!input.Force && FindPreviousFile(input.LinkUrl, input.Request.Url) is { } previous)
                 return new CreateResult(null, previous);
             var name = input.Probe.FileName ?? TrimToNull(input.SuggestedName) ?? NameFromUrl(input.Request.Url);
@@ -544,8 +544,7 @@ public sealed class DownloadScheduler(
             d.OutputStem = FileNames.FreeFilePath(settings.DownloadFolder, name, FilePathTaken);
             d.Title = Path.GetFileName(d.OutputStem);
             d.WaitingOrder = store.NextWaitingOrder();
-            store.Insert(d);
-            if (key is not null) store.Remember(d, key);
+            store.Insert(d, key);
             StartWaiting();
             return new CreateResult(downloading.TryGetValue(d.Id, out var r) ? r.Snapshot() : store.Get(d.Id) ?? d, null);
         }
@@ -565,27 +564,30 @@ public sealed class DownloadScheduler(
     }
 
     /// <summary>
-    /// The "already downloaded" check, the same for videos and files: the newest Download History entry for the
-    /// address (<see cref="HistoryKey"/>), one still in the Download List first. Any state counts; a deleted row
-    /// still counts. Null when the address is new. Call under <c>gate</c>.
+    /// The "already downloaded" check, the same for videos and files: is a row in the Download List asked for at that
+    /// address (<see cref="DuplicateKey"/>) something you still have? Waiting, Downloading, Paused and Failed rows
+    /// count (you'd resume or retry it); a Done row counts while its file is on disk. A deleted row is forgotten.
+    /// Newest first. Null when nothing counts. Call under <c>gate</c>.
     /// </summary>
     PreviousDownload? FindPrevious(string? key)
     {
         if (key is null) return null;
-        var entries = store.History(key);
-        foreach (var e in entries)
-            if (e.DownloadId is { } id && Get(id) is { } live)
-                return new PreviousDownload(live.Title, live.CreatedAt, FileNameOf(live.FilePath), FileThere(live.FilePath), true, live);
-        if (entries.FirstOrDefault() is not { } last) return null;
-        return new PreviousDownload(last.Title, last.CreatedAt, FileNameOf(last.FilePath), FileThere(last.FilePath), false, null);
+        foreach (var row in store.WithDuplicateKey(key))
+        {
+            var d = Get(row.Id) ?? row; // live progress
+            var there = FileThere(d.FilePath);
+            if (d.State == DownloadState.Done && !there) continue; // its file was deleted outside the App
+            return new PreviousDownload(d.Title, d.CreatedAt, FileNameOf(d.FilePath), there, true, d);
+        }
+        return null;
     }
 
     /// <summary>
-    /// The check for a File Download: its link, then its URL (rows from before the Download History were
-    /// remembered by URL; for a link that doesn't redirect both are the same).
+    /// The check for a File Download: its link, then its URL (rows from before the check are found by URL; for a link
+    /// that doesn't redirect both are the same).
     /// </summary>
     PreviousDownload? FindPreviousFile(string? linkUrl, string url) =>
-        FindPrevious(HistoryKey.For(linkUrl)) ?? FindPrevious(HistoryKey.For(url));
+        FindPrevious(DuplicateKey.For(linkUrl)) ?? FindPrevious(DuplicateKey.For(url));
 
     /// <summary>
     /// Same check, before the File Engine's probe: a repeat click answers at once and never reaches the server

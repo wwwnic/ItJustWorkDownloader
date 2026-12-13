@@ -9,7 +9,10 @@ using static DownloadManager.Tests.FileDownloadTests;
 
 namespace DownloadManager.Tests;
 
-/// <summary>The one "already downloaded" check (already-downloaded 01): Download History, videos and files alike.</summary>
+/// <summary>
+/// The one "already downloaded" check, videos and files alike (already-downloaded 01), for what you still have:
+/// a row in the Download List, Done ones only while their file is on disk (only-what-i-have).
+/// </summary>
 public class AlreadyDownloadedTests
 {
     static async Task<JsonObject> Json(HttpResponseMessage r) => (await r.Content.ReadFromJsonAsync<JsonObject>())!;
@@ -28,48 +31,62 @@ public class AlreadyDownloadedTests
         return url;
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_deleted_download_is_forgotten_with_or_without_its_file(bool deleteFile)
+    {
+        using var app = new AppFactory();
+        using var client = app.CreateAuthedClient();
+        var url = NewVideoUrl();
+        var first = await Video(client, url);
+        Assert.Equal("Done", State(await WaitSettled(client, Id(first))));
+        Assert.Equal(HttpStatusCode.OK, (await client.DeleteAsync($"/api/downloads/{Id(first)}?deleteFile={deleteFile}")).StatusCode);
+
+        var again = await client.PostAsJsonAsync("/api/downloads", new { pageUrl = url, formatId = "18" });
+
+        Assert.Equal(HttpStatusCode.Created, again.StatusCode);
+    }
+
     [Fact]
-    public async Task A_deleted_video_still_counts_with_its_date_and_its_file_on_disk()
+    public async Task A_done_download_you_still_have_answers_with_its_date_and_file()
     {
         using var app = new AppFactory();
         using var client = app.CreateAuthedClient();
         var url = NewVideoUrl();
         var first = await Video(client, url);
         var done = await WaitSettled(client, Id(first));
-        Assert.Equal("Done", State(done));
-        Assert.Equal(HttpStatusCode.OK, (await client.DeleteAsync($"/api/downloads/{Id(first)}")).StatusCode);
 
         var again = await client.PostAsJsonAsync("/api/downloads", new { pageUrl = url, formatId = "22", title = "Other" });
 
         Assert.Equal(HttpStatusCode.Conflict, again.StatusCode);
         var body = await Json(again);
         Assert.Equal("duplicate", (string)body["error"]!);
-        Assert.Null(body["download"]);
+        Assert.Equal("You already have this", (string)body["message"]!);
+        Assert.Equal(Id(first), (long)body["download"]!["id"]!);
         var previous = body["previous"]!.AsObject();
         Assert.Equal("Clip", (string)previous["title"]!);
-        Assert.False((bool)previous["inList"]!);
+        Assert.True((bool)previous["inList"]!);
         Assert.True((bool)previous["fileExists"]!);
         Assert.Equal(Path.GetFileName((string)done["filePath"]!), (string)previous["fileName"]!);
         Assert.Equal(DateTimeOffset.Parse((string)first["createdAt"]!), DateTimeOffset.Parse((string)previous["downloadedAt"]!));
-        Assert.Empty(await List(client));
     }
 
     [Fact]
-    public async Task Deleted_with_its_file_says_the_file_is_gone_and_force_downloads_again()
+    public async Task A_done_download_whose_file_was_deleted_outside_the_app_does_not_count()
     {
+        await using var server = new FileServer();
+        var url = server.Serve("/gone.bin", new ServedFile { Content = FileServer.RandomBytes(1000) });
         using var app = new AppFactory();
         using var client = app.CreateAuthedClient();
-        var url = NewVideoUrl();
-        var first = await Video(client, url);
-        await WaitSettled(client, Id(first));
-        await client.DeleteAsync($"/api/downloads/{Id(first)}?deleteFile=true");
+        var done = await WaitSettled(client, Id(await CreateFile(client, url)));
+        Assert.Equal("Done", State(done));
+        File.Delete((string)done["filePath"]!); // removed in Explorer: you no longer have it
 
-        var again = await client.PostAsJsonAsync("/api/downloads", new { pageUrl = url, formatId = "18" });
+        var again = await PostFile(client, new { url, fileName = "gone.bin" });
 
-        Assert.Equal(HttpStatusCode.Conflict, again.StatusCode);
-        Assert.False((bool)(await Json(again))["previous"]!["fileExists"]!);
-        var forced = await Video(client, url, force: true);
-        Assert.Equal("Done", State(await WaitSettled(client, Id(forced))));
+        Assert.Equal(HttpStatusCode.Created, again.StatusCode);
+        Assert.Equal(2, (await List(client)).Count);
     }
 
     [Fact]
@@ -163,34 +180,60 @@ public class AlreadyDownloadedTests
         Assert.Equal(HttpStatusCode.Conflict, video.StatusCode);
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task Rows_from_before_the_upgrade_are_remembered(bool dropTable)
+    [Fact]
+    public async Task An_older_database_keeps_what_is_still_listed_and_forgets_deleted_rows()
     {
         var root = Path.Combine(Path.GetTempPath(), "dm-tests", Guid.NewGuid().ToString("N"));
-        var url = NewVideoUrl();
-        long id;
+        await using var server = new FileServer();
+        var signed = server.Serve("/cdn/sig1/a.bin", new ServedFile { Content = FileServer.RandomBytes(100) });
+        const string link = "https://site.test/download/7";
+        const string deletedUrl = "https://site.test/watch?v=deleted-long-ago";
+        var videoUrl = NewVideoUrl();
+        long fileId, videoId;
         try
         {
             using (var app = new AppFactory(rootDir: root))
             using (var client = app.CreateAuthedClient())
-                id = Id(await WaitSettled(client, Id(await Video(client, url))));
-            // An older database: no Download History table yet.
+            {
+                var file = await PostFile(client, new { url = signed, linkUrl = link });
+                Assert.Equal(HttpStatusCode.Created, file.StatusCode);
+                fileId = Id(await Json(file));
+                videoId = Id(await WaitSettled(client, Id(await Video(client, videoUrl))));
+                await WaitSettled(client, fileId);
+            }
+            // The database as the Download History left it: no duplicate_key column, keys in a history table (the
+            // file by its link), plus an entry of a row deleted long ago.
             using (var c = new SqliteConnection($"Data Source={Path.Combine(root, DownloadStore.FileName)};Pooling=False"))
             {
                 c.Open();
                 using var cmd = c.CreateCommand();
-                cmd.CommandText = dropTable ? "DROP TABLE history" : "DELETE FROM history"; // older database / first start cut short
+                cmd.CommandText = $"""
+                    DROP INDEX downloads_duplicate;
+                    ALTER TABLE downloads DROP COLUMN duplicate_key;
+                    CREATE TABLE history (id INTEGER PRIMARY KEY AUTOINCREMENT, download_id INTEGER NULL, key TEXT NOT NULL,
+                        title TEXT NOT NULL, file_path TEXT NULL, created_at TEXT NOT NULL);
+                    INSERT INTO history (download_id, key, title, created_at) VALUES ({fileId}, '{link}', 'a.bin', '2026-12-01T00:00:00Z');
+                    INSERT INTO history (download_id, key, title, created_at) VALUES (NULL, '{deletedUrl}', 'Old', '2026-10-01T00:00:00Z');
+                    """;
                 cmd.ExecuteNonQuery();
             }
 
             using var restarted = new AppFactory(writeSettings: false, rootDir: root);
             using var again = restarted.CreateAuthedClient();
-            var answer = await again.PostAsJsonAsync("/api/downloads", new { pageUrl = url, formatId = "18" });
 
-            Assert.Equal(HttpStatusCode.Conflict, answer.StatusCode);
-            Assert.Equal(id, (long)(await Json(answer))["download"]!["id"]!);
+            var fileAgain = await PostFile(again, new { url = signed + "?other-signature", linkUrl = link });
+            Assert.Equal(HttpStatusCode.Conflict, fileAgain.StatusCode);
+            Assert.Equal(fileId, (long)(await Json(fileAgain))["download"]!["id"]!);
+            var videoAgain = await again.PostAsJsonAsync("/api/downloads", new { pageUrl = videoUrl, formatId = "18" });
+            Assert.Equal(HttpStatusCode.Conflict, videoAgain.StatusCode); // no history entry: keyed from the row itself
+            Assert.Equal(videoId, (long)(await Json(videoAgain))["download"]!["id"]!);
+            var deletedAgain = await again.PostAsJsonAsync("/api/downloads", new { pageUrl = deletedUrl, formatId = "18" });
+            Assert.Equal(HttpStatusCode.Created, deletedAgain.StatusCode);
+            using var check = new SqliteConnection($"Data Source={Path.Combine(root, DownloadStore.FileName)};Pooling=False");
+            check.Open();
+            using var tables = check.CreateCommand();
+            tables.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE name = 'history'";
+            Assert.Equal(0L, (long)tables.ExecuteScalar()!);
         }
         finally
         {
@@ -238,7 +281,7 @@ public class AlreadyDownloadedTests
         var url = server.Serve("/old.bin", new ServedFile { Content = FileServer.RandomBytes(100) });
         using var app = new AppFactory();
         using var client = app.CreateAuthedClient();
-        await CreateFile(client, url); // like a row from before the Download History: no link
+        await CreateFile(client, url); // like a row from before the check: no link
 
         var again = await PostFile(client, new { url, linkUrl = "https://site.test/get/old" });
 
