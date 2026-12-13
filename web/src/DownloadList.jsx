@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { listDownloads } from './api.js'
+import { listDownloads, embedded, openInTab, reportUnreachable } from './api.js'
 import { percent, size, speed } from './units.js'
 import RowActions from './RowActions.jsx'
 import Settings from './Settings.jsx'
@@ -23,9 +23,10 @@ export default function DownloadList() {
       setDownloads(await listDownloads())
       setError(null)
     } catch (e) {
-      setError(e.status === 401
-        ? 'The App rejected the token. Reload the page from the App (http://127.0.0.1:<port>/).'
-        : 'Cannot reach the App. Is it running?')
+      if (embedded && e.status !== 401) reportUnreachable()
+      setError(e.status !== 401 ? 'Cannot reach the App. Is it running?'
+        : embedded ? 'The App rejected the token. Check the token in the Extension settings.'
+          : 'The App rejected the token. Reload the page from the App (http://127.0.0.1:<port>/).')
     }
     clearTimeout(timer.current) // an onChanged() poll may have raced this one
     if (alive.current) timer.current = setTimeout(poll, POLL_MS)
@@ -39,7 +40,10 @@ export default function DownloadList() {
 
   return (
     <main>
-      <h1>Download List</h1>
+      <header className="top">
+        <h1>Download List</h1>
+        {embedded && <button type="button" className="link open-tab" onClick={openInTab} title="The full page in a tab">Open in a tab ↗</button>}
+      </header>
       <Settings onLoaded={setSettings} />
       {error && <p className="error">{error}</p>}
       {downloads === null && !error && <p>Loading…</p>}
@@ -65,8 +69,8 @@ export default function DownloadList() {
                   <span className="kind" title={d.kind === 'File' ? 'File' : 'Video'}>{d.kind === 'File' ? '📄' : '🎬'}</span>
                   {d.title || d.pageUrl || d.mediaUrl}
                 </td>
-                <td>{d.formatLabel || d.formatId}</td>
-                <td>
+                <td data-label="Format">{d.formatLabel || d.formatId}</td>
+                <td className="state-cell">
                   <span className={`state state-${d.state.toLowerCase()}`}>{d.state}</span>
                   {d.state === 'Failed' && d.errorMessage && <div className="reason">{d.errorMessage}</div>}
                 </td>
@@ -74,10 +78,10 @@ export default function DownloadList() {
                   <BufferBar download={d} />
                   <span>{percent(d.progressPercent)}</span>
                 </td>
-                <td>{speed(d.speedBytesPerSecond)}</td>
-                <td><Connections download={d} settings={settings} onChanged={poll} /></td>
-                <td>{size(d)}</td>
-                <td><RowActions download={d} onChanged={poll} /></td>
+                <td data-label="Speed">{speed(d.speedBytesPerSecond)}</td>
+                <td data-label="Connections"><Connections download={d} settings={settings} onChanged={poll} /></td>
+                <td data-label="Size">{size(d)}</td>
+                <td className="actions"><RowActions download={d} onChanged={poll} /></td>
               </tr>
             ))}
           </tbody>

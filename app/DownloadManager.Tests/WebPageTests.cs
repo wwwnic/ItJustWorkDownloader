@@ -177,4 +177,49 @@ public class WebPageTests
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal("console.log('hi')", await response.Content.ReadAsStringAsync());
     }
+    // Side panel: the Extension shows the page in a frame and hands it the token itself, so /panel carries none.
+    [Theory]
+    [InlineData("", "")]                     // plain request
+    [InlineData("cross-site", "iframe")]     // the Extension's side panel (or any other page) framing it
+    public async Task Panel_page_is_served_without_token_and_only_extension_pages_may_frame_it(string site, string dest)
+    {
+        using var app = AppWithBuiltPage();
+        using var client = app.CreateClient();
+        var request = new HttpRequestMessage(HttpMethod.Get, "/panel");
+        if (site.Length > 0) request.Headers.Add("Sec-Fetch-Site", site);
+        if (dest.Length > 0) { request.Headers.Add("Sec-Fetch-Mode", "navigate"); request.Headers.Add("Sec-Fetch-Dest", dest); }
+
+        var response = await client.SendAsync(request);
+        var html = await response.Content.ReadAsStringAsync();
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains("""<meta name="dm-token" content="">""", html);
+        Assert.DoesNotContain(app.Token, html);
+        Assert.DoesNotContain("__DM_TOKEN__", html);
+        Assert.Equal("frame-ancestors chrome-extension: moz-extension:", response.Headers.GetValues("Content-Security-Policy").Single());
+        Assert.Contains("no-store", response.Headers.CacheControl?.ToString());
+    }
+
+    [Fact]
+    public async Task Panel_page_under_foreign_host_is_403()
+    {
+        using var app = AppWithBuiltPage();
+        using var client = app.CreateClient();
+        var request = new HttpRequestMessage(HttpMethod.Get, "/panel");
+        request.Headers.Host = "evil.example";
+
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.SendAsync(request)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Panel_page_not_built_is_404_with_build_hint()
+    {
+        using var app = new AppFactory();
+        using var client = app.CreateClient();
+
+        var response = await client.GetAsync("/panel");
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Contains("npm run build", await response.Content.ReadAsStringAsync());
+    }
 }

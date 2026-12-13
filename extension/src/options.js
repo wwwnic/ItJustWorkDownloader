@@ -3,6 +3,7 @@ import { HEALTH_TEXT } from './health.js';
 import { openList, OFFLINE_TEXT } from './applist.js';
 import { PREPARE_DEFAULT } from './prepare.js';
 import { offlineText } from './launch.js';
+import { openListView } from './panel.js';
 
 const tokenEl = document.getElementById('token');
 const portEl = document.getElementById('port');
@@ -24,15 +25,22 @@ document.getElementById('form').addEventListener('submit', async (e) => {
   await showPairing();
 });
 
-document.getElementById('open-list').addEventListener('click', async (e) => {
+// "Open download list": the side panel (it starts the App itself), else the App's page in a tab.
+let pageWindowId = null; // known before any click: sidePanel.open must be called at once, within the click
+chrome.windows.getCurrent().then((w) => { pageWindowId = w.id; }).catch(() => {});
+document.getElementById('open-list').addEventListener('click', (e) => {
   e.preventDefault();
+  openListView({ windowId: pageWindowId, fallback: openListInTab });
+});
+
+async function openListInTab() {
   const note = document.getElementById('open-list-note');
   note.textContent = '';
   const { start } = await chrome.runtime.sendMessage({ type: 'start-app' }).catch(() => ({}));
   const { port } = await getSettings();
   const { id: windowId } = await chrome.windows.getCurrent();
   if ((await openList({ port, windowId })) === 'offline') note.textContent = offlineText(start, OFFLINE_TEXT);
-});
+}
 
 chrome.commands
   .getAll()

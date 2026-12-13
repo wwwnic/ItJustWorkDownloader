@@ -9,6 +9,7 @@ import { badgeFor } from './health.js';
 import { noteSentHeaders, sentHeadersFor, playerHeaders } from './player.js';
 import { checkHealth, createFileDownload, getSettings, listFormats } from './api.js';
 import { openList, OFFLINE_TEXT } from './applist.js';
+import { openListView } from './panel.js';
 import { shouldCapture, fileBody, captureOutcome, capturedMessage, notePost, wasPosted, cookieHeader, CAPTURE_DEFAULT } from './capture.js';
 import { duplicateText } from './picker.js';
 import { startApp, oneAtATime, offlineText, recentlyFailed, startFailed, downloadStartText } from './launch.js';
@@ -411,6 +412,16 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
     })().catch((e) => reply({ health: 'offline', start: { kind: 'failed', message: String(e?.message ?? e) } }));
     return true;
   }
+  if (msg?.type === 'open-list-tab') {
+    // Side panel's "Open in a tab": the full page in a tab (reuses one already showing it).
+    showList().catch((e) => console.error('could not open the download list', e));
+    return false;
+  }
+  if (msg?.type === 'check-health') {
+    // Side panel: its page can't reach the App; check now so the panel can say so.
+    refreshHealth();
+    return false;
+  }
   if (msg?.type === 'formats') {
     // A click in the popup: the kept answer, the running request's, or a new request at once.
     (async () => {
@@ -575,9 +586,9 @@ chrome.notifications.onClicked.addListener(async (id) => {
   await showList();
 });
 
-// ---- download list: keyboard shortcut (manifest "commands") ----
+// ---- download list: keyboard shortcut (manifest "commands"), and the full page in a tab ----
 
-/** Bring the App's page forward (or open it); a notification says so when the App isn't running. */
+/** Bring the App's page forward in a tab (or open it); a notification says so when the App isn't running. */
 async function showList() {
   const { start } = await ensureApp();
   const { port } = await getSettings();
@@ -586,8 +597,11 @@ async function showList() {
     notify(`list-offline-${Date.now()}`, 'Download list', offlineText(start, OFFLINE_TEXT));
 }
 
-chrome.commands.onCommand.addListener((command) => {
-  if (command === 'open-download-list') showList().catch((e) => console.error('could not open the download list', e));
+// The shortcut opens the side panel (it starts the App itself); a tab where there's no side panel.
+// sidePanel.open must be called right away, while Chrome still counts the key press as the user's gesture.
+chrome.commands.onCommand.addListener((command, tab) => {
+  if (command !== 'open-download-list') return;
+  openListView({ windowId: tab?.windowId, fallback: showList }).catch((e) => console.error('could not open the download list', e));
 });
 
 ensureAlarm();

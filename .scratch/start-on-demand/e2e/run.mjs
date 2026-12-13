@@ -159,15 +159,21 @@ await page.reload();
 await sleep(36000); // the health alarm runs every 30 s
 check('6 a page with a video doesn\'t start the App (only using the Extension does)', !(await appAnswers()) && (await health()) === 'offline');
 
+// "Open download list" opens Chrome's side panel (since the side panel change): the App's page in its frame.
+// Neither is a Playwright page, so they're found in CDP's target list.
+const panelListShown = async () => (await (await fetch('http://127.0.0.1:9336/json/list')).json())
+  .some((t) => t.type === 'iframe' && t.url === `http://127.0.0.1:${PORT}/panel`) && (await appAnswers());
+const closePanel = () => worker.evaluate(async () => { const w = await chrome.windows.getLastFocused(); await chrome.sidePanel.close?.({ windowId: w.id }); });
+
 // 7. App closed: "Open download list" (shortcut, settings page) starts it, and the list opens.
 const options = await ctx.newPage();
 await options.goto(`chrome-extension://${extId}/src/options.html`);
-const before = ctx.pages().length;
+await options.waitForTimeout(500);
 await options.click('#open-list');
-const listTab = await waitFor(() => ctx.pages().find((p) => p.url().startsWith(`http://127.0.0.1:${PORT}/`)), 'list tab', 40000);
-await listTab?.waitForLoadState().catch(() => {});
-check('7 Open download list starts the App and opens the list', !!listTab && (await listTab.title()) === 'Download Manager', listTab && (await listTab.title()));
-await listTab?.close();
+const list7 = await waitFor(panelListShown, 'list in the side panel', 40000);
+check('7 Open download list starts the App and opens the list (side panel)', !!list7);
+await closePanel();
+await options.close();
 
 // 8. Both at once (popup + a download): one start, one App.
 await stopApp();
@@ -247,10 +253,9 @@ const p15 = await openPopup();
 await p15.waitForSelector('#status', { state: 'hidden', timeout: 40000 }).catch(() => {});
 await stopApp(); // closed again while the popup stays open: the button has to start it itself
 await p15.click('#open-list');
-const list15 = await waitFor(() => ctx.pages().find((p) => p.url().startsWith(`http://127.0.0.1:${PORT}/`)), 'list tab from popup', 40000);
-await list15?.waitForLoadState().catch(() => {});
-check('15 the popup\'s Open download list starts the App and opens the list', !!list15 && (await list15.title()) === 'Download Manager');
-await list15?.close();
+const list15 = await waitFor(panelListShown, 'list in the side panel from popup', 40000);
+check('15 the popup\'s Open download list starts the App and opens the list (side panel)', !!list15);
+await closePanel();
 
 // 16. A start slower than Chrome's wait (~15 s): Chrome has saved the file by then, so the App doesn't take a second copy.
 await waitFor(appAnswers, 'App before 16', 20000);

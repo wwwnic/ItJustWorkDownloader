@@ -1,0 +1,89 @@
+// The side panel: starts the App if needed (start on demand, through the background), then shows the App's
+// own page in a frame and hands it the token. A message with Try again / Settings when the App can't be used.
+
+import { getSettings } from './api.js';
+import { STARTING_TEXT } from './launch.js';
+import { panelView, panelUrl, appOrigin, frameMessage } from './panel.js';
+
+const frame = document.getElementById('frame');
+const message = document.getElementById('message');
+const text = document.getElementById('text');
+const retry = document.getElementById('retry');
+const settings = document.getElementById('settings');
+
+let port = null;
+let loading = false;
+
+function showMessage(words, { busy = false, action = null, label = 'Try again' } = {}) {
+  frame.hidden = true;
+  frame.removeAttribute('src'); // a stopped App's page would only show its own error
+  message.hidden = false;
+  text.className = `text ${busy ? 'busy' : 'problem'}`;
+  text.replaceChildren(...(busy ? [Object.assign(document.createElement('span'), { className: 'spinner' })] : []), words);
+  retry.hidden = action !== 'retry';
+  retry.textContent = label;
+  settings.hidden = action !== 'settings';
+}
+
+function showFrame() {
+  message.hidden = true;
+  frame.hidden = false;
+  if (frame.getAttribute('src') !== panelUrl(port)) frame.src = panelUrl(port);
+}
+
+function render(view) {
+  if (view.kind === 'frame') showFrame();
+  else showMessage(view.text, { action: view.action, label: view.label });
+}
+
+/** Start the App if it isn't answering (same as the popup), then show the list. */
+async function load() {
+  if (loading) return;
+  loading = true;
+  try {
+    ({ port } = await getSettings());
+    const { health = 'offline' } = await chrome.storage.session.get('health');
+    showMessage(health === 'offline' ? STARTING_TEXT : 'Connecting…', { busy: true });
+    const out = await chrome.runtime.sendMessage({ type: 'start-app' });
+    render(panelView(out?.health ?? 'offline', out?.start));
+  } catch (e) {
+    showMessage(`The download list could not open: ${e?.message ?? e}`, { action: 'retry' });
+  } finally {
+    loading = false;
+  }
+}
+
+let lastCheck = 0;
+window.addEventListener('message', async (event) => {
+  switch (frameMessage(event, frame.contentWindow, port)) {
+    case 'ready': {
+      // Only to the App's origin: if the frame went anywhere else, the token isn't delivered.
+      const { token } = await getSettings();
+      frame.contentWindow?.postMessage({ type: 'dm-token', token }, appOrigin(port));
+      break;
+    }
+    case 'open-tab':
+      chrome.runtime.sendMessage({ type: 'open-list-tab' });
+      break;
+    case 'unreachable':
+      // The page can't reach the App: check Health now rather than at the next 30 s check (at most every 3 s).
+      if (Date.now() - lastCheck > 3000) {
+        lastCheck = Date.now();
+        chrome.runtime.sendMessage({ type: 'check-health' });
+      }
+      break;
+  }
+});
+
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && (changes.token || changes.port)) return load();
+  if (area !== 'session' || !changes.health || loading) return;
+  const health = changes.health.newValue;
+  if (health === 'paired' && frame.hidden) load(); // the App is back (started elsewhere): show the list again
+  else if (health !== 'paired' && !frame.hidden) render(panelView(health, null, { stopped: true }));
+});
+
+retry.addEventListener('click', load);
+settings.addEventListener('click', () => chrome.runtime.openOptionsPage());
+
+load();

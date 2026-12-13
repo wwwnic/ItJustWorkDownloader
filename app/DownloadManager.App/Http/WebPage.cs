@@ -28,6 +28,7 @@ public static class WebPage
 
         app.MapGet("/", (HttpContext ctx, AppSettings settings) => ServeIndex(ctx, settings, dir));
         app.MapGet("/index.html", (HttpContext ctx, AppSettings settings) => ServeIndex(ctx, settings, dir));
+        app.MapGet("/panel", (HttpContext ctx) => ServePanel(ctx, dir));
         return app;
     }
 
@@ -45,6 +46,31 @@ public static class WebPage
         return Results.Content(html, "text/html; charset=utf-8");
     }
 
+    /// <summary>Who may frame <c>/panel</c>: extension pages only (the Extension's side panel; Firefox's sidebar later).</summary>
+    public const string PanelFrameAncestors = "frame-ancestors chrome-extension: moz-extension:";
+
+    /// <summary>
+    /// The same page for the Extension's side panel, which can only show it in a frame. It carries no token, so
+    /// serving it to anyone gives nothing away: the panel hands the token to the page's own origin (postMessage).
+    /// Loopback Host only (DNS rebinding), and only extension pages may frame it.
+    /// </summary>
+    static IResult ServePanel(HttpContext ctx, string dir)
+    {
+        if (!IsLoopbackHost(ctx.Request))
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
+
+        var path = Path.Combine(dir, "index.html");
+        if (!File.Exists(path))
+            return Results.NotFound("Web page not built. Run `npm install && npm run build` in /web.");
+
+        var html = File.ReadAllText(path).Replace(TokenPlaceholder, "");
+        ctx.Response.Headers.CacheControl = "no-store";
+        ctx.Response.Headers.ContentSecurityPolicy = PanelFrameAncestors;
+        return Results.Content(html, "text/html; charset=utf-8");
+    }
+
+    static bool IsLoopbackHost(HttpRequest req) => req.Host.Host is "127.0.0.1" or "localhost" or "[::1]";
+
     /// <summary>
     /// The token-bearing page is only for a browser tab opened on the App itself.
     /// Host must be loopback (blocks DNS rebinding); a fetch from any other page (e.g. the
@@ -56,7 +82,7 @@ public static class WebPage
     /// </summary>
     static bool IsOwnPageRequest(HttpRequest req)
     {
-        if (req.Host.Host is not ("127.0.0.1" or "localhost" or "[::1]")) return false;
+        if (!IsLoopbackHost(req)) return false;
 
         var site = req.Headers["Sec-Fetch-Site"].ToString();
         var topLevelNavigation = req.Headers["Sec-Fetch-Mode"] == "navigate" && req.Headers["Sec-Fetch-Dest"] == "document";

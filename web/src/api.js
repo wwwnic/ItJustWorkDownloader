@@ -1,7 +1,37 @@
-// HTTP API client for the App's own page. The token comes from <meta name="dm-token">,
-// filled in by the App when it serves index.html.
+// HTTP API client for the App's own page. The token comes from <meta name="dm-token">, filled in by the App
+// when it serves index.html in a tab. In the Extension's side panel the App serves the page without it
+// (/panel): the panel hands it over once (postMessage), see tokenReady().
 
-const token = document.querySelector('meta[name="dm-token"]')?.content ?? ''
+let token = document.querySelector('meta[name="dm-token"]')?.content ?? ''
+
+/** In the Extension's side panel: the page sits in a frame and the App served it without the token. */
+export const embedded = token === '' && window.parent !== window
+
+/** Resolves once the token is known: at once in a tab; in the side panel, when the panel sends it. */
+export function tokenReady() {
+  if (!embedded) return Promise.resolve()
+  return new Promise((resolve) => {
+    function onMessage(event) {
+      // Only the frame's own parent (the side panel), and only the first token.
+      if (event.source !== window.parent || event.data?.type !== 'dm-token' || typeof event.data.token !== 'string') return
+      window.removeEventListener('message', onMessage)
+      token = event.data.token
+      resolve()
+    }
+    window.addEventListener('message', onMessage)
+    window.parent.postMessage({ type: 'dm-panel-ready' }, '*') // nothing secret: just "send me the token"
+  })
+}
+
+/** Side panel: ask the panel to open the full page in a tab. */
+export function openInTab() {
+  window.parent.postMessage({ type: 'dm-open-tab' }, '*')
+}
+
+/** Side panel: tell the panel the App isn't answering, so it checks at once and says so. */
+export function reportUnreachable() {
+  window.parent.postMessage({ type: 'dm-unreachable' }, '*')
+}
 
 export class ApiError extends Error {
   constructor(status, message) {

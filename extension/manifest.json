@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Download Manager",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Spots videos on the current tab and takes over Chrome downloads for the local Download Manager App.",
   "icons": { "128": "icons/icon128.png" },
   "background": { "service_worker": "src/background.js", "type": "module" },
@@ -12,7 +12,8 @@
       "description": "Open the download list"
     }
   },
+  "side_panel": { "default_path": "src/sidepanel.html" },
   "options_ui": { "page": "src/options.html", "open_in_tab": true },
-  "permissions": ["webRequest", "webNavigation", "tabs", "storage", "alarms", "downloads", "cookies", "notifications", "nativeMessaging"],
+  "permissions": ["webRequest", "webNavigation", "tabs", "storage", "alarms", "downloads", "cookies", "notifications", "nativeMessaging", "sidePanel"],
   "host_permissions": ["<all_urls>"]
 }

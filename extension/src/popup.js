@@ -1,6 +1,7 @@
 import { HEALTH_TEXT } from './health.js';
 import { listFormats, createDownload, playDownload, getSettings } from './api.js';
 import { openList, OFFLINE_TEXT } from './applist.js';
+import { openListView } from './panel.js';
 import { formatsOutcome, createOutcome, playOutcome, createBody, listText, sizeText, duplicateText } from './picker.js';
 import { CAPTURE_DEFAULT, cookieHeader } from './capture.js';
 import { playerHeaders } from './player.js';
@@ -234,8 +235,11 @@ chrome.storage.onChanged.addListener((changes, area) => {
   renderPrepared();
 });
 
-// "Open download list": brings the App's page forward (or opens it); says so when the App isn't running.
+// "Open download list": the side panel (it starts the App itself). Without one: brings the App's page forward
+// in a tab (or opens it), and says so here when the App isn't running.
 const openListButton = document.getElementById('open-list');
+let popupWindowId = null; // known before any click: sidePanel.open must be called at once, within the click
+chrome.windows.getCurrent().then((w) => { popupWindowId = w.id; }).catch(() => {});
 chrome.commands
   .getAll()
   .then((cmds) => {
@@ -245,7 +249,12 @@ chrome.commands
   .catch(() => {});
 openListButton.addEventListener('click', () => openListFromPopup(openListButton));
 
-async function openListFromPopup(button) {
+function openListFromPopup(button) {
+  openListView({ windowId: popupWindowId, fallback: () => openListInTab(button) })
+    .then((shown) => shown === 'panel' && window.close());
+}
+
+async function openListInTab(button) {
   button.disabled = true;
   const { start } = await startApp();
   const { port } = await getSettings();

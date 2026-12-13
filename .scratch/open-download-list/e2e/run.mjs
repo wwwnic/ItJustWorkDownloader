@@ -1,4 +1,7 @@
 // Real-Chrome check for "Open download list" (popup button, Settings link, shortcut).
+// Since the side panel (.scratch/side-panel), these open Chrome's side panel instead of a tab; the tab described here
+// is what "Open in a tab" in the panel opens, and the fallback where Chrome has no side panel. The side panel's own
+// check is .scratch/side-panel/e2e/run.mjs.
 // Env: APP_BIN (published App), CHROME (Chrome for Testing binary), EXT (extension folder), ROOT (scratch dir).
 // With DISPLAY set Chrome runs visibly (e.g. under xvfb-run); with XDOTOOL too, the real Alt+Shift+L press is checked.
 import { chromium } from 'playwright-core';

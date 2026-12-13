@@ -101,3 +101,7 @@ _Avoid_: Error, broken
 **Download List**:
 Every Download the App knows about, past and present.
 _Avoid_: Queue, history
+
+**Side Panel**:
+Chrome's panel beside the page, where the Extension shows the App's web page (the Download List). "Open download list" opens it; the full page in a tab is one click away.
+_Avoid_: Drawer, sidebar (Firefox's name for the same thing)
