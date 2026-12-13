@@ -2,8 +2,6 @@
 
 Status: ready-for-agent
 
-Note (2026-12-13): the check now follows deletes, see `../only-what-i-have/spec.md`: the Download History is gone.
-
 ## Problem Statement
 
 When I click Download in the popup, or click a download link that the App takes over from Chrome, I'm not always sure it started. Chrome shows its download for a moment, then it disappears (the App has it), so I click again, and I end up with the same file twice. Sometimes I also download a video I already got weeks or months ago without noticing.
@@ -71,3 +69,7 @@ And a **clear sign it started**: the popup says "Added to your downloads" with a
 - Smarter matching (same YouTube video with another time stamp or tracking code). Exact address only.
 - Showing or clearing the Download History on the web page.
 - Comparing files by content.
+
+## Comments
+
+2026-12-13: the check now follows deletes, see `../only-what-i-have/spec.md`: the Download History is gone.

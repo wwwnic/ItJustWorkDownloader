@@ -566,7 +566,7 @@ public sealed class DownloadScheduler(
     /// <summary>
     /// The "already downloaded" check, the same for videos and files: is a row in the Download List asked for at that
     /// address (<see cref="DuplicateKey"/>) something you still have? Waiting, Downloading, Paused and Failed rows
-    /// count (you'd resume or retry it); a Done row counts while its file is on disk. A deleted row is forgotten.
+    /// count (you'd resume or retry it); a Done row counts unless its file was deleted. A deleted row is forgotten.
     /// Newest first. Null when nothing counts. Call under <c>gate</c>.
     /// </summary>
     PreviousDownload? FindPrevious(string? key)
@@ -575,11 +575,22 @@ public sealed class DownloadScheduler(
         foreach (var row in store.WithDuplicateKey(key))
         {
             var d = Get(row.Id) ?? row; // live progress
-            var there = FileThere(d.FilePath);
-            if (d.State == DownloadState.Done && !there) continue; // its file was deleted outside the App
-            return new PreviousDownload(d.Title, d.CreatedAt, FileNameOf(d.FilePath), there, true, d);
+            if (d.State == DownloadState.Done && FileDeleted(d.FilePath)) continue; // deleted outside the App
+            return new PreviousDownload(d.Title, d.CreatedAt, FileNameOf(d.FilePath), FileThere(d.FilePath), true, d);
         }
         return null;
+    }
+
+    /// <summary>
+    /// The file is gone while its drive is there: deleted. An unplugged drive or an offline share is not a delete
+    /// (you still have the file, it's just out of reach), so the check keeps warning.
+    /// </summary>
+    static bool FileDeleted(string? path)
+    {
+        if (path is null) return true;
+        if (File.Exists(path)) return false;
+        var root = Path.GetPathRoot(path);
+        return string.IsNullOrEmpty(root) || Directory.Exists(root);
     }
 
     /// <summary>

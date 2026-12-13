@@ -15,6 +15,7 @@ The check reads the Download List itself. A Download counts as "I have it" when 
 - it isn't finished (Waiting, Downloading, Paused, Failed): adding it again would only make a second copy; resume or
   retry the one there. Same as today.
 - it is Done and its file is still on disk. If I deleted the file outside the App (Explorer), I no longer have it.
+  An unplugged drive or offline share is not a delete: it still warns.
 
 Deleting the row forgets it, with or without "also delete file". There is no separate history any more, so nothing
 to view or clear (this replaces the "Download History page" idea).
@@ -41,6 +42,9 @@ to view or clear (this replaces the "Download History page" idea).
   dropped (entries of deleted rows are forgotten). Rows still without a key get `DuplicateKey.Of(row)`. Both steps are
   safe to stop halfway and finish on the next start.
 - Delete is a plain row delete.
+- "Deleted on disk" means the file is missing while its drive or share root is there: an unplugged drive or an
+  offline share still warns.
+- Going back to an App from before this change is not supported: the history table is gone.
 - 409 body unchanged in shape: `{ error: "duplicate", message, download, previous }`. `download` is always the row;
   `previous.inList` is always true (kept for compatibility); `message` "You already have this" when Done, else "This
   is already in the Download List".

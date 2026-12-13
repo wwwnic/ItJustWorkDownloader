@@ -119,6 +119,11 @@ test('duplicateText: still Paused or Failed says so, so you resume or retry it',
     "It's already in your download list (Failed), added on 3 Oct 2026.");
 });
 
+test('duplicateText: an older App that still remembers deleted rows keeps its wording', () => {
+  const previous = { downloadedAt: '2026-10-03T12:00:00Z', fileExists: false, inList: false };
+  assert.equal(duplicateText(previous, null, NOW, 'en-GB'), 'You downloaded this on 3 Oct 2026. The file is no longer there.');
+});
+
 test('duplicateText: an older App without previous', () => {
   assert.equal(duplicateText(null, { state: 'Done' }, NOW), 'This is already in your download list.');
 });
