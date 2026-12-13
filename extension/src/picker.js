@@ -57,7 +57,7 @@ export function createOutcome(r) {
 const MOMENT_MS = 60_000;
 
 /**
- * The "already downloaded" sentence, from the App's 409 (previous, plus the row while still in the list).
+ * The "already downloaded" sentence, from the App's 409: a row still in the list that you have (previous, plus the row).
  * @param {{title?: string, downloadedAt?: string, fileExists?: boolean, inList?: boolean}|null} previous
  * @param {{state?: string}|null} download
  * @param {number} now ms
@@ -70,9 +70,12 @@ export function duplicateText(previous, download, now, locale) {
     : now - at < MOMENT_MS ? ' a moment ago'
     : ` on ${new Date(at).toLocaleDateString(locale, { day: 'numeric', month: 'short', year: 'numeric' })}`;
   const state = download?.state;
-  if (previous.inList && state && state !== 'Done') return `It's already in your download list (${state}), added${when}.`;
-  const file = previous.fileExists ? 'The file is still in your folder.' : 'The file is no longer there.';
-  return `You downloaded this${when}. ${file}`;
+  if (state && state !== 'Done') return `It's already in your download list (${state}), added${when}.`;
+  if (previous.inList === false) { // an App from before only-what-i-have: it also remembered deleted rows
+    const file = previous.fileExists ? 'The file is still in your folder.' : 'The file is no longer there.';
+    return `You downloaded this${when}. ${file}`;
+  }
+  return when ? `You already have this. You downloaded it${when}.` : 'You already have this.';
 }
 
 /**

@@ -69,3 +69,7 @@ And a **clear sign it started**: the popup says "Added to your downloads" with a
 - Smarter matching (same YouTube video with another time stamp or tracking code). Exact address only.
 - Showing or clearing the Download History on the web page.
 - Comparing files by content.
+
+## Comments
+
+2026-12-13: the check now follows deletes, see `../only-what-i-have/spec.md`: the Download History is gone.

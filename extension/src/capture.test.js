@@ -133,7 +133,7 @@ test('body sends the link Chrome started from (the duplicate key), only when it 
 });
 
 test('409 duplicate: already downloaded, with what the App remembers', () => {
-  const previous = { title: 'setup.exe', downloadedAt: '2026-10-03T12:00:00Z', fileExists: true, inList: false };
+  const previous = { title: 'setup.exe', downloadedAt: '2026-10-03T12:00:00Z', fileExists: true, inList: true };
   assert.deepEqual(captureOutcome({ status: 409, body: { error: 'duplicate', message: 'm', download: null, previous } }),
     { kind: 'duplicate', previous, download: null });
   assert.equal(captureOutcome({ status: 409, body: { error: 'other' } }).kind, 'chrome-keeps');

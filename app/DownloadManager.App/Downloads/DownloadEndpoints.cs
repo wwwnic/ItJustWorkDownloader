@@ -127,15 +127,15 @@ public static class DownloadEndpoints
     }
 
     /// <summary>
-    /// 201 + the new Download, or 409 "duplicate" (the one "already downloaded" check): previous = what the App
-    /// remembers of that address; download = its row while still in the Download List, else null.
+    /// 201 + the new Download, or 409 "duplicate" (the one "already downloaded" check): a row in the Download List you
+    /// still have. previous = its title, date and file; download = the row itself.
     /// </summary>
     static IResult Answer(CreateResult created) =>
         created.Duplicate is { } previous
             ? Results.Conflict(new
             {
                 error = "duplicate",
-                message = previous.InList ? "This is already in the Download List" : "You already downloaded this",
+                message = previous.Download?.State == DownloadState.Done ? "You already have this" : "This is already in the Download List",
                 download = previous.Download,
                 previous,
             })

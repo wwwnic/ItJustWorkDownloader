@@ -4,12 +4,9 @@ using Microsoft.Data.Sqlite;
 
 namespace DownloadManager.App.Downloads;
 
-/// <summary>One Download History entry. DownloadId: its row, while still in the list. FilePath: copied when the row is deleted.</summary>
-public sealed record HistoryEntry(long? DownloadId, string Title, string? FilePath, DateTimeOffset CreatedAt);
-
 /// <summary>
-/// Persists the Download List in SQLite (table downloads) and the Download History (table history: what was
-/// downloaded, kept after its row is deleted). The database file sits next to the settings file.
+/// Persists the Download List in SQLite (table downloads; each row also keeps its <see cref="DuplicateKey"/>, so the
+/// "already downloaded" check only sees what is still in the list). The database file sits next to the settings file.
 /// Thread-safe; every call opens its own short-lived connection (no pooling, so the file is released).
 /// </summary>
 public sealed class DownloadStore
@@ -58,6 +55,8 @@ public sealed class DownloadStore
                      ("connections", "INTEGER NULL"),
                      // Search and quick filters (download-list-search): filled below for rows from before.
                      ("site", "TEXT NULL"), ("search_text", "TEXT NULL"),
+                     // "Already downloaded" check (only-what-i-have): filled below for rows from before.
+                     ("duplicate_key", "TEXT NULL"),
                  })
             if (!HasColumn(column)) Execute($"ALTER TABLE downloads ADD COLUMN {column} {type}");
         Execute("""
@@ -65,61 +64,24 @@ public sealed class DownloadStore
             CREATE INDEX IF NOT EXISTS downloads_state ON downloads (state, waiting_order);
             CREATE INDEX IF NOT EXISTS downloads_site ON downloads (site);
             CREATE INDEX IF NOT EXISTS downloads_stem ON downloads (output_stem COLLATE NOCASE);
+            CREATE INDEX IF NOT EXISTS downloads_duplicate ON downloads (duplicate_key);
             """);
         FillSearchText();
         Execute($"CREATE INDEX IF NOT EXISTS downloads_name_key ON downloads ({NameKeySql}, id);");
-        // Download History: one entry per Download ever created, kept when the row is deleted.
-        Execute("""
-            CREATE TABLE IF NOT EXISTS history (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                download_id INTEGER NULL,
-                key TEXT NOT NULL,
-                title TEXT NOT NULL,
-                file_path TEXT NULL,
-                created_at TEXT NOT NULL
-            );
-            CREATE INDEX IF NOT EXISTS history_key ON history (key);
-            """);
-        // Rows without an entry (the list from before the upgrade, or a first start cut short): remember them now.
-        foreach (var d in Query("WHERE id NOT IN (SELECT download_id FROM history WHERE download_id IS NOT NULL) ORDER BY id"))
-            if (HistoryKey.Of(d) is { } key) Remember(d, key);
+        // Older databases kept the keys in a Download History table, deleted rows included: keep the keys of the rows
+        // still listed (a File Download's link), forget the rest. Safe to stop halfway: it runs again next start.
+        if (Query<long>("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'history'") > 0)
+            Execute("""
+                UPDATE downloads SET duplicate_key = (SELECT key FROM history WHERE download_id = downloads.id ORDER BY id LIMIT 1)
+                    WHERE duplicate_key IS NULL;
+                DROP TABLE history;
+                """);
+        FillDuplicateKeys();
     }
 
-    /// <summary>Adds the Download History entry of a new Download.</summary>
-    public void Remember(Download d, string key)
-    {
-        lock (gate)
-        {
-            using var c = Open();
-            using var cmd = c.CreateCommand();
-            cmd.CommandText = "INSERT INTO history (download_id, key, title, file_path, created_at) VALUES ($id, $key, $title, $file, $at)";
-            cmd.Parameters.AddWithValue("$id", d.Id);
-            cmd.Parameters.AddWithValue("$key", key);
-            cmd.Parameters.AddWithValue("$title", d.Title);
-            cmd.Parameters.AddWithValue("$file", (object?)d.FilePath ?? DBNull.Value);
-            cmd.Parameters.AddWithValue("$at", Stamp(d.CreatedAt));
-            cmd.ExecuteNonQuery();
-        }
-    }
-
-    /// <summary>History entries for <paramref name="key"/>, newest first.</summary>
-    public IReadOnlyList<HistoryEntry> History(string key)
-    {
-        lock (gate)
-        {
-            using var c = Open();
-            using var cmd = c.CreateCommand();
-            cmd.CommandText = "SELECT download_id, title, file_path, created_at FROM history WHERE key = $key ORDER BY created_at DESC, id DESC";
-            cmd.Parameters.AddWithValue("$key", key);
-            using var r = cmd.ExecuteReader();
-            var list = new List<HistoryEntry>();
-            while (r.Read())
-                list.Add(new HistoryEntry(
-                    r.IsDBNull(0) ? null : r.GetInt64(0), r.GetString(1), r.IsDBNull(2) ? null : r.GetString(2),
-                    DateTimeOffset.Parse(r.GetString(3), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal)));
-            return list;
-        }
-    }
+    /// <summary>Rows in the list asked for at <paramref name="key"/> (<see cref="DuplicateKey"/>), newest first.</summary>
+    public IReadOnlyList<Download> WithDuplicateKey(string key) =>
+        Query("WHERE duplicate_key = $key ORDER BY created_at DESC, id DESC", ("$key", key));
 
     bool HasColumn(string name) =>
         Query<long>($"SELECT COUNT(*) FROM pragma_table_info('downloads') WHERE name = '{name}'") > 0;
@@ -132,15 +94,16 @@ public sealed class DownloadStore
     /// <summary>A Waiting order after every existing one (for a Download becoming Waiting).</summary>
     public long NextWaitingOrder() => Query<long>("SELECT COALESCE(MAX(waiting_order), 0) + 1 FROM downloads");
 
-    /// <summary>Inserts <paramref name="d"/> and sets its Id.</summary>
-    public void Insert(Download d)
+    /// <summary>Inserts <paramref name="d"/> and sets its Id. DuplicateKey: what the "already downloaded" check finds it by.</summary>
+    public void Insert(Download d, string? duplicateKey = null)
     {
         lock (gate)
         {
             using var c = Open();
             using var cmd = c.CreateCommand();
-            cmd.CommandText = $"INSERT INTO downloads ({Columns}) VALUES ({Params}); SELECT last_insert_rowid();";
+            cmd.CommandText = $"INSERT INTO downloads ({Columns}, duplicate_key) VALUES ({Params}, $duplicate_key); SELECT last_insert_rowid();";
             Bind(cmd, d);
+            cmd.Parameters.AddWithValue("$duplicate_key", (object?)duplicateKey ?? DBNull.Value);
             d.Id = (long)cmd.ExecuteScalar()!;
             Interlocked.Increment(ref version);
         }
@@ -162,29 +125,18 @@ public sealed class DownloadStore
     }
 
     /// <summary>
-    /// Removes the Download from the list (its files are not touched), in one transaction with its Download
-    /// History entry: a Done one stays, with the row's final file path; one that never finished goes too
-    /// (it was never downloaded).
+    /// Removes the Download from the list (its files are not touched). The "already downloaded" check forgets it with
+    /// its row.
     /// </summary>
     public void Delete(long id)
     {
         lock (gate)
         {
             using var c = Open();
-            using var tx = c.BeginTransaction();
             using var cmd = c.CreateCommand();
-            cmd.Transaction = tx;
-            cmd.CommandText = """
-                DELETE FROM history WHERE download_id = $id
-                    AND (SELECT state FROM downloads WHERE id = $id) IS NOT $done;
-                UPDATE history SET file_path = (SELECT file_path FROM downloads WHERE id = $id), download_id = NULL
-                    WHERE download_id = $id;
-                DELETE FROM downloads WHERE id = $id;
-                """;
+            cmd.CommandText = "DELETE FROM downloads WHERE id = $id";
             cmd.Parameters.AddWithValue("$id", id);
-            cmd.Parameters.AddWithValue("$done", nameof(DownloadState.Done));
             cmd.ExecuteNonQuery();
-            tx.Commit();
             Interlocked.Increment(ref version);
         }
     }
@@ -421,6 +373,31 @@ public sealed class DownloadStore
             {
                 site.Value = (object?)SearchText.SiteOf(d) ?? DBNull.Value;
                 text.Value = SearchText.Of(d);
+                id.Value = d.Id;
+                cmd.ExecuteNonQuery();
+            }
+            tx.Commit();
+        }
+    }
+
+    /// <summary>Fills duplicate_key for rows that have none (from before the check; finishes next start if cut short).</summary>
+    void FillDuplicateKeys()
+    {
+        var rows = Query("WHERE duplicate_key IS NULL");
+        if (rows.Count == 0) return;
+        lock (gate)
+        {
+            using var c = Open();
+            using var tx = c.BeginTransaction();
+            using var cmd = c.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = "UPDATE downloads SET duplicate_key = $key WHERE id = $id";
+            var key = cmd.Parameters.Add("$key", SqliteType.Text);
+            var id = cmd.Parameters.Add("$id", SqliteType.Integer);
+            foreach (var d in rows)
+            {
+                if (DuplicateKey.Of(d) is not { } k) continue;
+                key.Value = k;
                 id.Value = d.Id;
                 cmd.ExecuteNonQuery();
             }
