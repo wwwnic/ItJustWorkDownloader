@@ -27,9 +27,10 @@ public static class SettingsEndpoints
             var s = store.Current;
             if (body.StartAtLogin is { } atLogin)
             {
-                // Every Save sends it: only a real off → on change counts as the person turning it on (it clears
-                // Task Manager's "Disabled" mark); otherwise Task Manager's choice stays.
-                try { login.Apply(atLogin, fromSettings: atLogin && !s.StartAtLogin); }
+                // Turning it on when it was off (in the App, or in Task Manager / the desktop's startup settings)
+                // is the person turning it on: Task Manager's "Disabled" mark is cleared too. Otherwise their
+                // choice there stays.
+                try { login.Apply(atLogin, fromSettings: atLogin && (!s.StartAtLogin || login.TurnedOffOutside())); }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException)
                 {
                     log.LogWarning("Could not change the start at login: {Message}", e.Message);
@@ -59,7 +60,8 @@ public static class SettingsEndpoints
         vlcPath = s.VlcPath,
         minConnections = AppSettings.MinConnections,
         maxConnections = AppSettings.MaxConnections,
-        startAtLogin = s.StartAtLogin,
+        // What really happens at login: off when Task Manager or the desktop turned it off.
+        startAtLogin = s.StartAtLogin && !login.TurnedOffOutside(),
         startAtLoginAvailable = login.Unavailable() is null,
         startAtLoginNote = login.Unavailable(),
         platform = LoginStart.Platform,

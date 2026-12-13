@@ -38,6 +38,9 @@ The Extension pairs with the App by itself. Once the App has run once, it starts
 turn that off in the App's Settings), and Chrome starts it when needed if it isn't running. Next time you only need **Start Download Manager.cmd**, or nothing at all. After a `git pull`, run the Build
 script again and reload the Extension on `chrome://extensions`.
 
+Before you delete this folder for good, untick **Start with Windows** in the App's Settings, so
+Windows doesn't keep trying to start an App that isn't there.
+
 ## Try it on Linux
 
 Same requirements (install them with your package manager). Then, in the repo folder:

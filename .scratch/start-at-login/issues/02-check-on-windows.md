@@ -10,3 +10,4 @@ After "Build Download Manager.cmd" on this branch:
 4. Untick it, Save: the entry is gone from Startup apps. Sign out and in: the App doesn't start; the popup starts it on demand as before.
 5. Tick it again, Save: back in Startup apps.
 6. With it on, quit the App, then sign in again and open Chrome right away: still only one App (one Tray Icon, one `DownloadManager.App.exe` in Task Manager, Details).
+7. Task Manager, Startup apps: Disable it. Reload the App's page: "Start with Windows" is unticked. Tick it, Save: Task Manager shows it Enabled again (reopen Task Manager to refresh).

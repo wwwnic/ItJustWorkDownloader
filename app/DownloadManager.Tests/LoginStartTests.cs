@@ -104,15 +104,21 @@ public class LoginStartTests
         using var client = app.CreateAuthedClient();
         Assert.Equal(turnedOff, File.ReadAllText(FilePath(app)));
 
-        // Saving other settings sends startAtLogin=true too: still left alone.
-        Assert.Equal(HttpStatusCode.OK, (await client.PutAsJsonAsync("/api/settings", new { startAtLogin = true, fileConnections = 5 })).StatusCode);
+        // Settings shows what really happens at login: unticked, though the App's own setting is on.
+        var shown = (await client.GetFromJsonAsync<JsonObject>("/api/settings"))!;
+        Assert.False(shown["startAtLogin"]!.GetValue<bool>());
+
+        // Saving other settings (the page sends startAtLogin only when it changed): still left alone.
+        Assert.Equal(HttpStatusCode.OK, (await client.PutAsJsonAsync("/api/settings", new { fileConnections = 5 })).StatusCode);
         Assert.Equal(turnedOff, File.ReadAllText(FilePath(app)));
 
-        // Off, then on again from Settings: the App's own file.
-        await client.PutAsJsonAsync("/api/settings", new { startAtLogin = false });
-        await client.PutAsJsonAsync("/api/settings", new { startAtLogin = true });
+        // Ticked in Settings: the App's own file again, and shown ticked.
+        var r = await client.PutAsJsonAsync("/api/settings", new { startAtLogin = true });
+        Assert.True((await r.Content.ReadFromJsonAsync<JsonObject>())!["startAtLogin"]!.GetValue<bool>());
         Assert.False(LoginStart.TurnedOffByDesktop(File.ReadAllText(FilePath(app))));
         Assert.True(LoginStart.TurnedOffByDesktop("[Desktop Entry]\r\nX-GNOME-Autostart-enabled=false\r\n"));
+        Assert.True(LoginStart.TurnedOffByDesktop("[Desktop Entry]\nHidden = true\n"));
+        Assert.False(LoginStart.TurnedOffByDesktop("[Desktop Entry]\nHidden=false\nX-GNOME-Autostart-enabled=true\n"));
     }
 
     [Fact]

@@ -79,7 +79,7 @@ public sealed class LoginStart(SettingsStore store, IConfiguration config, ILogg
                 if (OperatingSystem.IsWindows()) ApplyWindows(on, CommandLine(exe), fromSettings);
                 return;
             }
-            var path = Path.Combine(TestDir ?? AutostartDir(), DesktopFileName);
+            var path = DesktopFilePath();
             if (on)
             {
                 var content = DesktopFile(exe, AppLauncher.WorkingFolder(Path.GetDirectoryName(exe)!));
@@ -104,11 +104,45 @@ public sealed class LoginStart(SettingsStore store, IConfiguration config, ILogg
         }
     }
 
+    /// <summary>
+    /// The entry is there but turned off outside the App: in Task Manager's Startup apps (Windows) or the
+    /// desktop's startup settings (Linux). Settings then shows it unticked, and ticking it turns it on again.
+    /// </summary>
+    public bool TurnedOffOutside()
+    {
+        if (Unavailable() is not null) return false;
+        try
+        {
+            lock (gate)
+            {
+                if (UsesWindowsRegistry) return OperatingSystem.IsWindows() && DisabledInTaskManager();
+                var path = DesktopFilePath();
+                return File.Exists(path) && TurnedOffByDesktop(File.ReadAllText(path));
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            return false;
+        }
+    }
+
     /// <summary>An autostart file the desktop turned off (<c>Hidden=true</c> or <c>X-GNOME-Autostart-enabled=false</c>).</summary>
     public static bool TurnedOffByDesktop(string desktopFile) =>
-        desktopFile.Split('\n').Select(l => l.Trim()).Any(l =>
-            string.Equals(l, "Hidden=true", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(l, "X-GNOME-Autostart-enabled=false", StringComparison.OrdinalIgnoreCase));
+        desktopFile.Split('\n').Select(l => l.Split('=', 2)).Where(kv => kv.Length == 2).Any(kv =>
+            (Is(kv[0], "Hidden") && Is(kv[1], "true")) || (Is(kv[0], "X-GNOME-Autostart-enabled") && Is(kv[1], "false")));
+
+    // Desktop entry spec: spaces around '=' are ignored.
+    static bool Is(string part, string expected) => string.Equals(part.Trim(), expected, StringComparison.OrdinalIgnoreCase);
+
+    string DesktopFilePath() => Path.Combine(TestDir ?? AutostartDir(), DesktopFileName);
+
+    /// <summary>Task Manager's Startup apps has it Disabled (its mark: first byte odd, e.g. 03; 02 is Enabled).</summary>
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    static bool DisabledInTaskManager()
+    {
+        using var approved = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(ApprovedKey);
+        return approved?.GetValue(EntryName) is byte[] { Length: > 0 } mark && (mark[0] & 1) == 1;
+    }
 
     /// <summary>The Windows Run value's data: the quoted exe and the login argument.</summary>
     public static string CommandLine(string exe) => $"\"{exe}\" {StartedBy.LoginArgument}";

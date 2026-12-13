@@ -32,7 +32,8 @@ export default function Settings({ onLoaded }) {
           fileConnections: draft.fileConnections,
           streamConnections: draft.streamConnections,
           vlcPath: draft.vlcPath,
-          startAtLogin: draft.startAtLogin,
+          // Only when changed: saving other settings leaves start at login (and Task Manager's choice) alone.
+          ...(draft.startAtLogin !== saved.startAtLogin && { startAtLogin: draft.startAtLogin }),
         },
       })
       setSaved(s)
