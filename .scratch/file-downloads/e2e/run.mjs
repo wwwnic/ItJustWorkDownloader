@@ -21,7 +21,7 @@ fs.writeFileSync(`${APPDATA}/settings.json`, JSON.stringify({ DownloadFolder: DL
 
 let app;
 function startApp() {
-  app = spawn('/home/claude/app-out/DownloadManager.App', [`--SettingsPath=${APPDATA}/settings.json`], { cwd: '/home/claude/app-out', stdio: ['ignore', 'pipe', 'pipe'] });
+  app = spawn('/home/claude/app-out/DownloadManager.App', [`--SettingsPath=${APPDATA}/settings.json`, '--LoginStart=off'], { cwd: '/home/claude/app-out', stdio: ['ignore', 'pipe', 'pipe'] });
   app.stderr.on('data', (d) => process.stderr.write('[app] ' + d));
 }
 async function waitApp() { for (let i = 0; i < 100; i++) { try { await fetch(`http://127.0.0.1:${PORT}/api/health`); return; } catch { await sleep(200); } } throw new Error('App did not start'); }

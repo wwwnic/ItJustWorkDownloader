@@ -11,7 +11,7 @@ Chrome starts the App when the Extension needs it (start on demand), but that fi
 **Start at login**: the App registers itself to start when I log in, quietly (Tray Icon only: no window, no browser, no message). A checkbox in Settings on the App's page ("Start with Windows"; "Start when I log in" on Linux) turns it off or on again, at once.
 
 - Windows: a value in `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` (per user, no admin), the usual place; Task Manager's Startup apps lists it.
-- Linux: an XDG autostart file, `~/.config/autostart/itjustworkdownloader.desktop` (`$XDG_CONFIG_HOME` honoured). Works in GNOME, KDE, Xfce, Cinnamon and others that follow the XDG autostart spec.
+- Linux: an XDG autostart file, `~/.config/autostart/ItJustWorkDownloader.desktop` (`$XDG_CONFIG_HOME` honoured). Works in GNOME, KDE, Xfce, Cinnamon and others that follow the XDG autostart spec.
 - macOS: not supported (the checkbox shows why).
 
 ## User Stories
@@ -32,7 +32,7 @@ Chrome starts the App when the Extension needs it (start on demand), but that fi
 - The entry runs the App's own exe (`AppLauncher.OwnExe()`) with `--StartedBy=login`. No exe (run as `dotnet x.dll`) → nothing written, the checkbox says why.
 - Linux file: `Type=Application`, `Exec=` the quoted exe + `--StartedBy=login`, `Path=` the App's working folder (`AppLauncher.WorkingFolder`), `Terminal=false`, `X-GNOME-Autostart-enabled=true`.
 - Windows value name `ItJustWorkDownloader`, data `"<exe>" --StartedBy=login`. The Run key can't set a working folder, so an App started with `--StartedBy=login` changes to its working folder itself before anything else (it's where a built-from-source App finds its web page).
-- `PUT /api/settings` takes `startAtLogin`: the entry is written or removed first; if that fails → 500 `login_start_failed` and nothing is saved. Turning it on from Settings on Windows also clears Task Manager's "Disabled" mark for it (`...\Explorer\StartupApproved\Run`), since the person just asked for it on. A normal start doesn't touch that mark (Task Manager's choice stays).
+- `PUT /api/settings` takes `startAtLogin`: the entry is written or removed first; if that fails → 500 `login_start_failed` and nothing is saved. Turning it on from Settings on Windows also clears Task Manager's "Disabled" mark for it (`...\Explorer\StartupApproved\Run`), since the person just asked for it on. Only a real off → on change does that; a normal start or saving other settings doesn't touch the mark (Task Manager's choice stays). Linux likewise: a file the desktop turned off (`Hidden=true`, `X-GNOME-Autostart-enabled=false`) is left as it is at start.
 - `GET /api/settings` adds `startAtLogin`, `startAtLoginAvailable` and `startAtLoginNote` (why it isn't available, else null) and `platform` (`windows` / `linux` / `other`, for the label).
 - `StartedBy.Login = "login"`:
   - no message box or notification on a start error (logged, and in `start-error.txt`, which Chrome shows in the popup if the Extension later can't start it);

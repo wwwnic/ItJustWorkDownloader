@@ -83,7 +83,15 @@ public sealed class LoginStart(SettingsStore store, IConfiguration config, ILogg
             if (on)
             {
                 var content = DesktopFile(exe, AppLauncher.WorkingFolder(Path.GetDirectoryName(exe)!));
-                if (File.Exists(path) && File.ReadAllText(path) == content) return;
+                var existing = File.Exists(path) ? File.ReadAllText(path) : null;
+                if (existing == content) return;
+                // The desktop's own startup settings turned it off (like Task Manager on Windows): that choice
+                // stays, unless the person just turned it on in Settings.
+                if (existing is not null && !fromSettings && TurnedOffByDesktop(existing))
+                {
+                    log.LogInformation("Start at login is turned off in the desktop's startup settings ({Path}).", path);
+                    return;
+                }
                 Directory.CreateDirectory(Path.GetDirectoryName(path)!);
                 File.WriteAllText(path, content);
                 log.LogInformation("The App will start at login ({Path}).", path);
@@ -95,6 +103,12 @@ public sealed class LoginStart(SettingsStore store, IConfiguration config, ILogg
             }
         }
     }
+
+    /// <summary>An autostart file the desktop turned off (<c>Hidden=true</c> or <c>X-GNOME-Autostart-enabled=false</c>).</summary>
+    public static bool TurnedOffByDesktop(string desktopFile) =>
+        desktopFile.Split('\n').Select(l => l.Trim()).Any(l =>
+            string.Equals(l, "Hidden=true", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(l, "X-GNOME-Autostart-enabled=false", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>The Windows Run value's data: the quoted exe and the login argument.</summary>
     public static string CommandLine(string exe) => $"\"{exe}\" {StartedBy.LoginArgument}";

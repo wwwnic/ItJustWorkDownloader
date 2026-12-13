@@ -24,7 +24,7 @@ execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=duration=4:
   '-c:v', 'libx264', '-c:a', 'aac', '-movflags', '+faststart', `${ROOT}/clip.mp4`]);
 fs.writeFileSync(`${APPDATA}/settings.json`, JSON.stringify({ DownloadFolder: DL, Port: PORT, YtDlpPath: 'yt-dlp', FfmpegPath: 'ffmpeg' }));
 
-const app = spawn(`${APP_OUT}/DownloadManager.App`, [`--SettingsPath=${APPDATA}/settings.json`], { cwd: APP_OUT, stdio: ['ignore', 'ignore', 'pipe'] });
+const app = spawn(`${APP_OUT}/DownloadManager.App`, [`--SettingsPath=${APPDATA}/settings.json`, '--LoginStart=off'], { cwd: APP_OUT, stdio: ['ignore', 'ignore', 'pipe'] });
 app.stderr.on('data', (d) => process.stderr.write('[app] ' + d));
 const site = spawn('node', [path.join(import.meta.dirname, 'server.mjs'), String(SITE), ROOT], { stdio: 'inherit' });
 fs.writeFileSync(`${ROOT}/profile/Default/Preferences`, JSON.stringify({ download: { default_directory: CHROME_DL, prompt_for_download: false, directory_upgrade: true }, profile: { exit_type: 'Normal' } }));

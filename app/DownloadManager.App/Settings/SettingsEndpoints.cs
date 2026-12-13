@@ -27,7 +27,9 @@ public static class SettingsEndpoints
             var s = store.Current;
             if (body.StartAtLogin is { } atLogin)
             {
-                try { login.Apply(atLogin, fromSettings: true); }
+                // Every Save sends it: only a real off → on change counts as the person turning it on (it clears
+                // Task Manager's "Disabled" mark); otherwise Task Manager's choice stays.
+                try { login.Apply(atLogin, fromSettings: atLogin && !s.StartAtLogin); }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException)
                 {
                     log.LogWarning("Could not change the start at login: {Message}", e.Message);

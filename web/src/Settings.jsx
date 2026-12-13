@@ -73,7 +73,7 @@ export default function Settings({ onLoaded }) {
           {'startAtLogin' in draft && (
             <label className="check">
               <span>
-                <input type="checkbox" checked={draft.startAtLogin} disabled={!draft.startAtLoginAvailable}
+                <input type="checkbox" checked={draft.startAtLogin && draft.startAtLoginAvailable} disabled={!draft.startAtLoginAvailable}
                   onChange={(e) => setDraft({ ...draft, startAtLogin: e.target.checked })} />
                 {loginStartLabel(draft.platform)}
               </span>

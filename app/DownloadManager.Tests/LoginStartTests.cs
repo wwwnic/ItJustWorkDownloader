@@ -37,7 +37,7 @@ public class LoginStartTests
         Assert.Contains("[Desktop Entry]", file);
         Assert.Contains("Type=Application", file);
         Assert.Contains("Exec=" + LoginStart.QuoteExecArgument(app.LoginStartExe!).Replace("\\", "\\\\") + " --StartedBy=login", file);
-        Assert.Contains("Path=" + Path.GetDirectoryName(app.LoginStartExe), file);
+        Assert.Contains("Path=" + Path.GetDirectoryName(app.LoginStartExe)!.Replace("\\", "\\\\") + "\n", file);
         Assert.Contains("Terminal=false", file);
 
         var s = await GetSettings(client);
@@ -92,6 +92,27 @@ public class LoginStartTests
         Assert.Equal(HttpStatusCode.OK, on.StatusCode);
         Assert.True(File.Exists(FilePath(app)));
         Assert.True(JsonNode.Parse(File.ReadAllText(app.SettingsPath))!["StartAtLogin"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public async Task A_file_the_desktop_turned_off_stays_off_until_Settings_turn_it_on()
+    {
+        await using var app = WithLoginStart();
+        Directory.CreateDirectory(app.LoginStartDir!);
+        var turnedOff = "[Desktop Entry]\nExec=/old/DownloadManager.App --StartedBy=login\nHidden=true\n";
+        File.WriteAllText(FilePath(app), turnedOff);
+        using var client = app.CreateAuthedClient();
+        Assert.Equal(turnedOff, File.ReadAllText(FilePath(app)));
+
+        // Saving other settings sends startAtLogin=true too: still left alone.
+        Assert.Equal(HttpStatusCode.OK, (await client.PutAsJsonAsync("/api/settings", new { startAtLogin = true, fileConnections = 5 })).StatusCode);
+        Assert.Equal(turnedOff, File.ReadAllText(FilePath(app)));
+
+        // Off, then on again from Settings: the App's own file.
+        await client.PutAsJsonAsync("/api/settings", new { startAtLogin = false });
+        await client.PutAsJsonAsync("/api/settings", new { startAtLogin = true });
+        Assert.False(LoginStart.TurnedOffByDesktop(File.ReadAllText(FilePath(app))));
+        Assert.True(LoginStart.TurnedOffByDesktop("[Desktop Entry]\r\nX-GNOME-Autostart-enabled=false\r\n"));
     }
 
     [Fact]
