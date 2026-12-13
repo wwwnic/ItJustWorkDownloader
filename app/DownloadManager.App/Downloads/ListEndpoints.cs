@@ -8,8 +8,10 @@ public sealed record BulkFilter(string? Q, string[]? State, string? Site, string
 /// <summary>
 /// Bulk action on a Selection: either <c>Ids</c>, or <c>Filter</c> (every matching Download, resolved now) minus
 /// <c>Except</c>. Confirm: go ahead with opening more than <see cref="ListEndpoints.FoldersWithoutAsking"/> folders.
+/// Expect (with a filter): how many the person saw; another number now → 409 changed, nothing done.
 /// </summary>
-public sealed record BulkBody(string? Action, bool? DeleteFile, long[]? Ids, BulkFilter? Filter, long[]? Except, bool? Confirm);
+public sealed record BulkBody(string? Action, bool? DeleteFile, long[]? Ids, BulkFilter? Filter, long[]? Except, bool? Confirm,
+    long? Expect = null);
 
 /// <summary>
 /// The Download List views (Search, quick filters, Running block, keyset pages) and bulk actions on a Selection
@@ -73,8 +75,9 @@ public static class ListEndpoints
                 return Bad("after is not a cursor from this list");
             if (after is not null)
             {
+                var atVersion = scheduler.ListVersion;
                 var more = scheduler.Page(filter, after, limit);
-                return Results.Ok(new { version = scheduler.ListVersion, items = more.Items, next = more.Next?.Encode(), last = Last(more) });
+                return Results.Ok(new { version = atVersion, items = more.Items, next = more.Next?.Encode(), last = Last(more) });
             }
             var v = scheduler.ListVersion;
             var first = scheduler.Page(filter, null, limit);
@@ -114,6 +117,14 @@ public static class ListEndpoints
                 if (Filter(f.Q, f.State ?? [], f.Site, f.Since) is not { } filter) return BadFilter();
                 var except = new HashSet<long>(body.Except ?? []);
                 ids = store.Ids(filter).Where(id => !except.Contains(id)).ToList();
+                // The number the person confirmed: a Download added (or newly matching) since is never acted on unseen.
+                if (body.Expect is { } expected && expected != ids.Count)
+                    return Results.Conflict(new
+                    {
+                        error = "changed",
+                        message = $"The list changed: {ids.Count} now match, not {expected}. Check the selection and try again.",
+                        count = ids.Count,
+                    });
             }
             else ids = body.Ids!.Distinct().ToList();
 

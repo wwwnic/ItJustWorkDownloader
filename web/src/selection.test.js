@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { NONE, bulkTarget, countFor, isSelected, selectAll, selectRange, selectedCount, toggle } from './selection.js'
+import { NONE, bulkTarget, countFor, isSelected, keepShown, selectAll, selectRange, selectedCount, toggle } from './selection.js'
 
 test('toggle ticks and unticks', () => {
   let s = toggle(NONE, 1)
@@ -38,4 +38,13 @@ test('action counts on ticked rows', () => {
   const s = toggle(toggle(NONE, 1), 2)
   assert.equal(countFor(s, rows, ['Done']), 1)
   assert.equal(countFor(s, rows, ['Paused']), 0)
+})
+
+test('rows that left the view leave the Selection', () => {
+  const ticked = toggle(toggle(NONE, 1), 2)
+  assert.equal(keepShown(ticked, [1, 2, 3]), ticked)
+  const kept = keepShown(ticked, [2, 3])
+  assert.deepEqual([...kept.ids], [2])
+  const all = toggle(selectAll(), 5)
+  assert.equal(selectedCount(keepShown(all, [1, 2]), 10), 10)
 })

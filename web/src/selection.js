@@ -50,6 +50,18 @@ export function selectRange(sel, id, orderedIds) {
   return { ...next, anchor: id }
 }
 
+/**
+ * After a refresh: ticked rows that left the view (deleted, or no longer matching) leave the Selection, so its
+ * count and actions cover only rows the person can see. Same object when nothing left.
+ */
+export function keepShown(sel, shownIds) {
+  const shown = new Set(shownIds)
+  const set = sel.all ? sel.except : sel.ids
+  if ([...set].every((id) => shown.has(id))) return sel
+  const kept = new Set([...set].filter((id) => shown.has(id)))
+  return sel.all ? { ...sel, except: kept } : { ...sel, ids: kept }
+}
+
 /** Every result of the current Search and filters. */
 export function selectAll() {
   return { all: true, except: new Set(), anchor: null }

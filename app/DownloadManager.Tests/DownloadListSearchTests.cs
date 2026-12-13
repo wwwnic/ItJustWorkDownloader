@@ -121,7 +121,7 @@ public class DownloadListSearchTests
             {
                 c.Open();
                 using var cmd = c.CreateCommand();
-                cmd.CommandText = "DROP INDEX downloads_site; DROP INDEX downloads_name; ALTER TABLE downloads DROP COLUMN site; ALTER TABLE downloads DROP COLUMN search_text;";
+                cmd.CommandText = "DROP INDEX downloads_site; DROP INDEX downloads_name_key; ALTER TABLE downloads DROP COLUMN site; ALTER TABLE downloads DROP COLUMN search_text;";
                 cmd.ExecuteNonQuery();
             }
             using var again = new AppFactory(writeSettings: false, rootDir: root);
@@ -349,6 +349,35 @@ public class DownloadListSearchTests
     }
 
     [Fact]
+    public async Task By_name_a_very_long_title_still_pages_and_refreshes()
+    {
+        using var app = new AppFactory();
+        using var client = app.CreateAuthedClient();
+        var longTitle = "a " + string.Concat(Enumerable.Repeat("very long title ", 300)); // ~4,800 characters
+        Add(app, longTitle + "one", minutes: 1);
+        Add(app, longTitle + "two", minutes: 2);
+        Add(app, "zebra", minutes: 3);
+
+        var first = await Get(client, "/api/downloads/view?sort=name&limit=1");
+        Assert.True(((string)first["next"]!).Length < 400);
+        var more = await Get(client, $"/api/downloads/view?sort=name&limit=5&after={Q((string)first["next"]!)}");
+        Assert.Equal(2, more["items"]!.AsArray().Count);
+        Assert.Equal("zebra", Titles(more["items"])[^1]);
+        var refreshed = await Get(client, $"/api/downloads/view?sort=name&through={Q((string)more["last"]!)}");
+        Assert.Equal(3, refreshed["items"]!.AsArray().Count);
+    }
+
+    [Fact]
+    public async Task The_site_filter_takes_a_host_with_www()
+    {
+        using var app = new AppFactory();
+        using var client = app.CreateAuthedClient();
+        Add(app, "x", pageUrl: "https://www.youtube.com/watch?v=1");
+        var view = await Get(client, "/api/downloads/view?site=WWW.YouTube.com.");
+        Assert.Equal(1, (long)view["total"]!);
+    }
+
+    [Fact]
     public async Task A_long_refresh_comes_in_parts_and_keeps_every_row()
     {
         using var app = new AppFactory();
@@ -462,6 +491,25 @@ public class DownloadListSearchTests
         Assert.Equal(1, (int)result["skipped"]!);
         Assert.False(File.Exists(files[3]));
         Assert.Empty(result["filesNotDeleted"]!.AsArray());
+    }
+
+    [Fact]
+    public async Task Bulk_by_filter_does_nothing_when_the_matches_changed_since_the_person_looked()
+    {
+        using var app = new AppFactory();
+        using var client = app.CreateAuthedClient();
+        Add(app, "Show 1");
+        Add(app, "Show 2", minutes: 1);
+        var seen = 2;
+        Add(app, "Show 3", minutes: 2); // added after the dialog said "Delete 2 Downloads"
+
+        var changed = await Bulk(client, new { action = "delete", filter = new { q = "show" }, expect = seen }, HttpStatusCode.Conflict);
+        Assert.Equal("changed", (string)changed["error"]!);
+        Assert.Equal(3, (int)changed["count"]!);
+        Assert.Equal(3, Store(app).All().Count);
+
+        var result = await Bulk(client, new { action = "delete", filter = new { q = "show" }, expect = 3 });
+        Assert.Equal(3, (int)result["done"]!);
     }
 
     [Fact]

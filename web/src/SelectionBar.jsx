@@ -30,16 +30,20 @@ export default function SelectionBar({ selection, total, rows, filter, onCleared
     setError(null)
     setNote(null)
     try {
-      const body = { action, ...bulkTarget(selection, bulkFilter(filter)), ...extra }
+      // expect: the number the person saw; with "all results" the App refuses if the matches changed meanwhile.
+      const body = { action, ...bulkTarget(selection, bulkFilter(filter)), expect: count, ...extra }
       let result
       try {
         result = await api('/downloads/bulk', { method: 'POST', body })
       } catch (e) {
         // More than a few folders: the App asks first.
-        if (e.status === 409 && action === 'open-folder' && window.confirm(`${e.message}. Open them all?`))
+        if (e.code === 'confirm' && action === 'open-folder' && window.confirm(`${e.message}. Open them all?`))
           result = await api('/downloads/bulk', { method: 'POST', body: { ...body, confirm: true } })
-        else if (e.status === 409) return
-        else throw e
+        else if (e.code === 'confirm') return null
+        else {
+          if (e.code === 'changed') onChanged() // show the list as it is now
+          throw e
+        }
       }
       return result
     } catch (e) {

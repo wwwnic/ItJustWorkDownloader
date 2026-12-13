@@ -148,6 +148,8 @@ He kept all three picks: 1. Open folder once per distinct folder (VLC playlist l
 - The "counting fake" for file checks was dropped: the test checks a view returns only `limit` rows, and only returned rows are decorated.
 - Action counts in the selection bar show for ticked rows; with "all results" the buttons show without a count. Open folder on more than 5 folders answers 409 `confirm` and the page asks first.
 
+- **From the code review**: a bulk action on "all results" sends the number the person saw (`expect`); if the matches changed meanwhile the App answers 409 `changed` and does nothing (a Download added during the Delete dialog is never deleted unseen). The List Version starts at a random number each run, so an open page can't mistake a new run's number for an old one. By-name cursors use the first 200 characters of the search text (index on `substr(search_text, 1, 200), id`), so a very long title can't make a cursor too long. Ticked rows that leave the view leave the Selection. The Site filter accepts `www.` hosts.
+
 ## Questions for Nicolas (answered above)
 
 1. **"Open" for many selected Downloads**: my pick is Open folder, once per distinct folder, so a series in one folder opens one window. The other choice is Play: send the selected videos to VLC as one playlist, in list order. Both can come later; which one first?

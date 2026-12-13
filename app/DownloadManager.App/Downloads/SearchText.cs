@@ -71,11 +71,31 @@ public static class SearchText
     {
         foreach (var url in new[] { d.PageUrl, d.MediaUrl, d.Referrer })
             if (Uri.TryCreate(url?.Trim(), UriKind.Absolute, out var u) && u.Scheme is "http" or "https" && u.Host.Length > 0)
-            {
-                var host = u.Host.ToLowerInvariant().TrimEnd('.');
-                return host.StartsWith("www.", StringComparison.Ordinal) && host.Length > 4 ? host[4..] : host;
-            }
+                return Host(u.Host);
         return null;
+    }
+
+    /// <summary>A host as the Site filter knows it: lower case, no trailing dot, no leading "www.".</summary>
+    public static string Host(string host)
+    {
+        host = host.Trim().ToLowerInvariant().TrimEnd('.');
+        return host.StartsWith("www.", StringComparison.Ordinal) && host.Length > 4 ? host[4..] : host;
+    }
+
+    /// <summary>Characters of the search text a by-name position keeps (cursors stay short in any address).</summary>
+    public const int NameKeyLength = 200;
+
+    /// <summary>The by-name sort key: the start of the search text (SQL: substr(search_text, 1, 200)).</summary>
+    public static string NameKey(string searchText)
+    {
+        var runes = 0;
+        var end = 0;
+        foreach (var r in searchText.EnumerateRunes()) // SQLite counts characters, not UTF-16 units
+        {
+            if (runes++ == NameKeyLength) break;
+            end += r.Utf16SequenceLength;
+        }
+        return searchText[..end];
     }
 }
 

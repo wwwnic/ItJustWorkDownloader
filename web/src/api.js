@@ -39,9 +39,10 @@ export function reportUnreachable() {
 }
 
 export class ApiError extends Error {
-  constructor(status, message) {
+  constructor(status, message, code = null) {
     super(message)
     this.status = status
+    this.code = code // the App's error name ("confirm", "changed", ...), when it gave one
   }
 }
 
@@ -56,7 +57,7 @@ export async function api(path, { method = 'GET', body } = {}) {
     body: body !== undefined ? JSON.stringify(body) : undefined,
   })
   const data = res.status === 204 ? null : await res.json().catch(() => null)
-  if (!res.ok) throw new ApiError(res.status, data?.message ?? data?.error ?? res.statusText)
+  if (!res.ok) throw new ApiError(res.status, data?.message ?? data?.error ?? res.statusText, data?.error ?? null)
   return data
 }
 

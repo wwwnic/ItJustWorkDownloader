@@ -67,7 +67,7 @@ public sealed class DownloadStore
             CREATE INDEX IF NOT EXISTS downloads_stem ON downloads (output_stem COLLATE NOCASE);
             """);
         FillSearchText();
-        Execute("CREATE INDEX IF NOT EXISTS downloads_name ON downloads (search_text, id);");
+        Execute($"CREATE INDEX IF NOT EXISTS downloads_name_key ON downloads ({NameKeySql}, id);");
         // Download History: one entry per Download ever created, kept when the row is deleted.
         Execute("""
             CREATE TABLE IF NOT EXISTS history (
@@ -194,7 +194,8 @@ public sealed class DownloadStore
 
     // ---- Download List views: Search, quick filters, Running block, keyset pages (download-list-search) ----
 
-    long version = 1;
+    // Starts at a random value: an open page that saw an earlier run's number never mistakes this run's for it.
+    long version = Random.Shared.NextInt64(1, 1L << 48);
 
     /// <summary>
     /// List Version: raised when a row is added or deleted, or its state, title, file or Connections change
@@ -254,7 +255,7 @@ public sealed class DownloadStore
     sealed record Order(string Key, string By, string Before, string AfterOp)
     {
         static readonly Order Newest = new("created_at", "created_at DESC, id DESC", ">", "<");
-        static readonly Order Name = new("search_text", "search_text, id", "<", ">");
+        static readonly Order Name = new(NameKeySql, NameKeySql + ", id", "<", ">");
 
         public static Order Of(ListFilter filter) => filter.ByName ? Name : Newest;
 
@@ -351,7 +352,10 @@ public sealed class DownloadStore
 
     /// <summary>The paging position of a row (its place in the list order: newest first, or by name).</summary>
     public static ListCursor CursorOf(Download d, ListFilter? filter = null) =>
-        filter?.ByName == true ? ListCursor.ForName(SearchText.Of(d), d.Id) : new(Stamp(d.CreatedAt), d.Id);
+        filter?.ByName == true ? ListCursor.ForName(SearchText.NameKey(SearchText.Of(d)), d.Id) : new(Stamp(d.CreatedAt), d.Id);
+
+    /// <summary>The by-name sort key in SQL (indexed): see <see cref="SearchText.NameKey"/>.</summary>
+    const string NameKeySql = "substr(search_text, 1, 200)";
 
     /// <summary>SQL condition and parameters for a filter, limited to <paramref name="states"/> (never empty).</summary>
     /// <param name="inListOrder">
@@ -375,7 +379,7 @@ public sealed class DownloadStore
         if (!string.IsNullOrWhiteSpace(filter.Site))
         {
             parts.Add("site = $site");
-            args.Add(("$site", filter.Site.Trim().ToLowerInvariant()));
+            args.Add(("$site", SearchText.Host(filter.Site)));
         }
         if (filter.Since is { } since)
         {

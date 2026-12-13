@@ -10,9 +10,11 @@ export default function SearchBar({ filter, sites, onChange }) {
   const [text, setText] = useState(filter.q)
   const box = useRef(null)
   const timer = useRef(null)
+  const latest = useRef(filter) // the filter when the timer fires, not when the key was pressed
+  latest.current = filter
 
-  // The filter can change from outside (Clear): show it.
-  useEffect(() => { setText(filter.q) }, [filter.q])
+  // The filter can change from outside (Clear): show it, and drop a search still waiting to run.
+  useEffect(() => { clearTimeout(timer.current); setText(filter.q) }, [filter.q])
 
   useEffect(() => {
     function onKey(e) {
@@ -30,7 +32,7 @@ export default function SearchBar({ filter, sites, onChange }) {
   function type(value) {
     setText(value)
     clearTimeout(timer.current)
-    timer.current = setTimeout(() => onChange({ ...filter, q: value }), TYPING_MS)
+    timer.current = setTimeout(() => onChange({ ...latest.current, q: value }), TYPING_MS)
   }
 
   function clearText() {

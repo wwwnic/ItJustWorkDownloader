@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { api, embedded, openInTab, reportUnreachable } from './api.js'
 import {
-  appendPage, cleared, filterFromParams, filterToParams, isEmptyFilter, keepUnchanged, needsRefresh, rowsToShow,
+  EMPTY_FILTER, appendPage, cleared, filterFromParams, filterToParams, isEmptyFilter, keepUnchanged, needsRefresh, rowsToShow,
   viewQuery,
 } from './listQuery.js'
-import { NONE, clear, isSelected, selectAll, selectRange, selectedCount, toggle } from './selection.js'
+import { NONE, clear, isSelected, keepShown, selectAll, selectRange, selectedCount, toggle } from './selection.js'
 import Settings from './Settings.jsx'
 import SearchBar from './SearchBar.jsx'
 import SelectionBar from './SelectionBar.jsx'
@@ -135,6 +135,7 @@ export default function DownloadList() {
       show({
         running: keepUnchanged(old.running, v.running), items: keepUnchanged(old.items, v.items), next: v.next, total: v.total,
       })
+      setSelection((sel) => keepShown(sel, [...v.running, ...v.items].map((d) => d.id)))
       setError(null)
       if (v.items.length === 0) last.current = null
     } catch (e) {
