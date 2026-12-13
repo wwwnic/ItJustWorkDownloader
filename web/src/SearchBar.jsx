@@ -4,7 +4,7 @@
 // removes the tags. "/" focuses the box when no field has the focus. A site is found by typing its name.
 
 import { useEffect, useRef, useState } from 'react'
-import { DATES, SORTS, STATES, addTag, removeTag } from './listQuery.js'
+import { DATES, MAX_WORDS, SORTS, STATES, addTag, removeTag, tooLong } from './listQuery.js'
 
 const TYPING_MS = 250
 
@@ -46,10 +46,12 @@ export default function SearchBar({ filter, onChange }) {
 
   function onKeyDown(e) {
     const current = { ...latest.current, q: text }
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return // Enter picks a word in an input method
     if (e.key === 'Enter') {
       e.preventDefault()
       if (text.trim()) now(addTag(current))
-    } else if (e.key === 'Backspace' && text === '' && current.tags.length > 0) {
+    } else if (e.key === 'Backspace' && !e.repeat && text === '' && current.tags.length > 0) {
+      // A fresh press only: holding Backspace to erase the text stops at the tags.
       e.preventDefault()
       now(removeTag(current))
     } else if (e.key === 'Escape') {
@@ -70,12 +72,15 @@ export default function SearchBar({ filter, onChange }) {
               onClick={() => { now(removeTag({ ...latest.current, q: text }, i)); box.current?.focus() }}>×</button>
           </span>
         ))}
-        <input ref={box} type="search" className="search-box" value={text}
+        <input ref={box} type="search" className="search-box" value={text} maxLength={500}
           placeholder={filter.tags.length ? 'Add a word' : 'Search title, file or site'}
           aria-label="Search the Download List"
           title="Every word must match. Enter keeps it as a tag; Backspace removes the last tag. Press / to search."
           onChange={(e) => type(e.target.value)} onKeyDown={onKeyDown} />
       </div>
+      {tooLong({ ...filter, q: text }) && (
+        <p className="search-limit muted" role="status">Only the first {MAX_WORDS} words count. Remove a tag to add another.</p>
+      )}
       <div className="chips" role="radiogroup" aria-label="State">
         {STATES.map((s) => (
           <button key={s.value} type="button" role="radio" aria-checked={filter.state === s.value}

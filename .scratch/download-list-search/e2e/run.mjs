@@ -148,6 +148,13 @@ await box.pressSequentially('site7');
 check('3b typing a site name finds its Downloads', await matchCount(84), `"${await countLine()}"`);
 await box.press('Escape');
 await waitFor(async () => (await countLine()).startsWith(`${COUNT} Downloads`), 'escape', 5000);
+await box.fill('great show');
+await box.press('Enter');
+await matchCount(30);
+await box.pressSequentially('xy');
+await page.locator('.count-line button', { hasText: 'Clear' }).click(); // before the typing's 250 ms ran out
+await sleep(800);
+check('3b Clear right after typing stays cleared', (await countLine()).startsWith(`${COUNT} Downloads`) && (await tags()).length === 0, `"${await countLine()}"`);
 
 // 4. Scroll to the end: every row once.
 await waitFor(async () => (await countLine()).startsWith(`${COUNT} Downloads`), 'cleared', 5000);

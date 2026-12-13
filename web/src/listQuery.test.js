@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  EMPTY_FILTER, MAX_TAGS, addTag, appendPage, bulkFilter, cleared, removeTag, searchText, filterFromParams, filterToParams, isEmptyFilter, keepUnchanged, needsRefresh,
+  EMPTY_FILTER, MAX_WORDS, addTag, tooLong, wordCount, appendPage, bulkFilter, cleared, removeTag, searchText, filterFromParams, filterToParams, isEmptyFilter, keepUnchanged, needsRefresh,
   rowsToShow, sinceFor, viewQuery,
 } from './listQuery.js'
 
@@ -80,9 +80,17 @@ test('Search tags: Enter keeps the text as a tag, x or Backspace removes one', (
   assert.equal(removeTag(EMPTY_FILTER), EMPTY_FILTER)
   assert.ok(!isEmptyFilter(f))
   assert.deepEqual(cleared(f).tags, [])
+  // The App matches 10 words: a tag that would go past them is refused and its text stays in the box.
   let many = EMPTY_FILTER
-  for (let i = 0; i < MAX_TAGS + 2; i++) many = addTag(many, `w${i}`)
-  assert.equal(many.tags.length, MAX_TAGS)
-  assert.equal(addTag({ ...many, q: 'kept' }).q, 'kept') // full: the typed text stays in the box
+  for (const t of ['great show season one', 'the extended cut 1080p', 'remastered final']) many = addTag(many, t)
+  assert.equal(wordCount(many), MAX_WORDS)
+  const refused = addTag({ ...many, q: 'e01' })
+  assert.equal(refused.tags.length, 3)
+  assert.equal(refused.q, 'e01')
+  assert.ok(tooLong(refused))
+  assert.ok(!tooLong(many))
+  const long = 'x'.repeat(120)
+  assert.equal(addTag(EMPTY_FILTER, long).tags[0], long) // not cut mid-word
+  assert.ok(searchText({ ...EMPTY_FILTER, q: 'y'.repeat(900) }).length <= 500)
   assert.deepEqual(filterFromParams('tag=a&tag=A&tag=b&site=youtube.com').tags, ['a', 'b'])
 })

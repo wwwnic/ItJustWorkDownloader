@@ -94,6 +94,7 @@ button.link { background: none; border: none; padding: 0; cursor: pointer; font-
 .chip { border: 1px solid #cbd5e1; background: #fff; border-radius: 999px; padding: .25rem .7rem; cursor: pointer; font-size: .9rem; white-space: nowrap; }
 .chip.on { background: #1d4ed8; border-color: #1d4ed8; color: #fff; }
 .selects { display: flex; gap: .4rem; }
+.search-limit { flex: 1 1 100%; margin: 0; }
 .selects select { font-size: .9rem; padding: .25rem; max-width: 14rem; }
 .count-line { color: #4b5563; font-size: .9rem; margin: .2rem 0 .5rem; }
 .selection-bar { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .6rem;

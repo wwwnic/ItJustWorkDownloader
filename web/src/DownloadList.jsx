@@ -87,6 +87,7 @@ export default function DownloadList() {
   }, [view])
 
   const failed = useCallback((e) => {
+    if (e.status === 400) return setError('The App could not read this search. Remove a tag or some words.')
     if (embedded && e.status !== 401) reportUnreachable()
     setError(e.status !== 401 ? 'Cannot reach the App. Is it running?'
       : embedded ? 'The App rejected the token. Check the token in the Extension settings.'
@@ -231,6 +232,9 @@ export default function DownloadList() {
 
   const onChanged = useCallback(() => { refresh() }, [refresh])
   const filtered = !isEmptyFilter(filter)
+  // Clear: a fresh search bar too, so typing still waiting to run can't bring the search back.
+  const [clears, setClears] = useState(0)
+  const clearSearch = () => { setClears((n) => n + 1); changeFilter(cleared(filter)) }
   const allSelected = selection.all && selection.except.size === 0
 
   return (
@@ -240,11 +244,11 @@ export default function DownloadList() {
         {embedded && <button type="button" className="link open-tab" onClick={openInTab} title="The full page in a tab">Open in a tab ↗</button>}
       </header>
       <Settings onLoaded={setSettings} />
-      <SearchBar filter={filter} onChange={changeFilter} />
+      <SearchBar key={clears} filter={filter} onChange={changeFilter} />
       {view && (
         <p className="count-line">
           {filtered ? `${total} match` : `${total} Download${total === 1 ? '' : 's'}`}
-          {filtered && <> · <button type="button" className="link" onClick={() => changeFilter(cleared(filter))}>Clear</button></>}
+          {filtered && <> · <button type="button" className="link" onClick={clearSearch}>Clear</button></>}
           {count > 0 && !allSelected && count < total && (
             <> · <button type="button" className="link" onClick={() => setSelection(selectAll())}>Select all {total} results</button></>
           )}
@@ -260,7 +264,7 @@ export default function DownloadList() {
       {view && rows.length === 0 && filtered && (
         <p className="empty">
           Nothing matches{searchText(filter) ? ` "${searchText(filter)}"` : ' these filters'}.{' '}
-          <button type="button" className="link" onClick={() => changeFilter(cleared(filter))}>Clear the search.</button>
+          <button type="button" className="link" onClick={clearSearch}>Clear the search.</button>
         </p>
       )}
       {rows.length > 0 && (

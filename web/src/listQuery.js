@@ -31,20 +31,37 @@ export const SORTS = [
 
 export const EMPTY_FILTER = Object.freeze({ tags: Object.freeze([]), q: '', state: 'all', date: 'any', sort: 'newest' })
 
-/** Most Search tags (the App matches at most 10 words). */
-export const MAX_TAGS = 10
+/** The App matches at most this many words, and takes a search of at most this many characters. */
+export const MAX_WORDS = 10
+export const MAX_SEARCH = 500
 
-/** Everything searched: the tags, then the text being typed. */
-export function searchText(f) {
-  return [...f.tags, f.q].map((t) => t.trim()).filter(Boolean).join(' ')
+/** The words the App will match (it treats every symbol as a space). */
+export function wordsOf(text) {
+  return text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean)
 }
 
-/** Enter: the typed text becomes a tag (not twice, at most MAX_TAGS) and the box empties. */
+/** How many distinct words a search holds (tags and typed text together). */
+export function wordCount(f) {
+  return new Set(wordsOf([...f.tags, f.q].join(' '))).size
+}
+
+/** Everything searched: the tags, then the text being typed (cut to what the App takes). */
+export function searchText(f) {
+  return [...f.tags, f.q].map((t) => t.trim()).filter(Boolean).join(' ').slice(0, MAX_SEARCH)
+}
+
+/** True when the search holds more than the App matches (the page says only the first 10 words count). */
+export function tooLong(f) {
+  return wordCount(f) > MAX_WORDS || [...f.tags, f.q].join(' ').trim().length > MAX_SEARCH
+}
+
+/** Enter: the typed text becomes a tag (not twice) and the box empties; refused, text kept, if it goes past the limits. */
 export function addTag(f, text = f.q) {
-  const tag = text.trim().replace(/\s+/g, ' ').slice(0, 100)
+  const tag = text.trim().replace(/\s+/g, ' ')
   const known = f.tags.some((t) => t.toLowerCase() === tag.toLowerCase())
-  if (!tag || known || f.tags.length >= MAX_TAGS) return { ...f, q: known || !tag ? '' : f.q }
-  return { ...f, tags: [...f.tags, tag], q: '' }
+  if (!tag || known) return { ...f, q: '' }
+  const next = { ...f, tags: [...f.tags, tag], q: '' }
+  return tooLong(next) ? { ...f, q: text } : next
 }
 
 /** The x on a tag (index), or Backspace in an empty box (the last tag). */
