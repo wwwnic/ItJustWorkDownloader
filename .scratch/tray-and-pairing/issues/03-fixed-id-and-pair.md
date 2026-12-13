@@ -6,7 +6,7 @@ Spec: `.scratch/tray-and-pairing/spec.md` (part 3)
 
 **Blocked by:** none
 
-**Status:** needs-info (spec open question 5)
+**Status:** ready-for-agent
 
 - [ ] RSA 2048 key generated once; public key (base64 DER) in the manifest; private key not committed
 - [ ] `BuiltInExtensionIds` = the id computed from the key; `allowed_origins` = built-in + learned, no duplicates

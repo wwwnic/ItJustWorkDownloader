@@ -6,7 +6,7 @@ Spec: `.scratch/tray-and-pairing/spec.md` (part 4)
 
 **Blocked by:** 03
 
-**Status:** needs-info (spec open question 4)
+**Status:** ready-for-agent
 
 - [ ] `pairing.js`: outcome mapping (`paired`, `not-set-up` on not found / forbidden, `failed`, 10 s timeout); saves `token`, `port`, `pairedBy`
 - [ ] `onInstalled` / `onStartup` without a token → pair

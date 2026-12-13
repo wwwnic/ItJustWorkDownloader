@@ -6,7 +6,7 @@ Spec: `.scratch/tray-and-pairing/spec.md` (Testing Decisions)
 
 **Blocked by:** 01, 03, 04 (02 for the tray lines of the checklist)
 
-**Status:** needs-info
+**Status:** ready-for-agent
 
 Real Chrome (Linux):
 - [ ] Loaded id equals the built-in id
@@ -21,7 +21,7 @@ Real Chrome (Linux):
 
 Windows, by hand:
 - [ ] No console window: `.cmd` launcher, double-click on the exe, Build script, Chrome starting it
-- [ ] Tray Icon shows (100% and 150% scaling); each menu item; left click opens the list
+- [ ] Tray Icon shows (100% and 150% scaling); left and right click show the menu; each menu item; double click opens the list
 - [ ] Tooltip changes while downloading
 - [ ] Quit while downloading asks; Downloads Paused after a restart
 - [ ] Explorer restarted from Task Manager → icon back

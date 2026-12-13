@@ -1,6 +1,6 @@
 # Spec: the App lives in the tray, and the Extension pairs itself
 
-Status: needs-info (open questions at the end; ready-for-agent once Nicolas answers them)
+Status: ready-for-agent (Nicolas's answers to the open questions are in the last section)
 
 ## Problem Statement
 
@@ -53,17 +53,17 @@ Each part works without the other; tickets 01-02 are the tray, 03-04 the pairing
 - **How**: plain Win32 through P/Invoke in `Tray/TrayIcon.cs` (`Shell_NotifyIconW`, a hidden message-only window, `TrackPopupMenuEx`), in the style of `AppLauncher`. No change of target framework (`net10.0-windows` + WinForms would split the App and the test project by OS), nothing to install, the code compiles everywhere and only runs on Windows (`OperatingSystem.IsWindows()`). What the menu shows and does is plain C# in `Tray/TrayMenu.cs` (no Win32), so it is unit-tested on Linux.
 - **Hosted service** `TrayIcon`: on `StartedAsync` (the server is listening) starts one background thread that creates the window and the icon and runs the message loop. On `StoppingAsync` it posts `WM_CLOSE`; the icon is removed (`NIM_DELETE`) before the thread ends, so no dead icon stays in the tray. Off when configuration `Tray=off` (the in-process test host sets it, also when the tests run on Windows) and on Linux / macOS.
 - **Icon**: `app/DownloadManager.App/app.ico` made from `extension/icons/icon128.png` (16, 24, 32, 48, 256 px), also the exe's own icon (`<ApplicationIcon>`), so Explorer, Task Manager and a later Start menu shortcut show it. The tray loads it from the exe (`LoadImage` at the small-icon size of the current DPI).
-- **Menu** (right click):
+- **Menu** (left or right click, the usual tray menu; more items can join it later):
   - **Open download list** (bold, the default): the App's page `http://127.0.0.1:<port>/` in the default browser (`ShellExecute`, as `Start Download Manager.cmd` does today). The page gets its token as it does in a tab Chrome opened (a navigation from outside a browser is `Sec-Fetch-Site: none`). Not the side panel: nothing outside Chrome can open it.
   - **Open downloads folder**: the download folder from Settings in Explorer.
   - separator
   - **Open log**: `app.log` in the default text editor.
   - separator
   - **Quit**: when Downloads are Downloading, a message box first: "2 Downloads are running. They will be Paused, and you can resume them from the list. Quit anyway?" (Yes / No). Then `StopApplication()`.
-- **Left click** (or double click): Open download list.
+- **Double click**: Open download list (the menu's default, shown in bold), the usual shortcut for it.
 - **Tooltip**: "Download Manager" when nothing runs; "Download Manager: 2 downloading, 3 waiting" otherwise (zero parts left out). Counted from the Download List every 2 s, the icon only updated when the text changes. Kept under the 127 characters Windows allows.
 - **Explorer restarts** (crash, or a Windows update): the window listens for the `TaskbarCreated` message and adds the icon again.
-- **First time**: Windows 11 puts a new icon in the hidden part of the tray. The first time the App runs with a Tray Icon, it shows one notification balloon ("Download Manager is running. Its icon is in the notification area."), then remembers it in the settings file (`TrayHintShown`). Only when not started by Chrome.
+- **First time**: Windows 11 puts a new icon in the hidden part of the tray. The first time the App runs with a Tray Icon, it shows one notification balloon ("Download Manager is running. Click its icon in the notification area to open the download list or quit."), then remembers it in the settings file (`TrayHintShown`). Only when not started by Chrome.
 - **Second launch**: when the App finds another App holding `app.lock` and the other one answers on its port, it opens the download list in the default browser before exiting with code 3, unless it was started by Chrome or by the `.cmd` launcher (`StartedBy` set: those open the list themselves, or don't need it).
 
 ### 3. A fixed Extension id, and the Native Host hands out the token
@@ -127,7 +127,7 @@ Tests go through the App's public seams, as before: the in-process test host (`T
   - Native Host `pair`: returns token and port from the settings file; doesn't launch (fake launcher not called) and doesn't create the settings file; no settings file → `failed`; caller origin not allowed → `failed`; the token isn't in anything written besides stdout.
 - **Extension**: `pairing.js` outcome mapping with a fake `chrome.runtime` (paired, not found, forbidden, timeout); `ensureApp` order with fakes (unpaired → pair → offline → start; bad-token → pair once; failed pair → no retry for a minute); port taken from replies.
 - **Real Chrome** (Chrome for Testing 160, Linux, `.scratch/tray-and-pairing/e2e/run.mjs`, built on `start-on-demand/e2e`): App started once and registered into the test profile; Extension loaded unpacked from a temporary copy in a random folder → `chrome.runtime.id` equals the built-in id; fresh profile, nothing typed → popup shows Paired and the list; App closed and fresh profile → popup pairs, starts the App and shows the list; token changed in the settings file while the App runs → next popup heals it; manifest removed → "Start the App once" text and pasting the token by hand still pairs; a second unpacked extension without our key gets "forbidden" for `pair`; quit endpoint stops the App and Downloads come back Paused; the log file exists and holds no token.
-- **On Windows by hand** (checklist in ticket 05, no Windows here): no console window from the `.cmd` launcher, a double-click on the exe, the Build script, or Chrome starting it; Tray Icon appears with the right icon at 100% and 150% scaling; each menu item; left click; tooltip changes while downloading; Quit warning and Downloads Paused after; Explorer restarted (Task Manager) → icon back; second launch opens the list; first-run balloon once; a missing yt-dlp → message box when started by hand, the reason in the popup when Chrome started it; `app.log` written; `dotnet run` in a terminal shows log lines; Build script stops the App without killing it; Chrome talks to the GUI exe as Native Host (start and pair); fresh Chrome profile pairs with no typing.
+- **On Windows by hand** (checklist in ticket 05, no Windows here): no console window from the `.cmd` launcher, a double-click on the exe, the Build script, or Chrome starting it; Tray Icon appears with the right icon at 100% and 150% scaling; left and right click show the menu; each menu item; double click opens the list; tooltip changes while downloading; Quit warning and Downloads Paused after; Explorer restarted (Task Manager) → icon back; second launch opens the list; first-run balloon once; a missing yt-dlp → message box when started by hand, the reason in the popup when Chrome started it; `app.log` written; `dotnet run` in a terminal shows log lines; Build script stops the App without killing it; Chrome talks to the GUI exe as Native Host (start and pair); fresh Chrome profile pairs with no typing.
 
 ## Later (not in this spec)
 
@@ -136,11 +136,11 @@ Tests go through the App's public seams, as before: the in-process test host (`T
 - **Tray on Linux / macOS**: needs a toolkit (StatusNotifierItem / AppIndicator, NSStatusItem). Not needed for me now.
 - **Notifications** from the tray (a Download Done or Failed): easy to add on the same icon once wanted.
 
-## Open questions for Nicolas
+## Answers from Nicolas (2026-12-12)
 
-1. **Open download list from the tray**: in your default browser as a normal tab (my pick, works with any browser), or always in Chrome?
-2. **Quit while downloading**: ask first, only when something is Downloading (my pick), or quit at once?
-3. **Left click on the icon**: open the download list (my pick), or show the menu like a right click?
-4. **Token on the App's page** with a Copy button, for pairing by hand: OK (my pick), or would you rather have "Copy pairing token" in the tray menu?
-5. **Your current Extension** gets a new id: you'll remove it and Load unpacked once, and its keyboard shortcut and "Prepare video info" setting reset. OK?
-6. **First-run balloon** ("its icon is in the notification area"): keep it (my pick), or no balloon at all?
+1. Open download list from the tray: in the default browser.
+2. Quit while Downloads are running: ask first, since quitting stops them.
+3. Left click shows the menu (Open download list, Open downloads folder, Open log, Quit), like right click; it's the classic behaviour and leaves room for more items. Double click opens the list.
+4. Pairing by hand: Claude's pick, the token with a Copy button on the App's page (Settings).
+5. Current Extension gets a new id: Claude's pick, go ahead (needed for automatic pairing); remove it and Load unpacked once, it pairs itself.
+6. First-run balloon: yes, with a short message saying where the icon is and what clicking it does.
