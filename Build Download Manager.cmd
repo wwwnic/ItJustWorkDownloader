@@ -18,12 +18,14 @@ foreach ($tool in 'npm', 'dotnet') {
     if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { Fail "$tool isn't installed (or isn't on PATH), so nothing was built." }
 }
 
-# Port from the App's settings (5179 by default)
+# Port and token from the App's settings (5179 by default). The token stays in this script: it asks the App to quit.
 $settings = if ($env:SettingsPath) { $env:SettingsPath } else { Join-Path $env:APPDATA 'DownloadManager\settings.json' }
 $port = 5179
+$token = $null
 if (Test-Path -LiteralPath $settings) {
-    $saved = (Get-Content -LiteralPath $settings -Raw | ConvertFrom-Json).Port
-    if ($saved) { $port = $saved }
+    $saved = Get-Content -LiteralPath $settings -Raw | ConvertFrom-Json
+    if ($saved.Port) { $port = $saved.Port }
+    $token = $saved.Token
 }
 
 # 1. Stop this folder's App: Windows can't replace the files of a running exe, so a build would keep the old App.
@@ -31,10 +33,18 @@ Step 'Stopping the App'
 $running = @(Get-Process -Name 'DownloadManager.App' -ErrorAction SilentlyContinue |
     Where-Object { $_.Path -and $_.Path.StartsWith($root, [StringComparison]::OrdinalIgnoreCase) })
 if ($running.Count -eq 0) { Write-Host 'It was not running.' }
+$asked = $false
+if ($running.Count -gt 0 -and $token) {
+    # Asks it to quit, as its tray icon's Quit does (it has no window to close).
+    try {
+        $null = Invoke-WebRequest -UseBasicParsing -Method Post "http://127.0.0.1:$port/api/app/quit" -Headers @{ 'X-Token' = $token } -TimeoutSec 5
+        $asked = $true
+    } catch {}
+}
 foreach ($p in $running) {
     Write-Host "Stopping it (process $($p.Id)). Downloads in progress become Paused; resume them from the list."
-    # Closing its window stops it cleanly, as when you close it yourself; otherwise it's stopped.
-    if (-not ($p.CloseMainWindow() -and $p.WaitForExit(10000))) {
+    # A quit it was asked for stops it cleanly; otherwise (or after 10 s) it's stopped.
+    if (-not ($asked -and $p.WaitForExit(10000))) {
         # Its yt-dlp/ffmpeg runs first, so they don't keep partial files open.
         Get-CimInstance Win32_Process -Filter "ParentProcessId = $($p.Id)" -ErrorAction SilentlyContinue |
             ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
@@ -67,7 +77,7 @@ if ($LASTEXITCODE -ne 0) { Fail 'The App did not build (see above). Nothing was 
 
 # 4. Start it again (it registers itself with Chrome as it starts) and wait for the side panel's page.
 Step 'Starting the App'
-$app = Start-Process $exe -WorkingDirectory $appDir -WindowStyle Minimized -PassThru
+$app = Start-Process $exe -ArgumentList '--StartedBy=launcher' -WorkingDirectory $appDir -PassThru
 $null = $app.Handle # keeps ExitCode readable once it exits
 $panel = "http://127.0.0.1:$port/panel"
 $ready = $false
@@ -77,9 +87,10 @@ foreach ($i in 1..40) {
     Start-Sleep -Milliseconds 500
 }
 if (-not $ready) {
-    Fail "The App was built but did not answer on $panel. To see why, run it in a terminal:`n  cd `"$appDir`"; & `"$exe`""
+    $log = Join-Path (Split-Path $settings) 'logs\app.log'
+    Fail "The App was built but did not answer on $panel. Its log says why: $log"
 }
 
 Write-Host ''
-Write-Host "Done: the App is running on http://127.0.0.1:$port/ (minimized in the taskbar)." -ForegroundColor Green
+Write-Host "Done: the App is running on http://127.0.0.1:$port/ (its icon is in the notification area)." -ForegroundColor Green
 Write-Host 'If the Extension changed, reload it on chrome://extensions, then close and reopen the side panel.'

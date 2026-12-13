@@ -33,8 +33,8 @@ if (-not (Test-Path -LiteralPath $exe)) {
 }
 
 Write-Host 'Starting Download Manager...'
-# Its window stays minimized in the taskbar; closing that window stops the App.
-$app = Start-Process $exe -WorkingDirectory $appDir -WindowStyle Minimized -PassThru
+# No window: the App runs in the notification area (its icon's menu opens the list or quits).
+$app = Start-Process $exe -ArgumentList '--StartedBy=launcher' -WorkingDirectory $appDir -PassThru
 $null = $app.Handle # keeps ExitCode readable once it exits
 foreach ($i in 1..40) {
     if (Test-App) { Start-Process $url; exit 0 }
@@ -43,6 +43,9 @@ foreach ($i in 1..40) {
     Start-Sleep -Milliseconds 500
 }
 Write-Host "Download Manager did not start on $url"
-Write-Host 'To see why, run this file in a terminal:'
-Write-Host "  cd `"$appDir`"; & `"$exe`""
+$log = Join-Path (Split-Path $settings) 'logs\app.log'
+$startError = Join-Path (Split-Path $settings) 'start-error.txt'
+if (Test-Path -LiteralPath $startError) { Write-Host ''; Get-Content -LiteralPath $startError | Write-Host }
+Write-Host ''
+Write-Host "Its log: $log"
 exit 1

@@ -3,7 +3,9 @@ using System.Diagnostics;
 namespace DownloadManager.App.Tray;
 
 /// <summary>
-/// Linux: the Tray Icon drawn by yad (<c>yad --notification</c>), simple but enough. A click shows the menu.
+/// Linux: the Tray Icon drawn by yad (<c>yad --notification</c>), simple but enough. A left click opens the
+/// download list and a right click shows the menu (yad 0.40, in Ubuntu and Debian, can't show the menu on a
+/// left click).
 /// Open items run xdg-open from yad itself; Quit makes yad exit, which the App takes as the person's Quit
 /// (asking first with <c>yad --question</c> when Downloads are running, and showing the icon again on No).
 /// The tooltip is updated through yad's stdin (<c>--listen</c>).
@@ -41,10 +43,11 @@ public sealed class YadTrayIcon(string yad, TrayActions actions, string? started
             if (command is not null) items.Add($"{i.Label}!{command}");
         }
         return string.Join("|", items);
-
-        static string? Open(string target) =>
-            target.Contains('!') || target.Contains('|') ? null : $"xdg-open '{target.Replace("'", "'\\''")}'";
     }
+
+    /// <summary>The shell command yad runs to open a target, or null when its menu syntax can't hold it. Pure.</summary>
+    public static string? Open(string target) =>
+        target.Contains('!') || target.Contains('|') ? null : $"xdg-open '{target.Replace("'", "'\\''")}'";
 
     public void Start()
     {
@@ -70,7 +73,8 @@ public sealed class YadTrayIcon(string yad, TrayActions actions, string? started
                 RedirectStandardError = true,
             };
             foreach (var arg in (string[])[
-                         "--notification", "--listen", $"--image={IconPath}", $"--text={tooltip}", "--command=menu",
+                         "--notification", "--listen", $"--image={IconPath}", $"--text={tooltip}",
+                         $"--command={Open(actions.ListUrl) ?? "menu"}",
                          $"--menu={Menu(actions.ListUrl, actions.DownloadFolder, logFile)}",
                      ])
                 psi.ArgumentList.Add(arg);

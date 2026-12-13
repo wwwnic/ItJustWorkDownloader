@@ -375,6 +375,7 @@ public class TrayAndPairingTests
         await WaitForFile(Path.Combine(dir, "args.txt"), "--menu=");
         var args = File.ReadAllLines(Path.Combine(dir, "args.txt"));
         Assert.Contains("--notification", args);
+        Assert.Matches(@"^--command=xdg-open 'http://127\.0\.0\.1:\d+/'$", args.Single(a => a.StartsWith("--command="))); // left click
         var menu = args.Single(a => a.StartsWith("--menu="));
         Assert.Matches(@"Open download list!xdg-open 'http://127\.0\.0\.1:\d+/'", menu);
         Assert.Contains($"Open downloads folder!xdg-open '{factory.DownloadFolder}'", menu);
