@@ -66,7 +66,8 @@ public sealed class NativeHost(
     Func<CancellationToken, Task<bool>> isRunning,
     Action launch,
     TimeSpan? startTimeout = null,
-    TimeSpan? pollEvery = null)
+    TimeSpan? pollEvery = null,
+    Func<bool>? isLocked = null)
 {
     /// <summary>The name Chrome knows the Native Host by (registration and the Extension).</summary>
     public const string Name = "com.itjustwork.downloadmanager";
@@ -91,24 +92,47 @@ public sealed class NativeHost(
 
         if (await isRunning(ct)) return new { status = "running", port };
 
-        try { File.Delete(startErrorPath); } catch (IOException) { } catch (UnauthorizedAccessException) { }
-        try { launch(); }
-        catch (Exception e)
-        {
-            return new { status = "failed", message = $"Could not start the App: {e.Message}", port };
-        }
-
+        // An App holds the lock but doesn't answer yet (still starting, or busy): wait for it rather than
+        // start a second one. Launch only if it stops meanwhile.
+        var launched = false;
         var deadline = DateTime.UtcNow + timeout;
         DateTime? errorSeen = null;
         while (DateTime.UtcNow < deadline)
         {
+            if (!launched && !IsLocked())
+            {
+                try { File.Delete(startErrorPath); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                try { launch(); }
+                catch (Exception e)
+                {
+                    return new { status = "failed", message = $"Could not start the App: {e.Message}", port };
+                }
+                launched = true;
+            }
             if (await isRunning(ct)) return new { status = "started", port };
-            if (errorSeen is null && File.Exists(startErrorPath)) errorSeen = DateTime.UtcNow;
-            if (errorSeen is { } seen && DateTime.UtcNow - seen >= ErrorGrace)
-                return new { status = "failed", message = ReadStartError(), port };
+            if (launched)
+            {
+                if (errorSeen is null && File.Exists(startErrorPath)) errorSeen = DateTime.UtcNow;
+                if (errorSeen is { } seen && DateTime.UtcNow - seen >= ErrorGrace)
+                    return new { status = "failed", message = ReadStartError(), port };
+            }
             await Task.Delay(poll, ct);
         }
-        return new { status = "failed", message = $"The App did not answer within {timeout.TotalSeconds:0} seconds.", port };
+        // Started (by us or before) but never answered: most likely stuck. Say how to get out of it.
+        return new { status = "failed", stuck = true, message = NotRespondingText(timeout), port };
+    }
+
+    /// <summary>What to tell the user when the App holds on but never answers: end it, then try again.</summary>
+    public static string NotRespondingText(TimeSpan waited) =>
+        $"The App is not responding (no answer in {waited.TotalSeconds:0} seconds). " +
+        (OperatingSystem.IsWindows()
+            ? "End \"DownloadManager.App.exe\" in Task Manager (Details tab), then try again."
+            : "End the DownloadManager.App process (pkill -f DownloadManager.App), then try again.");
+
+    bool IsLocked()
+    {
+        try { return isLocked?.Invoke() ?? false; }
+        catch (Exception) { return false; }
     }
 
     string ReadStartError()
@@ -131,7 +155,8 @@ public sealed class NativeHost(
             var settingsPath = SettingsFilePath();
             var port = ReadPort(settingsPath);
             var host = new NativeHost(port, Path.Combine(Path.GetDirectoryName(settingsPath)!, StartErrorFileName),
-                ct => AnswersAsync(port, ct), AppLauncher.StartDetached);
+                ct => AnswersAsync(port, ct), AppLauncher.StartDetached,
+                isLocked: () => InstanceLock.IsHeld(InstanceLock.PathFor(settingsPath)));
             // Chrome sends one message per sendNativeMessage(); answer each until it closes stdin.
             while (await NativeMessaging.ReadAsync(stdin) is { } message)
                 await NativeMessaging.WriteAsync(stdout, await host.HandleAsync(message));

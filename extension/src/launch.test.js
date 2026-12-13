@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { startOutcome, startApp, oneAtATime, offlineText, HOST_NAME, NOT_SET_UP_TEXT } from './launch.js';
+import { startOutcome, startApp, oneAtATime, offlineText, recentlyFailed, downloadStartText, START_RETRY_MS, HOST_NAME, NOT_SET_UP_TEXT } from './launch.js';
 
 test('started and running replies', () => {
   assert.deepEqual(startOutcome({ reply: { status: 'started', port: 5179 } }), { kind: 'started' });
@@ -64,4 +64,24 @@ test('the offline line says why a start failed, else the usual text', () => {
   assert.equal(offlineText({ kind: 'not-set-up', message: NOT_SET_UP_TEXT }, 'usual'), NOT_SET_UP_TEXT);
   assert.equal(offlineText({ kind: 'started' }, 'usual'), 'usual');
   assert.equal(offlineText(undefined, 'usual'), 'usual');
+});
+
+test('a stuck App keeps the Native Host\'s text, which says how to end it', () => {
+  const message = 'The App is not responding (no answer in 30 seconds). End "DownloadManager.App.exe" in Task Manager (Details tab), then try again.';
+  assert.deepEqual(startOutcome({ reply: { status: 'failed', stuck: true, message } }), { kind: 'failed', stuck: true, message });
+  assert.equal(offlineText({ kind: 'failed', stuck: true, message }, 'usual'), message);
+});
+
+test('after a failed start, downloads go back to Chrome for a minute without trying again', () => {
+  const now = 1_000_000;
+  assert.equal(recentlyFailed(0, now), false); // no failure yet
+  assert.equal(recentlyFailed(now - 10_000, now), true);
+  assert.equal(recentlyFailed(now - START_RETRY_MS, now), false);
+});
+
+test('a download the App could not take says why once; a missing setup stays quiet as before', () => {
+  assert.match(downloadStartText({ kind: 'failed', message: 'The App is not responding.' }), /^The App is not responding\. Chrome keeps this download\.$/);
+  assert.equal(downloadStartText({ kind: 'not-set-up', message: NOT_SET_UP_TEXT }), null);
+  assert.equal(downloadStartText({ kind: 'started' }), null);
+  assert.equal(downloadStartText(undefined), null);
 });

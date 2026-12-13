@@ -198,6 +198,76 @@ await p10.screenshot({ path: `${ROOT}/popup-not-set-up.png` });
 await p10.close();
 fs.renameSync(`${MANIFEST}.off`, MANIFEST);
 
+// 11. An App that holds on but never answers (here: something holding its lock): Chrome starts no second App.
+// A download goes back to Chrome with one notification saying the App isn't responding and how to end it.
+const LOCK = `${APPDATA}/app.lock`;
+const holder = spawn('flock', ['-o', LOCK, 'sleep', '300'], { stdio: 'ignore' });
+await sleep(500);
+await worker.evaluate(() => chrome.downloads.search({}).then((l) => Promise.all(l.map((i) => chrome.downloads.erase({ id: i.id })))));
+const t11 = Date.now();
+await page.click('#report');
+const kept11 = await waitFor(async () => (await chromeCopies()).find((i) => i.state === 'complete'), 'Chrome keeps the download', 45000);
+// Chrome saves it itself after about 15 s; the notification comes when the Native Host gives up (30 s).
+const noted = await waitFor(async () => (await worker.evaluate(() => chrome.notifications.getAll()))['start-failed'], 'notification', 45000);
+check('11 a stuck App: the download stays in Chrome, no second App started', !!kept11 && appPids().length === 0, `pids=${appPids()} ${Date.now() - t11} ms`);
+check('11 ... and a notification says it is not responding and how to end it', !!noted);
+
+// 12. Still stuck, a minute hasn't passed: the next download goes back to Chrome at once.
+await worker.evaluate(() => chrome.downloads.search({}).then((l) => Promise.all(l.map((i) => chrome.downloads.erase({ id: i.id })))));
+const t12 = Date.now();
+await page.click('#report');
+const kept12 = await waitFor(async () => (await chromeCopies()).find((i) => i.state === 'complete'), 'Chrome keeps the download', 20000);
+check('12 the next download goes back to Chrome without a new 30 s wait', !!kept12 && Date.now() - t12 < 10000, `${Date.now() - t12} ms`);
+
+// 12b. The popup (the user asking) tries again and shows the message.
+const p11 = await openPopup();
+const stuck = await p11.waitForSelector('#status.offline', { timeout: 45000 }).catch(() => null);
+const stuckText = stuck ? await stuck.innerText() : '';
+check('12 the popup says the App is not responding and how to end it', /not responding/.test(stuckText) && /pkill -f DownloadManager\.App/.test(stuckText), stuckText);
+check('12 still no second App', appPids().length === 0, `pids=${appPids()}`);
+await p11.screenshot({ path: `${ROOT}/popup-stuck.png` });
+await p11.close();
+holder.kill('SIGKILL');
+await sleep(500);
+
+// 13. The stuck one ended: the next popup starts the App again.
+const p13 = await openPopup();
+const back = await p13.waitForSelector('#status', { state: 'hidden', timeout: 40000 }).then(() => true).catch(() => false);
+check('13 once the stuck App is ended, the popup starts the App again', back && (await appAnswers()));
+await p13.close();
+
+// 14. A second App started by hand while one runs stops at once (exit 3) and the first keeps answering.
+const second = spawn(APP_EXE, [], { cwd: path.dirname(APP_EXE), env, stdio: 'ignore' });
+const code = await new Promise((r) => { second.on('exit', r); setTimeout(() => r('still running'), 20000); });
+check('14 a second App stops at once, the first keeps running', code === 3 && (await appAnswers()) && appPids().length === 1, `exit=${code} pids=${appPids()}`);
+
+// 15. App closed: the popup's "Open download list" button starts it and opens the list.
+await stopApp();
+const p15 = await openPopup();
+await p15.waitForSelector('#status', { state: 'hidden', timeout: 40000 }).catch(() => {});
+await stopApp(); // closed again while the popup stays open: the button has to start it itself
+await p15.click('#open-list');
+const list15 = await waitFor(() => ctx.pages().find((p) => p.url().startsWith(`http://127.0.0.1:${PORT}/`)), 'list tab from popup', 40000);
+await list15?.waitForLoadState().catch(() => {});
+check('15 the popup\'s Open download list starts the App and opens the list', !!list15 && (await list15.title()) === 'Download Manager');
+await list15?.close();
+
+// 16. A start slower than Chrome's wait (~15 s): Chrome has saved the file by then, so the App doesn't take a second copy.
+await waitFor(appAnswers, 'App before 16', 20000);
+const before16 = (await rows()).filter((d) => d.title === 'report.bin').length;
+await stopApp();
+await worker.evaluate(() => chrome.downloads.search({}).then((l) => Promise.all(l.map((i) => chrome.downloads.erase({ id: i.id })))));
+const slow = spawn('flock', ['-o', LOCK, 'sleep', '300'], { stdio: 'ignore' });
+await sleep(500);
+await page.click('#report');
+await sleep(18000);
+slow.kill('SIGKILL'); // the "slow" App lets go: the Native Host starts one
+await waitFor(appAnswers, 'App after the slow start', 30000);
+await sleep(3000);
+const copies16 = (await rows()).filter((d) => d.title === 'report.bin').length;
+const chrome16 = (await chromeCopies()).filter((i) => i.state === 'complete').length;
+check('16 a start slower than Chrome\'s wait: Chrome keeps it, the App takes no second copy', chrome16 === 1 && copies16 === before16, `chrome=${chrome16} app rows=${copies16}`);
+
 const failed = results.filter((r) => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} passed`);
 await browser.close().catch(() => {});

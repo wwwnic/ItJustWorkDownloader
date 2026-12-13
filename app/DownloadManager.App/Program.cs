@@ -34,6 +34,17 @@ builder.Services.AddOptions<Microsoft.AspNetCore.Server.Kestrel.Core.KestrelServ
 
 var app = builder.Build();
 
+// One App at a time, taken before anything opens the settings or the Download List (services are created
+// lazily, when the host starts). A second App, e.g. started by Chrome while this one was slow to answer, would
+// otherwise pause this one's running Downloads and delete its files before failing on the port.
+var settingsPath = app.Configuration[SettingsStore.PathKey];
+using var instance = InstanceLock.TakeOrWait(InstanceLock.PathFor(settingsPath));
+if (instance is null)
+{
+    Console.Error.WriteLine("Download Manager is already running.");
+    return InstanceLock.AlreadyRunningExitCode;
+}
+
 app.UseCors(Cors.Policy); // before auth: preflights pass, 401s carry CORS headers
 app.UseTokenAuth();
 app.UseExtensionLearning();
@@ -46,7 +57,6 @@ app.MapPlaybackEndpoints();
 app.UseWebPage();
 
 var throwStartupErrors = app.Configuration.GetValue<bool>("ThrowStartupErrors"); // read before the host is disposed
-var settingsPath = app.Configuration[SettingsStore.PathKey];
 try
 {
     app.Run();

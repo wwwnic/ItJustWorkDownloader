@@ -35,9 +35,11 @@ if (-not (Test-Path -LiteralPath $exe)) {
 Write-Host 'Starting Download Manager...'
 # Its window stays minimized in the taskbar; closing that window stops the App.
 $app = Start-Process $exe -WorkingDirectory $appDir -WindowStyle Minimized -PassThru
+$null = $app.Handle # keeps ExitCode readable once it exits
 foreach ($i in 1..40) {
     if (Test-App) { Start-Process $url; exit 0 }
-    if ($app.HasExited) { break }
+    # Exit code 3: another App (e.g. started by Chrome) is already starting; keep waiting for it.
+    if ($app.HasExited -and $app.ExitCode -ne 3) { break }
     Start-Sleep -Milliseconds 500
 }
 Write-Host "Download Manager did not start on $url"

@@ -7,6 +7,19 @@ export const HOST_NAME = 'com.itjustwork.downloadmanager';
 /** The Native Host waits up to 30 s for the App to answer. */
 export const START_TIMEOUT_MS = 40_000;
 
+/** After a failed start, Chrome downloads go straight back to Chrome for this long (no new 30 s wait each). */
+export const START_RETRY_MS = 60_000;
+
+/** Did a start fail less than START_RETRY_MS ago? Pure. */
+export function recentlyFailed(failedAt, now, retryMs = START_RETRY_MS) {
+  return failedAt > 0 && now - failedAt < retryMs;
+}
+
+/** Did this start leave the App not running? */
+export function startFailed(start) {
+  return !!start && start.kind !== 'started' && start.kind !== 'running';
+}
+
 export const NOT_SET_UP_TEXT = "The App isn't running. Start it once yourself; after that, Chrome starts it when you need it.";
 export const STARTING_TEXT = 'Starting the App…';
 
@@ -25,6 +38,8 @@ export function startOutcome(r) {
   }
   const status = r?.reply?.status;
   if (status === 'started' || status === 'running') return { kind: status };
+  // The App holds on but never answers: the Native Host's text already says how to end it.
+  if (r?.reply?.stuck && r.reply.message) return { kind: 'failed', stuck: true, message: r.reply.message };
   return { kind: 'failed', message: `The App could not start: ${r?.reply?.message || 'no answer from the App.'}` };
 }
 
@@ -55,5 +70,10 @@ export function oneAtATime(fn) {
 
 /** The status line when the App still isn't answering after a start was tried. */
 export function offlineText(start, fallback) {
-  return start && start.kind !== 'started' && start.kind !== 'running' ? start.message : fallback;
+  return startFailed(start) ? start.message : fallback;
+}
+
+/** The notification for a Chrome download the App couldn't take because it didn't start; null if none is needed. */
+export function downloadStartText(start) {
+  return start?.kind === 'failed' ? `${start.message} Chrome keeps this download.` : null;
 }

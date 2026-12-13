@@ -62,8 +62,8 @@ public sealed partial class ChromeRegistration(
         {
             var known = store.Current.ChromeExtensions;
             if (known.Contains(id)) return;
-            known.Add(id);
-            if (known.Count > MaxExtensions) known.RemoveRange(0, known.Count - MaxExtensions);
+            // A new list, never a change to the old one: a settings save (PUT /api/settings) may be writing it.
+            store.Current.ChromeExtensions = [.. known.Append(id).TakeLast(MaxExtensions)];
             try { store.Save(); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {

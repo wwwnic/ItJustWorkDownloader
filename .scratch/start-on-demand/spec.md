@@ -46,6 +46,9 @@ Option 1 (start with Windows at login) is left out for now.
   - `allowed_origins` = `chrome-extension://<id>/` for each id in settings `ChromeExtensions`. The file is only rewritten when its content changes.
 - **Learning the Extension**: middleware after token auth: an authorised `/api` request with `X-Extension: <32 a-p>` (else `Origin: chrome-extension://<32 a-p>`) whose id isn't known yet → add it to `ChromeExtensions`, save settings, rewrite the manifest. At most 10 ids kept (newest last).
 
+- **One App at a time** (`InstanceLock`, added after the code review): the App takes `app.lock` next to the settings file (no sharing; flock on Linux / macOS) right after the host is built, before anything opens the settings or the Download List. A second App finds it taken, prints "already running" and exits with code 3, touching nothing (a second App used to pause the first one's running Downloads and delete finished videos' work files before failing on the port). The Native Host doesn't launch while the lock is held: it waits for that App to answer, and launches only if the lock is let go. The `.cmd` launcher keeps waiting on exit code 3.
+- **Stuck App**: no answer within 30 s (launched, or holding the lock) → `failed` with `stuck: true` and a text saying the App is not responding and how to end it (Windows: `DownloadManager.App.exe` in Task Manager, Details tab; else `pkill -f DownloadManager.App`), then try again.
+
 ### Extension
 
 - Manifest: `nativeMessaging` permission (0.5.0).
@@ -56,7 +59,7 @@ Option 1 (start with Windows at login) is left out for now.
 - Popup: while starting, the status line shows a spinner "Starting the App…"; then the usual view. Failure texts:
   - `not-set-up`: "The App isn't running. Start it once yourself; after that, Chrome starts it when you need it."
   - `failed`: "The App could not start: <message>"
-- A Captured Download waits for the start (Chrome keeps downloading meanwhile); if it fails, Chrome keeps the download as today.
+- A Captured Download waits for the start (Chrome keeps downloading meanwhile); if it fails, Chrome keeps the download as today, with one notification giving the reason (e.g. the stuck App text). After a start that ran and failed, Chrome downloads don't try again for a minute (popup and download list still do). Chrome stops waiting for the Extension after about 15 s and saves the file itself; a start that took longer gives the App no second copy.
 
 ### Not changed
 

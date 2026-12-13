@@ -11,7 +11,7 @@ import { checkHealth, createFileDownload, getSettings, listFormats } from './api
 import { openList, OFFLINE_TEXT } from './applist.js';
 import { shouldCapture, fileBody, captureOutcome, capturedMessage, notePost, wasPosted, cookieHeader, CAPTURE_DEFAULT } from './capture.js';
 import { duplicateText } from './picker.js';
-import { startApp, oneAtATime, offlineText } from './launch.js';
+import { startApp, oneAtATime, offlineText, recentlyFailed, startFailed, downloadStartText } from './launch.js';
 import {
   entryKey, isPagePlayerUrl, toPrepare, keptFor, isFresh, pickNext, pruneKept, readyCount, PREPARE_DELAY_MS, PREPARE_DEFAULT,
 } from './prepare.js';
@@ -107,13 +107,29 @@ async function refreshHealth() {
  * that isn't paired. Not used by the health alarm or Prepared Formats: a page with a video doesn't start it.
  * @returns {Promise<{health: string, start?: {kind: string, message?: string}}>}
  */
+/** When the last start ran and failed (0: it didn't); Chrome downloads don't try again for a minute after one. */
+let failedStartAt = 0;
+const START_FAILED_NOTIFICATION = 'start-failed';
+
 const ensureApp = oneAtATime(async () => {
   const health = await refreshHealth();
   if (health !== 'offline') return { health };
   const start = await startApp();
-  if (start.kind !== 'started' && start.kind !== 'running') console.warn('could not start the App:', start.message);
+  if (startFailed(start)) console.warn('could not start the App:', start.message);
+  // Only a start that ran and failed waits or launches an App each time; "not set up" answers at once.
+  failedStartAt = start.kind === 'failed' ? Date.now() : 0;
   return { health: await refreshHealth(), start };
 });
+
+/** A Chrome download the App would take: the App's Health now, starting it unless a start just failed. */
+async function healthForDownload() {
+  if (recentlyFailed(failedStartAt, Date.now())) return refreshHealth();
+  const { health, start } = await ensureApp();
+  // Say once why the App didn't take it (one notification id: several downloads at once share it).
+  const text = downloadStartText(start);
+  if (text) notify(START_FAILED_NOTIFICATION, 'Download Manager', text);
+  return health;
+}
 
 chrome.alarms.onAlarm.addListener((a) => {
   if (a.name === HEALTH_ALARM) refreshHealth();
@@ -435,9 +451,19 @@ chrome.downloads.onDeterminingFilename.addListener((item, suggest) => {
     let health = known;
     // A download the App would take: check the App now (the last check may be 30 s old) and, if it isn't
     // answering, start it first (Chrome keeps downloading meanwhile).
-    if (health !== 'unpaired' && health !== 'bad-token' && shouldCapture(item, { ...ctx, health: 'paired' })) ({ health } = await ensureApp());
+    let waited = false;
+    if (health !== 'unpaired' && health !== 'bad-token' && shouldCapture(item, { ...ctx, health: 'paired' })) {
+      health = await healthForDownload();
+      waited = true;
+    }
     if (!shouldCapture(item, { ...ctx, health })) {
       suggest();
+      return;
+    }
+    // Chrome stops waiting for us after about 15 s and saves the file itself: a start that took longer must not
+    // give the App a second copy.
+    if (waited && (await chrome.downloads.search({ id: item.id }))[0]?.state !== 'in_progress') {
+      try { suggest(); } catch { /* already answered */ }
       return;
     }
     const { body, out } = await offerToApp(item);
