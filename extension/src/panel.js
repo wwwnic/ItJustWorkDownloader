@@ -34,6 +34,24 @@ export function frameMessage(event, frameWindow, port) {
   return FRAME_MESSAGES[event.data?.type] ?? null;
 }
 
+/** How long the App's page in the frame has to ask for the token before the panel says the list didn't load. */
+export const PANEL_LOAD_MS = 8000;
+
+export const OLD_APP_TEXT = "The App running now is an older version without the side panel page. Close the App, rebuild it, then press Try again.";
+export const NOT_BUILT_TEXT = "The App's web page isn't built. Run npm run build in the web folder, then press Try again.";
+export const OLD_PAGE_TEXT = "The App's web page is an older build. Run npm run build in the web folder, restart the App, then press Try again.";
+export const NO_LIST_TEXT = "The download list didn't load in the panel.";
+
+/**
+ * Why the frame stayed blank (the page never asked for the token), from the panel's own request for /panel:
+ * its status and body, or no status when the request failed. Without this the panel would stay blank.
+ */
+export function stuckText(status, body = '') {
+  if (status === 404) return /npm run build/.test(body) ? NOT_BUILT_TEXT : OLD_APP_TEXT;
+  if (status === 200) return OLD_PAGE_TEXT;
+  return status ? `${NO_LIST_TEXT} The App answered ${status}.` : NO_LIST_TEXT;
+}
+
 /**
  * One run of fn at a time. A call while one runs isn't lost: fn runs once more when it ends (any number of
  * calls meanwhile make one more run), so a Settings change during a load is still applied.

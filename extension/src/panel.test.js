@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { panelView, frameMessage, openListView, panelUrl, appOrigin, latestWins, STOPPED_TEXT } from './panel.js';
+import { panelView, frameMessage, openListView, panelUrl, appOrigin, latestWins, stuckText, OLD_APP_TEXT, NOT_BUILT_TEXT, OLD_PAGE_TEXT, NO_LIST_TEXT, STOPPED_TEXT } from './panel.js';
 import { OFFLINE_TEXT } from './applist.js';
 import { HEALTH_TEXT } from './health.js';
 import { NOT_SET_UP_TEXT } from './launch.js';
@@ -90,4 +90,12 @@ test('one load at a time: a load that throws still lets the next one run', async
   try { await load(); } finally { console.error = err; }
   await load();
   assert.equal(n, 2);
+});
+
+test('blank frame: says why, from the App\'s answer for /panel', () => {
+  assert.equal(stuckText(404, ''), OLD_APP_TEXT); // an App from before /panel: no such route
+  assert.equal(stuckText(404, 'Web page not built. Run `npm install && npm run build` in /web.'), NOT_BUILT_TEXT);
+  assert.equal(stuckText(200, '<html>'), OLD_PAGE_TEXT); // the page never asked for the token: an older web build
+  assert.equal(stuckText(0), NO_LIST_TEXT); // the request itself failed
+  assert.equal(stuckText(500, 'boom'), `${NO_LIST_TEXT} The App answered 500.`);
 });

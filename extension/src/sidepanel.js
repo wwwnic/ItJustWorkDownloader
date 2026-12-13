@@ -3,7 +3,7 @@
 
 import { getSettings } from './api.js';
 import { STARTING_TEXT } from './launch.js';
-import { panelView, panelUrl, appOrigin, frameMessage, latestWins } from './panel.js';
+import { panelView, panelUrl, appOrigin, frameMessage, latestWins, stuckText, PANEL_LOAD_MS } from './panel.js';
 
 const frame = document.getElementById('frame');
 const message = document.getElementById('message');
@@ -14,7 +14,24 @@ const settings = document.getElementById('settings');
 let port = null;
 let loading = false;
 
+// The App's page must ask for the token soon after the frame is set; if it never does (an App or web page older
+// than the Extension, a page that failed), say why instead of leaving the panel blank.
+let watch = null;
+let frameAsked = false;
+async function checkStuck() {
+  if (frame.hidden || frameAsked) return;
+  let status = 0, body = '';
+  try {
+    const res = await fetch(panelUrl(port), { cache: 'no-store' });
+    status = res.status;
+    body = await res.text();
+  } catch {}
+  if (frame.hidden || frameAsked) return;
+  showMessage(stuckText(status, body), { action: 'retry' });
+}
+
 function showMessage(words, { busy = false, action = null, label = 'Try again' } = {}) {
+  clearTimeout(watch);
   frame.hidden = true;
   frame.removeAttribute('src'); // a stopped App's page would only show its own error
   message.hidden = false;
@@ -28,7 +45,11 @@ function showMessage(words, { busy = false, action = null, label = 'Try again' }
 function showFrame() {
   message.hidden = true;
   frame.hidden = false;
-  if (frame.getAttribute('src') !== panelUrl(port)) frame.src = panelUrl(port);
+  if (frame.getAttribute('src') === panelUrl(port)) return;
+  frameAsked = false;
+  clearTimeout(watch);
+  watch = setTimeout(checkStuck, PANEL_LOAD_MS);
+  frame.src = panelUrl(port);
 }
 
 function render(view) {
@@ -59,6 +80,8 @@ let lastCheck = 0;
 window.addEventListener('message', async (event) => {
   switch (frameMessage(event, frame.contentWindow, port)) {
     case 'ready': {
+      frameAsked = true;
+      clearTimeout(watch);
       // Only to the App's origin: if the frame went anywhere else, the token isn't delivered.
       const { token } = await getSettings();
       frame.contentWindow?.postMessage({ type: 'dm-token', token }, appOrigin(port));
