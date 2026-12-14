@@ -9,7 +9,16 @@ li:hover { background: #eef3fd; }
 .name { font-weight: 600; }
 .detail { font-size: 11px; }
 .detail.ready { color: #137333; }
-.kind { font-size: 11px; padding: 1px 5px; border-radius: 3px; background: #e8eaed; color: #444; text-transform: uppercase; }
+.pic { position: relative; flex: none; width: 64px; height: 36px; border-radius: 3px; overflow: hidden; background: #e8eaed; color: #444;
+  display: flex; align-items: center; justify-content: center; font-size: 11px; text-transform: uppercase; }
+.pic.has-picture { background: #000; }
+.pic img { width: 100%; height: 100%; object-fit: cover; }
+.pic .length { position: absolute; right: 2px; bottom: 2px; padding: 0 3px; border-radius: 2px; background: rgba(0, 0, 0, 0.75); color: #fff;
+  font-size: 10px; line-height: 14px; text-transform: none; }
+li.pinned { background: #e6f4ea; }
+li.pinned:hover { background: #d7eedf; }
+.pinned-label { font-size: 11px; font-weight: 600; color: #137333; }
+.unmatched { margin: 0 0 6px; font-size: 11px; }
 .status { padding: 6px; border-radius: 4px; background: #fce8e6; color: #a50e0e; margin: 0 0 8px; }
 .status.offline { background: #f1f3f4; color: #444; }
 .status.starting { display: flex; gap: 8px; align-items: center; background: #e8f0fe; color: #174ea6; }

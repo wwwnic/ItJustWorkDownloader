@@ -6,6 +6,7 @@
 import { detectedVideoKind } from './detection.js';
 import { pageChanged, pageLoaded, tabUpdated, videoDetected, tabClosed, videosFor, pagePlayerSeen } from './tabs.js';
 import { badgeFor } from './health.js';
+import { playerReported, hitSeen, frameGone, tabGone, pinnedFirst } from './players.js';
 import { noteSentHeaders, sentHeadersFor, playerHeaders } from './player.js';
 import { checkHealth, createFileDownload, getSettings, listFormats } from './api.js';
 import { openList, OFFLINE_TEXT } from './applist.js';
@@ -51,6 +52,20 @@ function updatePrepared(fn) {
     return prepared;
   });
   lastPreparedUpdate = next.catch((e) => console.error('prepared update failed', e));
+  return next;
+}
+
+let lastPlayersUpdate = Promise.resolve();
+
+/** Serialised read-modify-write of the tabs' Players and hits ({ [tabId]: { players, hits } }, see players.js). */
+function updatePlayers(fn) {
+  const next = lastPlayersUpdate.then(async () => {
+    const { players = {} } = await chrome.storage.session.get('players');
+    const changed = fn(players);
+    if (changed !== players) await chrome.storage.session.set({ players: changed });
+    return changed;
+  });
+  lastPlayersUpdate = next.catch((e) => console.error('players update failed', e));
   return next;
 }
 
@@ -200,7 +215,10 @@ chrome.runtime.onStartup.addListener(() => {
 // ---- navigation: a new page resets the tab's Detected Videos ----
 
 const onNavigated = (change) => ({ tabId, frameId, url }) => {
-  if (frameId !== 0 || tabId < 0) return;
+  if (tabId < 0) return;
+  // A frame's new document has new Players; a new page in the tab starts over (Players and hits).
+  if (change === pageLoaded) updatePlayers((s) => (frameId === 0 ? tabGone(s, tabId) : frameGone(s, tabId, frameId)));
+  if (frameId !== 0) return;
   pagePlayerTabs.delete(tabId);
   changeTab(tabId, (s) => change(s, tabId, { url }));
 };
@@ -218,6 +236,7 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
   pagePlayerTabs.delete(tabId);
   clearTimeout(timers.get(tabId));
   timers.delete(tabId);
+  updatePlayers((s) => tabGone(s, tabId));
   await settlePrepared(tabId, await update((s) => tabClosed(s, tabId)));
 });
 
@@ -256,6 +275,8 @@ chrome.webRequest.onResponseStarted.addListener(
     });
     if (!kind) return;
     const { tabId } = details;
+    // When and from which frame: links the entry to the page's Player that was busy then (players.js).
+    updatePlayers((s) => hitSeen(s, tabId, details.frameId, details.url, Date.now()));
     const { referrer, origin } = sentHeadersFor(sentHeaders, details);
     sentHeaders.delete(details.requestId);
     let added = false; // players ask for the same file again and again (ranges): only a new video restarts the delay
@@ -332,14 +353,16 @@ function stopPreparing() {
 /** Ask for the tab's entries (prepare.toPrepare) if it's the active tab, the App is paired and preparing is on. */
 async function prepareTab(tabId) {
   timers.delete(tabId);
-  const [{ prepareEnabled = PREPARE_DEFAULT }, health, tab, { tabs: state = {}, prepared = {} }] = await Promise.all([
+  const [{ prepareEnabled = PREPARE_DEFAULT }, health, tab, { tabs: state = {}, prepared = {}, players = {} }] = await Promise.all([
     chrome.storage.local.get('prepareEnabled'),
     getHealth(),
     chrome.tabs.get(tabId).catch(() => null),
-    chrome.storage.session.get(['tabs', 'prepared']),
+    chrome.storage.session.get(['tabs', 'prepared', 'players']),
   ]);
   if (!prepareEnabled || health !== 'paired' || !tab?.active || !state[tabId]) return;
-  const candidates = toPrepare(videosFor(state, tabId), { pagePlayer: !!state[tabId].pagePlayer });
+  const pagePlayer = !!state[tabId].pagePlayer;
+  // The video playing now (or played last) first: its row is the one most likely clicked.
+  const candidates = toPrepare(pinnedFirst(videosFor(state, tabId), players[tabId], Date.now(), { pagePlayer }), { pagePlayer });
   for (const video of pickNext(candidates, prepared[tabId], runningKeys(tabId), countedRunning(), Date.now())) {
     startPreparing(tabId, video, true);
   }
@@ -419,12 +442,21 @@ const asMessage = (r) => (r?.error ? { error: { name: r.error.name ?? 'Error' } 
 
 // ---- popup ----
 
-chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
+chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+  if (msg?.type === 'player') {
+    // A content script's report on one of the page's <video> elements (players.content.js).
+    const tabId = sender.tab?.id;
+    if (tabId == null || tabId < 0 || sender.id !== chrome.runtime.id) return false;
+    updatePlayers((s) => playerReported(s, tabId, sender.frameId, msg, Date.now()));
+    if (msg.event === 'playing') schedule(tabId); // prepare the video being watched
+    reply({});
+    return false;
+  }
   if (msg?.type === 'popup-opened') {
     (async () => {
       const health = await refreshHealth();
       const { tabs: state = {} } = await chrome.storage.session.get('tabs');
-      reply({ health, videos: videosFor(state, msg.tabId) });
+      reply({ health, videos: videosFor(state, msg.tabId), pagePlayer: !!state[msg.tabId]?.pagePlayer });
     })();
     return true; // async reply
   }
@@ -433,7 +465,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
     (async () => {
       const out = await ensureApp();
       const { tabs: state = {} } = await chrome.storage.session.get('tabs');
-      reply({ ...out, videos: msg.tabId != null ? videosFor(state, msg.tabId) : [] });
+      reply({ ...out, videos: msg.tabId != null ? videosFor(state, msg.tabId) : [], pagePlayer: !!state[msg.tabId]?.pagePlayer });
     })().catch((e) => reply({ health: 'offline', start: { kind: 'failed', message: String(e?.message ?? e) } }));
     return true;
   }

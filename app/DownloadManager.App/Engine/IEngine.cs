@@ -27,7 +27,9 @@ public interface IEngine
 
 public sealed record Format(string Id, string Label, long? ApproxSizeBytes);
 
-public sealed record FormatList(string Title, IReadOnlyList<Format> Formats);
+/// <param name="DurationSeconds">The video's length when known (yt-dlp's duration, an HLS playlist's pieces), else null.</param>
+/// <param name="Thumbnail">A picture of the video (http(s) address, from yt-dlp), else null.</param>
+public sealed record FormatList(string Title, IReadOnlyList<Format> Formats, double? DurationSeconds = null, string? Thumbnail = null);
 
 /// <param name="Url">Page or media URL handed to yt-dlp.</param>
 /// <param name="FormatId">Format id from <see cref="IEngine.ListFormatsAsync"/>.</param>

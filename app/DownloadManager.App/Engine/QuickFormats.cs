@@ -69,8 +69,8 @@ public sealed class QuickFormats(FileEngine files)
         cts.CancelAfter(Timeout);
         try
         {
-            var formats = shape == "hls" ? await HlsAsync(request, cts.Token) : await FileAsync(request, kind, cts.Token);
-            return formats is null ? null : new FormatList(TitleOf(url), formats);
+            var (formats, duration) = shape == "hls" ? await HlsAsync(request, cts.Token) : (await FileAsync(request, kind, cts.Token), null);
+            return formats is null ? null : new FormatList(TitleOf(url), formats, duration);
         }
         catch (Exception) when (!ct.IsCancellationRequested)
         {
@@ -101,15 +101,17 @@ public sealed class QuickFormats(FileEngine files)
         return probe.ContentType is { } t && VideoTypes.TryGetValue(t, out var byType) ? byType : null;
     }
 
-    async Task<IReadOnlyList<Format>?> HlsAsync(FileRequest request, CancellationToken ct)
+    /// <summary>An HLS playlist's Formats, and its length (the sum of its pieces) when it is known.</summary>
+    async Task<(IReadOnlyList<Format>? Formats, double? Duration)> HlsAsync(FileRequest request, CancellationToken ct)
     {
         var (bytes, landed) = await files.GetWithUrlAsync(request, null, MaxPlaylistBytes, null, ct);
         var text = Encoding.UTF8.GetString(bytes);
         var master = HlsMaster.Parse(text, landed);
         if (master is null)
         {
-            HlsPlaylist.Parse(text, landed); // live, or a key the App doesn't read: throws → yt-dlp
-            return [new Format(SingleFormatId, "Original (mp4)", null), new Format(YtDlpEngine.ExtractedAudioFormatId, "Audio only", null)];
+            var single = HlsPlaylist.Parse(text, landed); // live, or a key the App doesn't read: throws → yt-dlp
+            return ([new Format(SingleFormatId, "Original (mp4)", null), new Format(YtDlpEngine.ExtractedAudioFormatId, "Audio only", null)],
+                Length(single.Pieces.Sum(p => p.Duration)));
         }
 
         // The best variant's playlist: is it a finished video (live → yt-dlp), and how long (sizes)?
@@ -129,8 +131,10 @@ public sealed class QuickFormats(FileEngine files)
             .ToList();
         if (master.HasAudioRendition) formats.Add(new Format(BestAudioId, "Audio only", null));
         else if (!master.Silent) formats.Add(new Format(YtDlpEngine.ExtractedAudioFormatId, "Audio only", null));
-        return formats;
+        return (formats, Length(duration));
     }
+
+    static double? Length(double seconds) => seconds > 0 && double.IsFinite(seconds) ? seconds : null;
 
     static bool SameHost(string a, string b) =>
         Uri.TryCreate(a, UriKind.Absolute, out var x) && Uri.TryCreate(b, UriKind.Absolute, out var y)

@@ -38,7 +38,7 @@ public sealed partial class YtDlpEngine
 }
 
 /// <summary>
-/// yt-dlp info dict → title + Formats. One entry per video height (best first), then one audio-only entry
+/// yt-dlp info dict → title + Formats (+ length and picture when yt-dlp gives them). One entry per video height (best first), then one audio-only entry
 /// (an audio stream, or audio extracted from a file with sound when there is no separate audio stream).
 /// Ids are <c>-f</c> selectors (video-only Formats get the best audio merged in, "v+a"), except
 /// <see cref="YtDlpEngine.ExtractedAudioFormatId"/>.
@@ -87,9 +87,14 @@ static class FormatParser
                 formats.Add(new Format(YtDlpEngine.ExtractedAudioFormatId, "Audio only", null));
 
             if (formats.Count == 0) throw new EngineException("no downloadable Formats found");
-            return new FormatList(title, formats);
+            var duration = Num(root, "duration") is { } d && d > 0 && double.IsFinite(d) ? d : (double?)null;
+            return new FormatList(title, formats, duration, WebAddress(Str(root, "thumbnail")));
         }
     }
+
+    /// <summary>An http(s) address of reasonable length, else null (the popup shows it as a picture).</summary>
+    internal static string? WebAddress(string? url) =>
+        url is { Length: <= 2048 } && Uri.TryCreate(url, UriKind.Absolute, out var u) && u.Scheme is "http" or "https" ? url : null;
 
     static string Label(string name, string? ext) => ext is null ? name : $"{name} ({ext})";
 

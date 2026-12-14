@@ -4,7 +4,8 @@ namespace DownloadManager.App.Http;
 
 /// <summary>
 /// List Formats: POST /api/formats { pageUrl?, mediaUrl?, kind?, referrer?, origin?, userAgent?, cookies? }
-/// → 200 { title, formats: [{ id, label, approxSizeBytes }], sourceUrl, source: "page"|"media", reader: "app"|"yt-dlp" }.
+/// → 200 { title, formats: [{ id, label, approxSizeBytes }], sourceUrl, source: "page"|"media", reader: "app"|"yt-dlp",
+/// durationSeconds, thumbnail } (the last two null when unknown).
 /// A media URL is read by the App itself when it can (Quick Formats: plain files, HLS playlists), else by yt-dlp, with
 /// the headers the player sent for it (hosting sites check them). The page URL is tried with yt-dlp only where it helps,
 /// by the page site's <see cref="SiteVerdicts"/>: see <see cref="FormatLister"/>. Nothing works → 422
@@ -19,7 +20,14 @@ public static class FormatsEndpoint
     /// <param name="SourceUrl">The URL that yielded the Formats; send it to Create Download.</param>
     /// <param name="Source">"page" or "media": which request field SourceUrl came from.</param>
     /// <param name="Reader">"app" (Quick Formats: the App read the file or playlist itself) or "yt-dlp".</param>
-    public sealed record Response(string Title, IReadOnlyList<Format> Formats, string SourceUrl, string Source, string Reader = "yt-dlp");
+    /// <param name="DurationSeconds">The video's length, when known.</param>
+    /// <param name="Thumbnail">A picture of the video (http(s) address), when known.</param>
+    public sealed record Response(string Title, IReadOnlyList<Format> Formats, string SourceUrl, string Source, string Reader = "yt-dlp",
+        double? DurationSeconds = null, string? Thumbnail = null)
+    {
+        public static Response Of(FormatList list, string sourceUrl, string source, string reader) =>
+            new(list.Title, list.Formats, sourceUrl, source, reader, list.DurationSeconds, list.Thumbnail);
+    }
 
     public static void MapFormatsEndpoint(this IEndpointRouteBuilder app) =>
         app.MapPost("/api/formats", async (Request? body, FormatLister lister, CancellationToken ct) =>
@@ -117,14 +125,14 @@ public sealed class FormatLister(IEngine engine, QuickFormats quick, SiteVerdict
     async Task<Outcome> PageOnlyAsync(string page, CancellationToken ct)
     {
         if (QuickFormats.ShapeOf(page, null) is not null && await quick.ListAsync(page, null, null, ct) is { } fast)
-            return new(new FormatsEndpoint.Response(fast.Title, fast.Formats, page, "page", "app"), null);
+            return new(FormatsEndpoint.Response.Of(fast, page, "page", "app"), null);
         return await PageAsync(page, false, ct);
     }
 
     async Task<Outcome> MediaAsync(string media, string? kind, RequestHeaders? headers, CancellationToken ct) =>
         await quick.ListAsync(media, kind, headers, ct) is { } fast ? new(Media(fast, media, "app"), null) : await YtDlpAsync(media, headers, ct);
 
-    static FormatsEndpoint.Response Media(FormatList list, string url, string reader) => new(list.Title, list.Formats, url, "media", reader);
+    static FormatsEndpoint.Response Media(FormatList list, string url, string reader) => FormatsEndpoint.Response.Of(list, url, "media", reader);
 
     async Task<Outcome> YtDlpAsync(string media, RequestHeaders? headers, CancellationToken ct)
     {
@@ -138,7 +146,7 @@ public sealed class FormatLister(IEngine engine, QuickFormats quick, SiteVerdict
         try
         {
             var list = await engine.ListFormatsAsync(page, null, ct, realExtractorsOnly);
-            return new(new FormatsEndpoint.Response(list.Title, list.Formats, page, "page"), null);
+            return new(FormatsEndpoint.Response.Of(list, page, "page", "yt-dlp"), null);
         }
         catch (EngineException e) { return new(null, e.Message); }
     }

@@ -7,6 +7,7 @@ import { CAPTURE_DEFAULT, cookieHeader } from './capture.js';
 import { playerHeaders } from './player.js';
 import { entryKey, isFresh, preparedText } from './prepare.js';
 import { offlineText, STARTING_TEXT } from './launch.js';
+import { withPlayers, rowFacts } from './players.js';
 import { PAIRING_TEXT } from './pairing.js';
 
 const KIND_TEXT = { page: 'page', mp4: 'mp4', webm: 'webm', hls: 'hls', dash: 'dash', video: 'video' };
@@ -24,7 +25,11 @@ let pickSeq = 0;
 // The tab's Prepared Formats ({ [key]: Prepared }, see prepare.js), kept up to date while the popup is open.
 let tabId;
 let prepared = {};
-const detailLines = new Map(); // key -> { node, base }
+const rows = new Map(); // key -> { detail, base, pic, video }
+// The tab's Players ({ players, hits }, see players.js), and whether its page plays an unlisted stream (YouTube).
+let tabPlayers;
+let pagePlayer = false;
+let listed = []; // the videos as the worker listed them (spotted order)
 
 function el(tag, props = {}, ...children) {
   const node = Object.assign(document.createElement(tag), props);
@@ -202,40 +207,85 @@ function startApp() {
   }));
 }
 
+const UNMATCHED_TEXT = {
+  now: "The video playing now isn't matched to a row yet.",
+  last: "The video you played last isn't matched to a row.",
+};
+
+/**
+ * The tab's Detected Videos, the video playing now (or played last) first and marked, each with a picture, its
+ * length and quality where known. The order is set here, when the popup opens; later changes only update the facts.
+ */
 function renderVideos(videos) {
+  listed = videos;
   const list = document.getElementById('videos');
   list.replaceChildren();
+  rows.clear();
   document.getElementById('empty').hidden = videos.length > 0;
-  for (const video of videos) {
+  const { videos: ordered, unmatched } = withPlayers(videos, tabPlayers, Date.now(), { pagePlayer });
+  const note = document.getElementById('unmatched');
+  note.hidden = !unmatched || videos.length === 0;
+  note.textContent = unmatched ? UNMATCHED_TEXT[unmatched] : '';
+  for (const { seen, ...video } of ordered) {
     const { name, detail } = listText(video);
     const li = document.createElement('li');
     li.title = `${name}\n${video.mediaUrl ?? video.pageUrl}`;
-    const kind = document.createElement('span');
-    kind.className = 'kind';
-    kind.textContent = KIND_TEXT[video.kind] ?? video.kind;
+    const pic = el('div', { className: 'pic' });
     const detailNode = el('div', { className: 'detail muted' });
-    detailLines.set(entryKey(video), { node: detailNode, base: detail });
-    const text = el('div', { className: 'video-text' }, el('div', { className: 'name', textContent: name }), detailNode);
-    li.append(kind, text);
+    const text = el('div', { className: 'video-text' });
+    const pinned = seen?.pinned;
+    if (pinned) {
+      li.classList.add('pinned');
+      text.append(el('div', { className: 'pinned-label', textContent: pinned === 'now' ? '▶ Playing now' : 'Played last' }));
+    }
+    text.append(el('div', { className: 'name', textContent: name }), detailNode);
+    rows.set(entryKey(video), { detail: detailNode, base: detail, pic, video });
+    li.append(pic, text);
     li.addEventListener('click', () => onDetectedVideoClick(video));
     list.append(li);
   }
-  renderPrepared();
+  renderFacts();
 }
 
-/** Each entry's detail line with what's known of its Formats: "Stream · master.m3u8 · up to 720p". */
-function renderPrepared() {
-  for (const [key, { node, base }] of detailLines) {
-    const extra = preparedText(prepared[key], Date.now());
-    node.textContent = extra ? `${base} · ${extra}` : base;
-    node.classList.toggle('ready', prepared[key]?.state === 'ready' && !!extra);
+/** The picture box: the video's picture with its length over the corner, else its kind ("MP4"). */
+function renderPic(pic, video, facts) {
+  const want = `${facts.picture}|${facts.length}`;
+  if (pic.dataset.shown === want) return; // unchanged: no flicker
+  pic.dataset.shown = want;
+  const parts = [];
+  if (facts.picture) {
+    const img = el('img', { src: facts.picture, alt: '', referrerPolicy: 'no-referrer' });
+    img.addEventListener('error', () => { img.remove(); pic.classList.remove('has-picture'); pic.prepend(KIND_TEXT[video.kind] ?? video.kind); });
+    parts.push(img);
+  } else {
+    parts.push(KIND_TEXT[video.kind] ?? video.kind);
+  }
+  if (facts.length) parts.push(el('span', { className: 'length', textContent: facts.length }));
+  pic.classList.toggle('has-picture', !!facts.picture);
+  pic.replaceChildren(...parts);
+}
+
+/**
+ * Each row's picture and length, and its detail line with what's known of its Formats ("Stream · master.m3u8 · up
+ * to 720p"), or the height the page plays it at while they aren't known ("· 720p").
+ */
+function renderFacts() {
+  const now = Date.now();
+  const seen = new Map(withPlayers(listed, tabPlayers, now, { pagePlayer }).videos.map((v) => [entryKey(v), v.seen]));
+  for (const [key, row] of rows) {
+    const facts = rowFacts({ ...row.video, seen: seen.get(key) ?? null }, isFresh(prepared[key], now) ? prepared[key].response : undefined);
+    renderPic(row.pic, row.video, facts);
+    const extra = preparedText(prepared[key], now) || facts.quality;
+    row.detail.textContent = extra ? `${row.base} · ${extra}` : row.base;
+    row.detail.classList.toggle('ready', prepared[key]?.state === 'ready' && !!preparedText(prepared[key], now));
   }
 }
 
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area !== 'session' || !changes.prepared) return;
-  prepared = changes.prepared.newValue?.[tabId] ?? {};
-  renderPrepared();
+  if (area !== 'session') return;
+  if (changes.prepared) prepared = changes.prepared.newValue?.[tabId] ?? {};
+  if (changes.players) tabPlayers = changes.players.newValue?.[tabId];
+  if (changes.prepared || changes.players) renderFacts();
 });
 
 // "Open download list": the side panel (it starts the App itself). Without one: brings the App's page forward
@@ -286,7 +336,9 @@ const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
 tabId = tab?.id;
 ({ prepared = {} } = await chrome.storage.session.get('prepared'));
 prepared = prepared[tabId] ?? {};
+tabPlayers = (await chrome.storage.session.get('players')).players?.[tabId];
 const opened = await chrome.runtime.sendMessage({ type: 'popup-opened', tabId });
+pagePlayer = !!opened.pagePlayer;
 renderStatus(opened.health);
 renderVideos(opened.videos);
 if (opened.health !== 'paired') {
