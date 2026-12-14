@@ -267,7 +267,7 @@ function renderPic(pic, video, facts) {
 
 /**
  * Each row's picture and length, and its detail line with what's known of its Formats ("Stream · master.m3u8 · up
- * to 720p"), or the height the page plays it at while they aren't known ("· 720p").
+ * to 720p"), or the height the page plays it at when they don't name one or aren't known yet ("· 720p").
  */
 function renderFacts() {
   const now = Date.now();
@@ -275,9 +275,11 @@ function renderFacts() {
   for (const [key, row] of rows) {
     const facts = rowFacts({ ...row.video, seen: seen.get(key) ?? null }, isFresh(prepared[key], now) ? prepared[key].response : undefined);
     renderPic(row.pic, row.video, facts);
-    const extra = preparedText(prepared[key], now) || facts.quality;
+    // The Formats' best height ("up to 720p"); where they name none ("Original (mp4)"), the height the page plays.
+    const known = preparedText(prepared[key], now);
+    const extra = facts.quality && (!known || (prepared[key]?.state === 'ready' && !/\d+p\b/.test(known))) ? facts.quality : known;
     row.detail.textContent = extra ? `${row.base} · ${extra}` : row.base;
-    row.detail.classList.toggle('ready', prepared[key]?.state === 'ready' && !!preparedText(prepared[key], now));
+    row.detail.classList.toggle('ready', prepared[key]?.state === 'ready' && !!known);
   }
 }
 

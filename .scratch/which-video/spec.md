@@ -91,8 +91,8 @@ frame) and links each Detected Video to the element that plays it.
 - Each row: a 64×36 picture on the left (the Player's frame, else its poster, else the Formats' picture), the
   length over its corner ("3:24", "1:02:10", "Live"). Without a picture: a grey box with the kind ("MP4", "HLS"), as
   the kind badge today.
-- Detail line: as today ("File · clip.mp4 · up to 720p"); when the Formats aren't known yet but the Player is, the
-  Player's height ("720p").
+- Detail line: as today ("File · clip.mp4 · up to 720p"); when the Formats aren't known yet, or name no height
+  ("Original (mp4)"), and the Player is known: the Player's height ("720p").
 - Pinned rows: a light green background and a first line "▶ Playing now" or "Played last".
 - The order is fixed when the popup opens; pictures, lengths and qualities update while it is open.
 
