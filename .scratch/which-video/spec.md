@@ -104,6 +104,33 @@ frame) and links each Detected Video to the element that plays it.
   or another quality.
 - Pinned rows: a light green background and a first line "▶ Playing now" or "Played last".
 - The order is fixed when the popup opens; pictures, lengths and qualities update while it is open.
+- A click on a row opens its format picker right under that row (the row stays highlighted), scrolled into view,
+  so a list of 30 videos needs no scrolling to reach the Download buttons. A new render keeps it under its row.
+
+### The "Download" button on a video (`video-button.content.js`, `permalink.js`)
+
+- Asked after Nicolas's test: on Facebook, matching files to players doesn't find the video played, so a second,
+  simpler way: point at a video on the page, press its button.
+- In every frame, a small "⬇ Download" button shows at the top right of the video under the pointer (at least
+  160×90; the topmost when several overlap; found by position, since players lay their own controls over the video).
+  It lives in a closed shadow root on a fixed element outside the page's body; the page's styles don't reach it, and
+  its clicks don't reach the page. Scrolling hides it until the pointer moves.
+- Its address (`permalink.js`, pure): from the video's containers, nearest first, stopping before a container that
+  holds another video (a feed), the links in each; the nearest container with a video's own link (`/videos/`, `/reel/`,
+  `/watch/?v=`, `/share/v/`, `/shorts/`...) or a post's link (`/posts/`, `permalink.php?story_fbid=`, `/status/`...)
+  decides, a video's own link first. Links are kept only on the page's own site (www., m., web. are the same site),
+  with tracking parameters (`__cft__`, `__tn__`, `fbclid`, `utm_*`) and the hash dropped. Without one: the page when it
+  is itself a video's link, else the video's own http(s) file, else the page.
+- The worker checks the message (from this Extension's content script, addresses http(s), the page address on the
+  sending frame's site), keeps it as the tab's chosen video for 2 minutes (`chosen:<tabId>` in storage.session), and
+  opens the popup (`chrome.action.openPopup`). When the popup can't open (another window has focus), the button says
+  "Click the Download Manager icon" and the video waits for that click.
+- The popup shows the chosen video first ("⬇ Chosen on the page", "Its own link · /reel/123") and opens its picker at
+  once. The App reads a page address with yt-dlp, without the page's cookies, as for the page row today.
+- Settings: "Show a Download button on videos" (on by default, `videoButton` in storage.local).
+- Limits: real Facebook not checked (no account used); a video only shown to signed-in people may need cookies,
+  which the App doesn't send for page addresses; a page whose posts have no link near the video gets the page or the
+  file.
 
 ### App: length and picture in List Formats
 

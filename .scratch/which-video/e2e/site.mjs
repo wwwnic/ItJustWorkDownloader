@@ -67,6 +67,33 @@ function frame(n, kind) {
 <script>${PLAYER_JS} for (const v of document.querySelectorAll('video.mse')) setUp(v);</script>`;
 }
 
+// A feed shaped like Facebook's: each post (role=article) has its author's link, a timestamp link to the post with
+// tracking parameters, and a Media Source video under an overlay that takes the pointer. Click counter: window.pageClicks.
+function fbFeed() {
+  const post = (n, links, video) => `<div role="article" data-n="${n}"><div class="head">${links.map(([href, text]) => `<a href="${href}">${text}</a>`).join(' · ')}</div>
+<div class="box"><div><div>${video}</div></div><div class="overlay"></div></div></div>`;
+  const posts = [
+    post(1, [['/someone?__tn__=%2CP-R', 'Someone'], ['/someone/posts/pfbid0abc?__cft__[0]=AZx&__tn__=%2CO%2CP-R', '2 h']], mse(9, '', '/media/frag9.mp4').replace('id="v9"', 'id="fb1"')),
+    post(2, [['/someone', 'Someone'], ['/reel/123456/?s=ifu&__tn__=R', 'Reel']], mse(10, '', '/media/frag10.mp4').replace('id="v10"', 'id="fb2"')),
+    post(3, [['/page', 'A page'], ['/page/posts/p2', '1 d'], ['/page/videos/987/', 'Watch']], mse(11, '', '/media/frag11.mp4').replace('id="v11"', 'id="fb3"')),
+    post(4, [], '<video id="fb4" muted preload="auto" src="/media/plain6.mp4"></video>'),
+  ];
+  return `<!doctype html><title>Facebook-like feed</title><style>video{width:320px;height:180px;display:block}
+.box{position:relative;width:320px;height:180px}.overlay{position:absolute;inset:0;background:transparent}
+[role=article]{margin:12px 0;padding:8px;border:1px solid #ddd;width:340px}</style>
+<div role="feed">${posts.join('\n')}</div>
+<script>${PLAYER_JS}
+for (const v of document.querySelectorAll('video.mse')) setUp(v);
+window.pageClicks = 0;
+document.addEventListener('click', () => window.pageClicks++);
+</script>`;
+}
+
+/** A post's own page, as yt-dlp would read it: its title and its video. */
+const fbPost = (title, file) => `<!doctype html><html><head><title>${title}</title><meta property="og:title" content="${title}"></head>
+<body><video src="/media/${file}" controls></video></body></html>`;
+const FB_POSTS = { '/someone/posts/pfbid0abc': ['Post one', 'plain3.mp4'], '/reel/123456/': ['Reel two', 'plain4.mp4'], '/page/videos/987/': ['Video three', 'plain5.mp4'] };
+
 function serveFile(req, res, file) {
   if (!fs.existsSync(file)) { res.writeHead(404).end(); return; }
   const total = fs.statSync(file).size;
@@ -87,6 +114,8 @@ for (const port of [A, B]) {
     const u = new URL(req.url, `http://127.0.0.1:${port}`);
     if (u.pathname === '/feed' && port === A) return res.writeHead(200, { 'Content-Type': 'text/html' }).end(feed());
     if (u.pathname === '/frame' && port === B) return res.writeHead(200, { 'Content-Type': 'text/html' }).end(frame(Number(u.searchParams.get('n')), u.searchParams.get('kind')));
+    if (u.pathname === '/fb' && port === A) return res.writeHead(200, { 'Content-Type': 'text/html' }).end(fbFeed());
+    if (FB_POSTS[u.pathname] && port === A) return res.writeHead(200, { 'Content-Type': 'text/html' }).end(fbPost(...FB_POSTS[u.pathname]));
     if (u.pathname.startsWith('/media/')) return serveFile(req, res, path.join(ROOT, 'media', path.basename(u.pathname)));
     res.writeHead(404).end();
   }).listen(port, '127.0.0.1');

@@ -30,6 +30,7 @@ const rows = new Map(); // key -> { detail, base, pic, video }
 let tabPlayers;
 let pagePlayer = false;
 let listed = []; // the videos as the worker listed them (spotted order)
+let chosen = null; // the video chosen with the "Download" button on the page: first, its picker open
 
 function el(tag, props = {}, ...children) {
   const node = Object.assign(document.createElement(tag), props);
@@ -37,10 +38,39 @@ function el(tag, props = {}, ...children) {
   return node;
 }
 
+// The format picker opens right under the row clicked, so a long list needs no scrolling to reach it.
+const panel = document.getElementById('format-panel');
+const panelRow = el('li', { className: 'panel-row' });
+let selectedKey = null; // the row whose picker is open
+
 function showPanel(...children) {
-  const panel = document.getElementById('format-panel');
   panel.hidden = false;
   panel.replaceChildren(...children);
+  keepInView();
+}
+
+/** Puts the picker under the selected row (after a new render too), or back under the list when the row is gone. */
+function placePanel() {
+  for (const li of document.querySelectorAll('#videos li.selected')) li.classList.remove('selected');
+  const row = selectedKey && rows.get(selectedKey)?.li;
+  if (!row) {
+    panelRow.remove();
+    document.getElementById('empty').after(panel);
+    return;
+  }
+  row.classList.add('selected');
+  panelRow.append(panel);
+  row.after(panelRow);
+}
+
+/** Scrolls so the picker shows in full, keeping its row in sight (the row wins when both don't fit). */
+function keepInView() {
+  const row = rows.get(selectedKey)?.li;
+  if (!row?.isConnected || panel.hidden) return;
+  const top = row.getBoundingClientRect().top;
+  const bottom = panel.getBoundingClientRect().bottom;
+  if (top < 0) window.scrollBy(0, top - 4);
+  else if (bottom > window.innerHeight) window.scrollBy(0, Math.min(bottom - window.innerHeight + 4, top - 4));
 }
 
 function showMessage(text, className = 'note') {
@@ -64,6 +94,8 @@ async function formatsFor(video, headers) {
 /** Clicked Detected Video ({ pageUrl, mediaUrl, kind, label }) → List Formats → picker. */
 async function onDetectedVideoClick(video) {
   const seq = ++pickSeq;
+  selectedKey = entryKey(video);
+  placePanel();
   const kept = prepared[entryKey(video)];
   const ready = isFresh(kept, Date.now());
   if (!ready) showPanel(el('p', { className: 'loading' }, el('span', { className: 'spinner' }), 'Asking the App for Formats…'));
@@ -221,30 +253,49 @@ function renderVideos(videos) {
   const list = document.getElementById('videos');
   list.replaceChildren();
   rows.clear();
-  document.getElementById('empty').hidden = videos.length > 0;
-  const { videos: ordered, unmatched } = withPlayers(videos, tabPlayers, Date.now(), { pagePlayer });
+  const { videos: found, unmatched } = withPlayers(videos, tabPlayers, Date.now(), { pagePlayer });
+  const ordered = chosen ? [{ ...chosen, seen: null }, ...found.filter((v) => entryKey(v) !== entryKey(chosen))] : found;
+  document.getElementById('empty').hidden = ordered.length > 0;
   const note = document.getElementById('unmatched');
   note.hidden = !unmatched || videos.length === 0;
   note.textContent = unmatched ? UNMATCHED_TEXT[unmatched] : '';
   for (const { seen, ...video } of ordered) {
-    const { name, detail } = listText(video);
+    const isChosen = chosen && entryKey(video) === entryKey(chosen);
+    const { name, detail } = isChosen ? chosenText(chosen) : listText(video);
     const li = document.createElement('li');
     li.title = `${name}\n${video.mediaUrl ?? video.pageUrl}`;
     const pic = el('div', { className: 'pic' });
     const detailNode = el('div', { className: 'detail muted' });
     const text = el('div', { className: 'video-text' });
     const pinned = seen?.pinned;
-    if (pinned) {
+    if (isChosen) {
+      li.classList.add('chosen');
+      text.append(el('div', { className: 'chosen-label', textContent: '⬇ Chosen on the page' }));
+    } else if (pinned) {
       li.classList.add('pinned');
       text.append(el('div', { className: 'pinned-label', textContent: pinned === 'now' ? '▶ Playing now' : 'Played last' }));
     }
     text.append(el('div', { className: 'name', textContent: name }), detailNode);
-    rows.set(entryKey(video), { detail: detailNode, base: detail, pic, video });
+    rows.set(entryKey(video), { li, detail: detailNode, base: detail, pic, video });
     li.append(pic, text);
     li.addEventListener('click', () => onDetectedVideoClick(video));
     list.append(li);
   }
+  placePanel();
   renderFacts();
+}
+
+/** The chosen video's lines: the page's title, and where it downloads from (its own link, the page, its file). */
+function chosenText(video) {
+  if (video.how !== 'link') return listText(video);
+  let where = video.pageUrl;
+  try {
+    const u = new URL(video.pageUrl);
+    where = u.pathname + u.search;
+  } catch {
+    // keep the whole address
+  }
+  return { name: video.label, detail: `Its own link · ${where}` };
 }
 
 /** The picture box: the video's picture with its length over the corner, else its kind ("MP4"). */
@@ -342,6 +393,7 @@ prepared = prepared[tabId] ?? {};
 tabPlayers = (await chrome.storage.session.get(`players:${tabId}`))[`players:${tabId}`];
 const opened = await chrome.runtime.sendMessage({ type: 'popup-opened', tabId });
 pagePlayer = !!opened.pagePlayer;
+chosen = opened.chosen ?? null;
 renderStatus(opened.health);
 renderVideos(opened.videos);
 if (opened.health !== 'paired') {
@@ -351,3 +403,5 @@ if (opened.health !== 'paired') {
   renderStatus(health, start, pair);
   renderVideos(videos ?? opened.videos);
 }
+// Chosen with the button on the page: its qualities right away (once the App answers).
+if (chosen) onDetectedVideoClick(chosen);

@@ -1,13 +1,13 @@
 {
   "manifest_version": 3,
   "name": "Download Manager",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAzZfKA/tBf++pt+LPdqGFgLVVl0nfZMdEbygyZ0NDRvyaUZSeh88v7gOeG3JBRWPWD3/7VZCNU8u6PC0YqnVA5asvl+Pi5JLDf8b7Ayv1sIc/wdwuLtH9gWnBvL9UNZGOfjcz/c8PhXbquiCdVnKOYO9SjBvOsqIgPpSyZRGr9mXff34QA5Xwum3+P/ewomWc377cfeOBh8cHOHEbF0He93Zr3z/gEiLy4jO0clizqnZ9Snl3BEwNPoc+ufOBupM4xp9lgRr6CeFPOw8CIuNPhniZH0fkTa4Zq7I1rIzeH+z7Q1VFB/daF73DPd25t640sL36WZPxLXBH16taArb/gwIDAQAB",
   "description": "Spots videos on the current tab and takes over Chrome downloads for the local Download Manager App.",
   "icons": { "128": "icons/icon128.png" },
   "background": { "service_worker": "src/background.js", "type": "module" },
   "content_scripts": [
-    { "matches": ["<all_urls>"], "js": ["src/players.content.js"], "all_frames": true, "match_origin_as_fallback": true, "run_at": "document_start" }
+    { "matches": ["<all_urls>"], "js": ["src/permalink.js", "src/players.content.js", "src/video-button.content.js"], "all_frames": true, "match_origin_as_fallback": true, "run_at": "document_start" }
   ],
   "action": { "default_popup": "src/popup.html", "default_title": "Download Manager" },
   "commands": {

@@ -24,6 +24,14 @@ li.pinned:hover { background: #d7eedf; }
 .status.starting { display: flex; gap: 8px; align-items: center; background: #e8f0fe; color: #174ea6; }
 .muted { color: #777; }
 #format-panel { border-top: 1px solid #e8eaed; margin-top: 8px; padding-top: 8px; }
+li.selected { background: #e8f0fe; }
+li.selected.pinned { background: #d7eedf; }
+li.chosen { background: #e8f0fe; }
+.chosen-label { font-size: 11px; font-weight: 600; color: #174ea6; }
+li.panel-row { display: block; cursor: default; margin: 0 0 6px; padding: 6px 8px 8px; border-left: 3px solid #1a73e8;
+  border-radius: 0 0 4px 4px; background: #f8f9fa; }
+li.panel-row:hover { background: #f8f9fa; }
+.panel-row #format-panel { border-top: 0; margin-top: 0; padding-top: 0; }
 .title { font-weight: 600; margin: 0 0 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .format { display: flex; gap: 6px; align-items: center; padding: 3px 0; cursor: pointer; }
 button { margin-top: 8px; padding: 5px 12px; cursor: pointer; }

@@ -193,11 +193,123 @@ await sleep(1500);
 check('G2 a video taken out of the page while playing: "Played last"', file(rows[0]) === 'plain7.mp4' && rows[0].pinned === 'Played last',
   JSON.stringify([file(rows[0]), rows[0].pinned]));
 
+// G3. A row far down the list: its Formats open right under it, in view, with no scrolling by hand.
+({ rows } = await popupRows(tabId));
+const far = popupPage.locator('#videos > li:not(.panel-row)').nth(15);
+const farName = await far.getAttribute('title');
+await far.click();
+await popupPage.waitForSelector('#format-panel form, #format-panel .note', { timeout: 60000 });
+await sleep(300);
+const placed = await popupPage.evaluate(() => {
+  const panel = document.getElementById('format-panel');
+  const host = panel.closest('li');
+  const button = panel.querySelector('button[type=submit]') ?? panel;
+  const r = button.getBoundingClientRect();
+  return {
+    underRow: !!host?.previousElementSibling?.classList.contains('selected'),
+    rowTitle: host?.previousElementSibling?.title,
+    inView: r.top >= 0 && r.bottom <= window.innerHeight,
+    rowsBelow: host ? [...host.parentElement.children].indexOf(host) < host.parentElement.children.length - 1 : false,
+  };
+});
+check('G3 a far row\'s Formats open right under it, Download in view', placed.underRow && placed.rowTitle === farName && placed.inView && placed.rowsBelow,
+  JSON.stringify({ ...placed, rowTitle: placed.rowTitle?.split('\n')[0] }));
+await popupPage.screenshot({ path: `${ROOT}/popup-options-under-row.png` });
+
 // H. A new page in the tab forgets the Players.
 await page.goto(`http://127.0.0.1:${A}/media/poster18.jpg`);
 await sleep(1500);
 const after = await worker.evaluate(async (k) => (await chrome.storage.session.get(k))[k], `players:${tabId}`);
 check('H a new page forgets the tab\'s Players and hits', !after || Object.keys(after.players).length === 0, JSON.stringify(after && Object.keys(after.players)));
+
+// I. The "Download" button on a video, on a feed shaped like Facebook's.
+await page.bringToFront();
+await page.goto(`http://127.0.0.1:${A}/fb`);
+await page.waitForFunction(() => [...document.querySelectorAll('video.mse')].every((v) => v.dataset.ready), null, { timeout: 15000 });
+const chosenNow = () => worker.evaluate(async (k) => (await chrome.storage.session.get(k))[k] ?? null, `chosen:${tabId}`);
+/** Points at a post's video, then clicks where the button shows (its top right corner). */
+async function pressButton(id) {
+  const r = await page.evaluate((i) => { const b = document.getElementById(i).getBoundingClientRect(); return { x: b.x, y: b.y, w: b.width, h: b.height }; }, id);
+  await page.mouse.move(r.x + r.w / 2, r.y + r.h / 2, { steps: 4 });
+  await sleep(300);
+  await page.mouse.move(r.x + r.w - 40, r.y + 18, { steps: 3 });
+  await sleep(200);
+  await page.mouse.click(r.x + r.w - 40, r.y + 18);
+}
+// The popup that chrome.action.openPopup opens isn't one of Playwright's pages: read it over its own DevTools socket.
+/** The open popup as { evaluate(fn), waitFor(fn), close() }, or null when none opened in time. */
+async function realPopup(ms = 5000) {
+  for (let t = 0; t < ms; t += 250) {
+    const list = await (await fetch('http://127.0.0.1:9335/json/list')).json();
+    const info = list.find((i) => i.url === `chrome-extension://${extId}/src/popup.html`);
+    if (info) {
+      const ws = new WebSocket(info.webSocketDebuggerUrl);
+      await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
+      let id = 0;
+      const pending = new Map();
+      ws.onmessage = (m) => { const d = JSON.parse(m.data); pending.get(d.id)?.(d); pending.delete(d.id); };
+      const send = (method, params) => new Promise((r) => { const i = ++id; pending.set(i, r); ws.send(JSON.stringify({ id: i, method, params })); });
+      const evaluate = async (fn) => (await send('Runtime.evaluate', { expression: `(${fn})()`, awaitPromise: true, returnByValue: true })).result?.result?.value;
+      return {
+        evaluate,
+        async waitFor(fn, wait = 30000) { for (let w = 0; w < wait; w += 250) { const v = await evaluate(fn); if (v) return v; await sleep(250); } return null; },
+        async screenshot(file) { fs.writeFileSync(file, Buffer.from((await send('Page.captureScreenshot', {})).result.data, 'base64')); },
+        async close() { await fetch(`http://127.0.0.1:9335/json/close/${info.id}`).catch(() => {}); ws.close(); },
+      };
+    }
+    await sleep(250);
+  }
+  return null;
+}
+const clicksBefore = await page.evaluate(() => window.pageClicks);
+await pressButton('fb1');
+await sleep(800);
+const stored1 = await chosenNow();
+const opened1 = await realPopup();
+check('I the button\'s click doesn\'t reach the page', (await page.evaluate(() => window.pageClicks)) === clicksBefore);
+let chosenRow;
+if (opened1) {
+  chosenRow = await opened1.waitFor(() => document.querySelector('li.chosen') && ({ detail: document.querySelector('li.chosen .detail')?.textContent, title: document.querySelector('li.chosen')?.title }), 10000);
+} else chosenRow = stored1 && { detail: stored1.how, title: stored1.pageUrl };
+check('I a post\'s video: its own post link, tracking dropped, popup opened with it first',
+  !!opened1 && /^Its own link · \/someone\/posts\/pfbid0abc/.test(chosenRow?.detail ?? '') && chosenRow.title.endsWith('\nhttp://127.0.0.1:8793/someone/posts/pfbid0abc'),
+  JSON.stringify({ opened: !!opened1, chosenRow, stored1 }));
+if (opened1) {
+  await opened1.waitFor(() => !!document.querySelector('#format-panel form, #format-panel .note'), 120000);
+  const panel1 = await opened1.evaluate(() => document.getElementById('format-panel').innerText);
+  const under = await opened1.evaluate(() => document.getElementById('format-panel').closest('li')?.previousElementSibling?.classList.contains('chosen'));
+  await opened1.screenshot(`${ROOT}/popup-chosen-on-page.png`);
+  check('I its qualities open at once, under it, read by yt-dlp from the post\'s page', under && /Download/.test(panel1) && /Post one/.test(panel1), panel1.replace(/\n/g, ' | ').slice(0, 140));
+  await opened1.close();
+}
+await page.bringToFront();
+const targetOf = async (id) => {
+  await pressButton(id);
+  await sleep(800);
+  const p = await realPopup();
+  let t = await chosenNow();
+  if (p) {
+    t = await p.waitFor(() => document.querySelector('li.chosen')?.title.split('\n')[1], 10000);
+    await p.close();
+    await page.bringToFront();
+  }
+  return typeof t === 'string' ? t : t?.mediaUrl ?? t?.pageUrl;
+};
+const reel = await targetOf('fb2');
+check('I a reel: its reel link', reel === `http://127.0.0.1:${A}/reel/123456/?s=ifu`, reel);
+const both = await targetOf('fb3');
+check('I a post with a video link and a post link: the video link', both === `http://127.0.0.1:${A}/page/videos/987/`, both);
+const none = await targetOf('fb4');
+check('I no link near it: its own file', none === `http://127.0.0.1:${A}/media/plain6.mp4`, none);
+await worker.evaluate(() => chrome.storage.local.set({ videoButton: false }));
+await sleep(300);
+await worker.evaluate(async (k) => chrome.storage.session.remove(k), `chosen:${tabId}`);
+const clicksOff = await page.evaluate(() => window.pageClicks);
+await pressButton('fb1');
+await sleep(800);
+check('I turned off in Settings: no button, the page gets its click', !(await chosenNow()) && !(await realPopup(1500))
+  && (await page.evaluate(() => window.pageClicks)) === clicksOff + 1);
+await worker.evaluate(() => chrome.storage.local.set({ videoButton: true }));
 
 const failed = results.filter((r) => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} passed`);

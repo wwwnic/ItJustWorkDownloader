@@ -81,6 +81,12 @@ const { prepareEnabled = PREPARE_DEFAULT } = await chrome.storage.local.get('pre
 prepareBox.checked = prepareEnabled;
 prepareBox.addEventListener('change', () => chrome.storage.local.set({ prepareEnabled: prepareBox.checked }));
 
+// The "Download" button on videos (video-button.content.js); on unless turned off here.
+const videoButtonBox = document.getElementById('video-button');
+const { videoButton = true } = await chrome.storage.local.get('videoButton');
+videoButtonBox.checked = videoButton;
+videoButtonBox.addEventListener('change', () => chrome.storage.local.set({ videoButton: videoButtonBox.checked }));
+
 const { token, port } = await getSettings();
 tokenEl.value = token;
 portEl.value = port;
