@@ -468,9 +468,11 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (msg?.type === 'download-this') {
     // The "Download" button on a video (video-button.content.js): the popup opens with that video's qualities.
     const tab = sender.tab;
-    const chosen = sender.id === chrome.runtime.id && tab?.id >= 0 ? chosenVideo(msg, sender.url, Date.now()) : null;
-    if (!chosen) return false;
+    if (sender.id !== chrome.runtime.id || !(tab?.id >= 0)) return false;
     (async () => {
+      const { tabs: state = {} } = await chrome.storage.session.get('tabs');
+      const chosen = chosenVideo(msg, sender.url, videosFor(state, tab.id), Date.now());
+      if (!chosen) return reply({ opened: false, refused: true });
       await chrome.storage.session.set({ [chosenKey(tab.id)]: chosen });
       // Opens only in the focused window; otherwise the video waits for the next click on the icon.
       const opened = await chrome.action.openPopup({ windowId: tab.windowId }).then(() => true, () => false);
@@ -529,18 +531,20 @@ const CHOSEN_FOR_MS = 2 * 60 * 1000;
 const chosenKey = (tabId) => `chosen:${tabId}`;
 
 /**
- * The button's message as a Detected Video for the popup, or null. Its addresses must be http(s), and its page
- * address on the site of the frame that sent it (the content script only sends links from there).
+ * The button's message as a Detected Video for the popup, or null. Its page address must be http(s) and on the site
+ * of the frame that sent it (the content script only sends links from there). A video file is taken only when the
+ * tab already lists it (listed: the tab's Detected Videos), and then as listed, with its player's headers: the page
+ * picks a video's address, and the App fetches it with the site's cookies.
  */
-function chosenVideo(msg, frameUrl, now) {
+function chosenVideo(msg, frameUrl, listed, now) {
   const { cleanLink } = globalThis.DMPermalink;
   const pageUrl = typeof msg.pageUrl === 'string' && frameUrl ? cleanLink(msg.pageUrl, frameUrl) : null;
   if (!pageUrl) return null;
-  const media = typeof msg.mediaUrl === 'string' && /^https?:\/\//i.test(msg.mediaUrl) && msg.mediaUrl.length <= 2048 ? msg.mediaUrl : null;
-  const kind = media ? detectedVideoKind({ url: media }) ?? 'video' : 'page';
   const title = typeof msg.title === 'string' ? msg.title.trim().slice(0, 200) : '';
-  const how = ['link', 'page', 'file'].includes(msg.how) ? msg.how : 'page';
-  return { pageUrl, mediaUrl: media, kind, how, label: title || new URL(pageUrl).hostname, pageTitle: title, referrer: null, origin: null, at: now };
+  const file = typeof msg.mediaUrl === 'string' ? listed.find((v) => v.mediaUrl && v.mediaUrl.split('#')[0] === msg.mediaUrl.split('#')[0]) : null;
+  if (file) return { ...file, how: 'file', at: now };
+  const how = msg.how === 'link' ? 'link' : 'page';
+  return { pageUrl, mediaUrl: null, kind: 'page', how, label: title || new URL(pageUrl).hostname, pageTitle: title, referrer: null, origin: null, at: now };
 }
 
 // ---- Captured Downloads: Chrome downloads taken over by the App ----

@@ -119,14 +119,19 @@ frame) and links each Detected Video to the element that plays it.
   holds another video (a feed), the links in each; the nearest container with a video's own link (`/videos/`, `/reel/`,
   `/watch/?v=`, `/share/v/`, `/shorts/`...) or a post's link (`/posts/`, `permalink.php?story_fbid=`, `/status/`...)
   decides, a video's own link first. Links are kept only on the page's own site (www., m., web. are the same site),
-  with tracking parameters (`__cft__`, `__tn__`, `fbclid`, `utm_*`) and the hash dropped. Without one: the page when it
-  is itself a video's link, else the video's own http(s) file, else the page.
-- The worker checks the message (from this Extension's content script, addresses http(s), the page address on the
-  sending frame's site), keeps it as the tab's chosen video for 2 minutes (`chosen:<tabId>` in storage.session), and
+  with tracking parameters (`__cft__`, `__tn__`, `fbclid`, `utm_*`) and the hash dropped; patterns read the path (a
+  query value like `?next=/video/1` never counts). A video's own page with only one video (TikTok, YouTube) is that
+  video, whatever it links to. Without a link: the page when it is itself a video's link, else the video's own file
+  when the tab already lists it, else the page. Up to 60 containers are looked at (on a click only).
+- The worker checks the message (from this Extension's content script, the page address http(s) and on the sending
+  frame's site, a file only when the tab already lists it, then taken as listed with its player's headers: the page
+  chooses the video's address, and the App would fetch it with the site's cookies), keeps it as the tab's chosen video for 2 minutes (`chosen:<tabId>` in storage.session), and
   opens the popup (`chrome.action.openPopup`). When the popup can't open (another window has focus), the button says
-  "Click the Download Manager icon" and the video waits for that click.
+  "Click the Download Manager icon" and the video waits for that click; a refused one says "Can't download this one".
+  The button keeps the player's focus, and hides when the pointer leaves the window.
 - The popup shows the chosen video first ("⬇ Chosen on the page", "Its own link · /reel/123") and opens its picker at
   once. The App reads a page address with yt-dlp, without the page's cookies, as for the page row today.
+- When the popup was still starting the App, the chosen video's picker opens only if no other row was clicked meanwhile.
 - Settings: "Show a Download button on videos" (on by default, `videoButton` in storage.local).
 - Limits: real Facebook not checked (no account used); a video only shown to signed-in people may need cookies,
   which the App doesn't send for page addresses; a page whose posts have no link near the video gets the page or the

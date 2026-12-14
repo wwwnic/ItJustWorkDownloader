@@ -5,8 +5,9 @@
 (() => {
   const MIN_WIDTH = 160;
   const MIN_HEIGHT = 90;
-  const MAX_LEVELS = 25; // containers looked at above a video for its link
+  const MAX_LEVELS = 60; // containers looked at above a video for its link (Facebook nests deep; only run on a click)
   const NOTE_MS = 4000;
+  const LABEL = '⬇ Download';
 
   let enabled = false;
   let stopped = false;
@@ -26,12 +27,18 @@
     button.shown { display: block; }`;
   const button = document.createElement('button');
   button.type = 'button';
-  button.textContent = '⬇ Download';
+  button.textContent = LABEL;
   button.title = 'Download this video with the Download Manager';
   root.append(style, button);
 
-  // The page doesn't see clicks on the button (it may open the video or pause it otherwise).
-  for (const name of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'dblclick']) button.addEventListener(name, (e) => e.stopPropagation());
+  // The page doesn't see clicks on the button (it may open the video or pause it otherwise), and the player keeps the
+  // focus (its keyboard shortcuts).
+  for (const name of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'dblclick']) {
+    button.addEventListener(name, (e) => {
+      e.stopPropagation();
+      if (name === 'pointerdown' || name === 'mousedown') e.preventDefault();
+    });
+  }
   button.addEventListener('click', (e) => {
     e.preventDefault();
     e.stopPropagation();
@@ -52,20 +59,32 @@
 
   function choose(video) {
     const src = video.currentSrc || video.src || '';
-    const target = globalThis.DMPermalink.chooseTarget({ pageUrl: location.href, levels: levelsOf(video), src });
+    const videoCount = document.querySelectorAll('video').length;
+    const target = globalThis.DMPermalink.chooseTarget({ pageUrl: location.href, levels: levelsOf(video), src, videoCount });
     const title = (document.title || '').trim().slice(0, 200);
     show('Opening…');
-    chrome.runtime
-      .sendMessage({ type: 'download-this', ...target, title })
-      .then((r) => show(r?.opened ? '⬇ Download' : 'Click the Download Manager icon', !r?.opened))
-      .catch(stopIfOrphaned);
+    const failed = (e) => {
+      stopIfOrphaned(e);
+      show("Can't download this one", true);
+    };
+    let sent;
+    try {
+      sent = chrome.runtime.sendMessage({ type: 'download-this', ...target, title });
+    } catch (e) {
+      return failed(e);
+    }
+    sent.then((r) => {
+      if (r?.opened) show(LABEL);
+      else if (r?.refused || !r) show("Can't download this one", true);
+      else show('Click the Download Manager icon', true); // kept for the next click on the icon
+    }, failed);
   }
 
   let noteTimer;
   function show(text, keep = false) {
     clearTimeout(noteTimer);
     button.textContent = text;
-    if (keep) noteTimer = setTimeout(() => (button.textContent = '⬇ Download'), NOTE_MS);
+    if (keep) noteTimer = setTimeout(() => (button.textContent = LABEL), NOTE_MS);
   }
 
   function stopIfOrphaned(e) {
@@ -78,6 +97,12 @@
     host.remove();
     window.removeEventListener('pointermove', onMove, true);
     window.removeEventListener('scroll', hide, true);
+    document.removeEventListener('mouseout', onOut, true);
+  }
+
+  /** The pointer left the window (or went into another frame): no button. */
+  function onOut(e) {
+    if (!e.relatedTarget) hide();
   }
 
   function hide() {
@@ -125,6 +150,7 @@
 
   window.addEventListener('pointermove', onMove, { capture: true, passive: true });
   window.addEventListener('scroll', hide, { capture: true, passive: true });
+  document.addEventListener('mouseout', onOut, { capture: true, passive: true });
   try {
     chrome.storage.local.get('videoButton').then(({ videoButton = true }) => setEnabled(videoButton), stopIfOrphaned);
     chrome.storage.onChanged.addListener((changes, area) => {

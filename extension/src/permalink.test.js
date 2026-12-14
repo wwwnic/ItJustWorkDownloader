@@ -23,7 +23,8 @@ test('a video\'s own link ranks before a post\'s; other links rank 0', () => {
   for (const u of ['https://www.facebook.com/someone/posts/pfbid0', 'https://www.facebook.com/permalink.php?story_fbid=1&id=2',
     'https://www.facebook.com/groups/g/permalink/3', 'https://x.com/a/status/1'])
     assert.equal(linkRank(u), 2, u);
-  for (const u of ['https://www.facebook.com/someone', 'https://www.facebook.com/photo/?fbid=1', 'https://www.facebook.com/hashtag/x'])
+  for (const u of ['https://www.facebook.com/someone', 'https://www.facebook.com/photo/?fbid=1', 'https://www.facebook.com/hashtag/x',
+    'https://www.facebook.com/login/?next=/video/123', 'https://site.test/a/p/b', 'https://site.test/x?u=https://vimeo.com/1'])
     assert.equal(linkRank(u), 0, u);
 });
 
@@ -46,4 +47,9 @@ test('what to send: the link, else the page when it is the video\'s, else the fi
   assert.deepEqual(chooseTarget({ pageUrl: 'https://site.test/news', src: 'https://cdn.test/a.mp4' }),
     { pageUrl: 'https://site.test/news', mediaUrl: 'https://cdn.test/a.mp4', how: 'file' });
   assert.deepEqual(chooseTarget({ pageUrl: 'https://site.test/news', src: 'blob:https://site.test/1' }), { pageUrl: 'https://site.test/news', how: 'page' });
+  const tiktok = 'https://www.tiktok.com/@a/video/111';
+  assert.deepEqual(chooseTarget({ pageUrl: tiktok, levels: [['/@b/video/222']], videoCount: 1 }), { pageUrl: tiktok, how: 'page' },
+    'a video\'s own page with one video: that video, not a recommended one');
+  assert.deepEqual(chooseTarget({ pageUrl: 'https://www.facebook.com/watch/?v=1', levels: [['/watch/?v=2']], videoCount: 5 }),
+    { pageUrl: 'https://www.facebook.com/watch/?v=2', how: 'link' }, 'a feed of videos: the link near the one pointed at');
 });

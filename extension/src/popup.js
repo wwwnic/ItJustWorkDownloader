@@ -404,4 +404,4 @@ if (opened.health !== 'paired') {
   renderVideos(videos ?? opened.videos);
 }
 // Chosen with the button on the page: its qualities right away (once the App answers).
-if (chosen) onDetectedVideoClick(chosen);
+if (chosen && selectedKey == null) onDetectedVideoClick(chosen);
