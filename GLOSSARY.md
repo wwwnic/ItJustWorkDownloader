@@ -32,6 +32,10 @@ _Avoid_: Linking, connecting, login
 A video the Extension has spotted on a page, not yet sent to the App.
 _Avoid_: Capture, find, media
 
+**Player**:
+A `<video>` element on a web page, as the Extension sees it: its address, whether it plays, a picture of it. The popup links Detected Videos to Players to show which video is which.
+_Avoid_: Element, tag (and don't confuse with the media player, VLC)
+
 **Download**:
 One video or file the App has been asked to fetch, with its current state.
 _Avoid_: Job, task, item
