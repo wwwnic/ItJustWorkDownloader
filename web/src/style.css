@@ -11,7 +11,7 @@
   --field-border: light-dark(#cbd5e1, #4b515c);
   --link: light-dark(#1d4ed8, #8ab4f8);
   --accent: light-dark(#1d4ed8, #3367d6);
-  --on-accent: #fff;
+  --on-accent: light-dark(#fff, #fff); /* light-dark() too: in a browser without it, fails with the rest */
   --focus: light-dark(#bfdbfe, #2a4a7f);
   --downloading: light-dark(#1d4ed8, #8ab4f8);
   --paused: light-dark(#b45309, #f6b26b);

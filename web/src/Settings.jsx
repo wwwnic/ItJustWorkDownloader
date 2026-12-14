@@ -1,7 +1,7 @@
 // Settings section: connections for plain files and for streams, where VLC is (for Play), start at login and the theme.
 // Saved by the App in its settings file; running Downloads use new numbers at once.
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api, embedded, pairingToken } from './api.js'
 import { applyTheme, themeOf } from './theme.js'
 
@@ -15,6 +15,33 @@ export default function Settings({ onLoaded }) {
   useEffect(() => {
     api('/settings').then((s) => { setSaved(s); setDraft(s); onLoaded?.(s) }).catch(() => {})
   }, [onLoaded])
+
+  // The theme may have been changed elsewhere (the Extension's settings, another tab): read it again when the page
+  // is seen again, for the list here and, in a tab, the colours (the side panel gets them from the panel).
+  const savedRef = useRef(null)
+  useEffect(() => { savedRef.current = saved }, [saved])
+  useEffect(() => {
+    let checked = 0
+    const recheck = () => {
+      if (document.visibilityState !== 'visible' || Date.now() - checked < 1000) return
+      checked = Date.now()
+      api('/settings').then((s) => {
+        if (!s?.theme) return
+        if (!embedded) applyTheme(s.theme)
+        const before = savedRef.current
+        if (!before || before.theme === s.theme) return
+        setSaved({ ...before, theme: s.theme })
+        // A choice being made here (not saved yet) stays.
+        setDraft((d) => (d && d.theme === before.theme ? { ...d, theme: s.theme } : d))
+      }, () => {})
+    }
+    document.addEventListener('visibilitychange', recheck)
+    window.addEventListener('focus', recheck)
+    return () => {
+      document.removeEventListener('visibilitychange', recheck)
+      window.removeEventListener('focus', recheck)
+    }
+  }, [])
 
   if (!draft) return null
   const range = Array.from({ length: draft.maxConnections - draft.minConnections + 1 }, (_, i) => draft.minConnections + i)

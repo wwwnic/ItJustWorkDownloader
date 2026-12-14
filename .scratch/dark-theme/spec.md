@@ -16,7 +16,8 @@ Same as the system / Light / Dark, shared between the App's page and the Extensi
 - **One choice, kept by the App**: `Theme` in settings.json ("system" default; "light", "dark"; anything else read
   as "system"). `GET/PUT /api/settings` carry `theme` (400 for another name, nothing changes). The App writes it in
   `<html data-theme="__DM_THEME__">` when it serves `/` and `/panel`, so the page has its colours before it runs.
-  The page checks `/api/settings` again when it is seen again (focus / visible) and after its own Save.
+  The page's Settings checks `/api/settings` again when the page is seen again (focus / visible): its list, and in a
+  tab the colours. In the side panel the colours come only from the panel (`dm-theme`).
 - **The Extension keeps a copy** in `chrome.storage.local.theme` so its pages have it at once, App running or not.
   Each page loads `theme-boot.js` first (plain script; localStorage copy for no flash) and follows changes.
   On each Health check while paired (`refreshHealth`, not waited for): a choice made in the Extension's settings
@@ -31,3 +32,10 @@ Same as the system / Light / Dark, shared between the App's page and the Extensi
 - Extension: theme.test.js (step: send / copy / nothing; when pending clears). Web: theme.test.js.
 - Real Chrome: `.scratch/dark-theme/e2e/run.mjs` (both themes on every surface, sharing both ways, chosen while the
   App is stopped, WCAG contrast of every text on screen).
+
+## Review (separate reviewer, Dec 14)
+No high findings. Applied: Settings list kept current when the theme changes elsewhere (1); side panel colours from
+the panel only (2); theme encoded when written in the page (3); `--on-accent` fails with the other tokens in a
+browser without light-dark() (6). Not applied (reviewer: no): a millisecond race when a choice is made while the
+App's is being copied (4), a silent retry while the App can't save (5), page buttons slightly larger in light (7),
+no unit test of the background sync (8; covered by the real Chrome check).

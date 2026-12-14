@@ -44,7 +44,7 @@ public static class WebPage
             return Results.NotFound("Web page not built. Run `npm install && npm run build` in /web.");
 
         var html = File.ReadAllText(path).Replace(TokenPlaceholder, WebUtility.HtmlEncode(settings.Token))
-            .Replace(ThemePlaceholder, settings.Theme);
+            .Replace(ThemePlaceholder, WebUtility.HtmlEncode(AppSettings.ParseTheme(settings.Theme) ?? AppSettings.SystemTheme));
         ctx.Response.Headers.CacheControl = "no-store";
         return Results.Content(html, "text/html; charset=utf-8");
     }
@@ -66,7 +66,7 @@ public static class WebPage
         if (!File.Exists(path))
             return Results.NotFound("Web page not built. Run `npm install && npm run build` in /web.");
 
-        var html = File.ReadAllText(path).Replace(TokenPlaceholder, "").Replace(ThemePlaceholder, settings.Theme);
+        var html = File.ReadAllText(path).Replace(TokenPlaceholder, "").Replace(ThemePlaceholder, WebUtility.HtmlEncode(AppSettings.ParseTheme(settings.Theme) ?? AppSettings.SystemTheme));
         ctx.Response.Headers.CacheControl = "no-store";
         ctx.Response.Headers.ContentSecurityPolicy = PanelFrameAncestors;
         return Results.Content(html, "text/html; charset=utf-8");
