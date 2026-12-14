@@ -99,7 +99,7 @@ const tabId = await worker.evaluate(async (u) => (await chrome.tabs.query({ url:
 const loadedAt = Date.now();
 await page.waitForFunction(() => [...document.querySelectorAll('video.mse:not([data-later])')].every((v) => v.dataset.ready), null, { timeout: 20000 });
 const inFrames = await waitFor(async () => {
-  const s = (await worker.evaluate(() => chrome.storage.session.get('players'))).players?.[tabId];
+  const s = await worker.evaluate(async (k) => (await chrome.storage.session.get(k))[k], `players:${tabId}`);
   const frames = new Set(Object.values(s?.players ?? {}).map((p) => p.frameId));
   return frames.size >= 3 ? s : null;
 }, 'Players from the iframes');
@@ -186,10 +186,17 @@ await popupPage.waitForSelector('#format-panel form, #format-panel .note', { tim
 const panel = await popupPage.locator('#format-panel').innerText();
 check('G clicking the pinned row opens its Formats', file(rows[0]) === 'plain7.mp4' && /Original \(mp4\)/.test(panel), panel.replace(/\n/g, ' | ').slice(0, 120));
 
+// G2. A feed takes a playing video out of the page: it no longer counts as playing.
+await page.evaluate(() => document.getElementById('v7').remove());
+await sleep(1500);
+({ rows } = await popupRows(tabId));
+check('G2 a video taken out of the page while playing: "Played last"', file(rows[0]) === 'plain7.mp4' && rows[0].pinned === 'Played last',
+  JSON.stringify([file(rows[0]), rows[0].pinned]));
+
 // H. A new page in the tab forgets the Players.
 await page.goto(`http://127.0.0.1:${A}/media/poster18.jpg`);
 await sleep(1500);
-const after = (await worker.evaluate(() => chrome.storage.session.get('players'))).players?.[tabId];
+const after = await worker.evaluate(async (k) => (await chrome.storage.session.get(k))[k], `players:${tabId}`);
 check('H a new page forgets the tab\'s Players and hits', !after || Object.keys(after.players).length === 0, JSON.stringify(after && Object.keys(after.players)));
 
 const failed = results.filter((r) => !r.ok);

@@ -57,13 +57,20 @@ function updatePrepared(fn) {
 
 let lastPlayersUpdate = Promise.resolve();
 
-/** Serialised read-modify-write of the tabs' Players and hits ({ [tabId]: { players, hits } }, see players.js). */
-function updatePlayers(fn) {
+/** Where one tab's Players and hits live ({ players, hits }, see players.js): one key per tab keeps each write small. */
+const playersKey = (tabId) => `players:${tabId}`;
+
+/** Serialised read-modify-write of one tab's Players and hits; fn works on { [tabId]: value } as players.js does. */
+function updatePlayers(tabId, fn) {
+  const key = playersKey(tabId);
   const next = lastPlayersUpdate.then(async () => {
-    const { players = {} } = await chrome.storage.session.get('players');
-    const changed = fn(players);
-    if (changed !== players) await chrome.storage.session.set({ players: changed });
-    return changed;
+    const { [key]: value } = await chrome.storage.session.get(key);
+    const before = value ? { [tabId]: value } : {};
+    const after = fn(before);
+    if (after === before) return;
+    if (after[tabId]) await chrome.storage.session.set({ [key]: after[tabId] });
+    else if (value) await chrome.storage.session.remove(key);
+    return after[tabId];
   });
   lastPlayersUpdate = next.catch((e) => console.error('players update failed', e));
   return next;
@@ -217,7 +224,7 @@ chrome.runtime.onStartup.addListener(() => {
 const onNavigated = (change) => ({ tabId, frameId, url }) => {
   if (tabId < 0) return;
   // A frame's new document has new Players; a new page in the tab starts over (Players and hits).
-  if (change === pageLoaded) updatePlayers((s) => (frameId === 0 ? tabGone(s, tabId) : frameGone(s, tabId, frameId)));
+  if (change === pageLoaded) updatePlayers(tabId, (s) => (frameId === 0 ? tabGone(s, tabId) : frameGone(s, tabId, frameId)));
   if (frameId !== 0) return;
   pagePlayerTabs.delete(tabId);
   changeTab(tabId, (s) => change(s, tabId, { url }));
@@ -236,7 +243,7 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
   pagePlayerTabs.delete(tabId);
   clearTimeout(timers.get(tabId));
   timers.delete(tabId);
-  updatePlayers((s) => tabGone(s, tabId));
+  updatePlayers(tabId, (s) => tabGone(s, tabId));
   await settlePrepared(tabId, await update((s) => tabClosed(s, tabId)));
 });
 
@@ -276,7 +283,10 @@ chrome.webRequest.onResponseStarted.addListener(
     if (!kind) return;
     const { tabId } = details;
     // When and from which frame: links the entry to the page's Player that was busy then (players.js).
-    updatePlayers((s) => hitSeen(s, tabId, details.frameId, details.url, Date.now()));
+    // While a video plays, its file may only now be linked to it (players.js): prepare again, unless one is on its way.
+    updatePlayers(tabId, (s) => hitSeen(s, tabId, details.frameId, details.url, Date.now()))
+      .then((t) => Object.values(t?.players ?? {}).some((p) => p.playing) && !timers.has(tabId) && schedule(tabId))
+      .catch(() => {}); // logged by updatePlayers
     const { referrer, origin } = sentHeadersFor(sentHeaders, details);
     sentHeaders.delete(details.requestId);
     let added = false; // players ask for the same file again and again (ranges): only a new video restarts the delay
@@ -353,16 +363,16 @@ function stopPreparing() {
 /** Ask for the tab's entries (prepare.toPrepare) if it's the active tab, the App is paired and preparing is on. */
 async function prepareTab(tabId) {
   timers.delete(tabId);
-  const [{ prepareEnabled = PREPARE_DEFAULT }, health, tab, { tabs: state = {}, prepared = {}, players = {} }] = await Promise.all([
+  const [{ prepareEnabled = PREPARE_DEFAULT }, health, tab, { tabs: state = {}, prepared = {}, [playersKey(tabId)]: players }] = await Promise.all([
     chrome.storage.local.get('prepareEnabled'),
     getHealth(),
     chrome.tabs.get(tabId).catch(() => null),
-    chrome.storage.session.get(['tabs', 'prepared', 'players']),
+    chrome.storage.session.get(['tabs', 'prepared', playersKey(tabId)]),
   ]);
   if (!prepareEnabled || health !== 'paired' || !tab?.active || !state[tabId]) return;
   const pagePlayer = !!state[tabId].pagePlayer;
   // The video playing now (or played last) first: its row is the one most likely clicked.
-  const candidates = toPrepare(pinnedFirst(videosFor(state, tabId), players[tabId], Date.now(), { pagePlayer }), { pagePlayer });
+  const candidates = toPrepare(pinnedFirst(videosFor(state, tabId), players, Date.now(), { pagePlayer }), { pagePlayer });
   for (const video of pickNext(candidates, prepared[tabId], runningKeys(tabId), countedRunning(), Date.now())) {
     startPreparing(tabId, video, true);
   }
@@ -447,8 +457,9 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     // A content script's report on one of the page's <video> elements (players.content.js).
     const tabId = sender.tab?.id;
     if (tabId == null || tabId < 0 || sender.id !== chrome.runtime.id) return false;
-    updatePlayers((s) => playerReported(s, tabId, sender.frameId, msg, Date.now()));
-    if (msg.event === 'playing') schedule(tabId); // prepare the video being watched
+    updatePlayers(tabId, (s) => playerReported(s, tabId, sender.frameId, msg, Date.now()));
+    // Prepare the video being watched, unless a prepare is already on its way (it reads the Players then).
+    if (msg.event === 'playing' && !timers.has(tabId)) schedule(tabId);
     reply({});
     return false;
   }

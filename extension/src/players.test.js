@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   cleanReport, playerReported, hitSeen, frameGone, tabGone, linkVideos, currentPlayer, withPlayers, lengthText, rowFacts, pinnedFirst,
-  MAX_PLAYERS, MAX_HITS, MAX_ADDRESSES, HIT_GAP_MS,
+  MAX_PLAYERS, MAX_HITS, MAX_ADDRESSES, HIT_GAP_MS, PICTURE_ROOM,
 } from './players.js';
 import { toPrepare, entryKey } from './prepare.js';
 
@@ -242,8 +242,12 @@ test('lengthText', () => {
 
 test('rowFacts: the Player\'s frame, else its poster, else the Formats\' picture; lengths likewise', () => {
   const formats = { body: { durationSeconds: 90, thumbnail: 'https://i.test/t.jpg' } };
-  assert.deepEqual(rowFacts({ seen: { thumb: THUMB, poster: 'https://p.test/p.jpg', duration: 61, height: 720, pinned: 'now' } }, formats),
+  assert.deepEqual(rowFacts({ seen: { thumb: THUMB, poster: 'https://p.test/p.jpg', duration: 61, height: 720, pinned: 'now', how: 'address' } }, formats),
     { picture: THUMB, length: '1:01', quality: '720p', pinned: 'now' });
+  assert.equal(rowFacts({ seen: { thumb: THUMB, duration: 61, height: 720, pinned: null, how: 'timing' } }, formats).quality, '',
+    'a file linked by timing may be the sound or another quality, so no height');
+  assert.equal(rowFacts({ kind: 'hls', seen: { duration: 61, height: 720, pinned: null, how: 'timing' } }, formats).quality, '720p',
+    'a playlist is the whole video');
   assert.equal(rowFacts({ seen: { thumb: '', poster: 'https://p.test/p.jpg', duration: null, height: 0, pinned: null } }, formats).picture, 'https://p.test/p.jpg');
   assert.deepEqual(rowFacts({ seen: null }, formats), { picture: 'https://i.test/t.jpg', length: '1:30', quality: '', pinned: null });
   assert.equal(rowFacts({ seen: null }, { body: { thumbnail: 'javascript:x' } }).picture, '', 'Formats\' picture only http(s)');
@@ -257,4 +261,54 @@ test('the video playing now is prepared first', () => {
   const videos = [page, media(1), media(2), media(3), media(4), media(5)];
   assert.deepEqual(toPrepare(pinnedFirst(videos, s[TAB], 2000)).map(entryKey), [5, 1, 2].map((n) => media(n).mediaUrl));
   assert.ok(pinnedFirst(videos, s[TAB], 2000).every((v) => !('seen' in v)));
+});
+
+test('one response while another video plays is not enough to link it (a feed fetches ahead)', () => {
+  const at = 100000;
+  const s = build([
+    ['p', 0, report('a', { event: 'playing', playing: true }), at],
+    ['h', 0, media(3).mediaUrl, at + 2000],
+  ]);
+  assert.equal(linkVideos([media(3)], s[TAB], at + 4000).size, 0);
+  const more = build([
+    ['p', 0, report('a', { event: 'playing', playing: true }), at],
+    ['h', 0, media(3).mediaUrl, at + 2000],
+    ['h', 0, media(3).mediaUrl, at + 4000],
+  ]);
+  assert.equal(linkVideos([media(3)], more[TAB], at + 5000).get(media(3).mediaUrl)?.player.id, 'a', 'two responses while it plays link it');
+  const setUp = build([
+    ['p', 0, report('b', { event: 'loadstart' }), at],
+    ['h', 0, media(4).mediaUrl, at + 500],
+  ]);
+  assert.equal(linkVideos([media(4)], setUp[TAB], at + 1000).get(media(4).mediaUrl)?.player.id, 'b', 'one response as its source is set is enough');
+});
+
+test('a Player linked by address still keeps another file from being given to its neighbour', () => {
+  const at = 100000;
+  const s = build([
+    ['p', 0, report('a', { src: media(1).mediaUrl, stream: false, event: 'playing', playing: true }), at],
+    ['p', 0, report('b', { event: 'loadstart' }), at - 3000],
+    ['h', 0, media(2).mediaUrl, at + 1000],
+    ['h', 0, media(2).mediaUrl, at + 3000],
+  ]);
+  const links = linkVideos([media(1), media(2)], s[TAB], at + 4000);
+  assert.equal(links.get(media(1).mediaUrl)?.player.id, 'a');
+  assert.equal(links.has(media(2).mediaUrl), false, '"a" was busy too, so the file could be its own');
+});
+
+test('a Player playing is never the one dropped, and pictures keep to their room, newest first', () => {
+  const big = `data:image/jpeg;base64,${'A'.repeat(39000)}`;
+  let s = playerReported({}, TAB, 0, report('playing', { event: 'playing', playing: true, thumb: big }), 0);
+  for (let i = 0; i < MAX_PLAYERS + 5; i++) s = playerReported(s, TAB, 0, report(`p${i}`, { thumb: big }), 1000 + i);
+  const players = s[TAB].players;
+  assert.equal(Object.keys(players).length, MAX_PLAYERS);
+  assert.ok(players.playing, 'the playing one stays');
+  assert.equal(players.playing.thumb, big, 'and keeps its picture');
+  const kept = Object.values(players).filter((p) => p.thumb);
+  assert.equal(kept.length, Math.floor(PICTURE_ROOM / big.length));
+  assert.equal(players[`p${MAX_PLAYERS + 4}`].thumb, big, 'the newest keeps its picture');
+  assert.equal(players[`p${MAX_PLAYERS - 20}`].thumb, '', 'an older one gives its picture up');
+  let small = {};
+  for (let i = 0; i < MAX_PLAYERS; i++) small = playerReported(small, TAB, 0, report(`p${i}`, { thumb: THUMB }), 1000 + i);
+  assert.ok(Object.values(small[TAB].players).every((p) => p.thumb === THUMB), 'usual pictures all fit');
 });

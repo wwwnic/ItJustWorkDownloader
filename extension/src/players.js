@@ -12,6 +12,13 @@ export const MAX_PLAYERS = 40;
 export const MAX_HITS = 30;
 export const MAX_ADDRESSES = 100;
 export const MAX_SPANS = 5;
+/**
+ * Room for pictures per tab, in characters (storage.session is shared by all tabs): the Players playing keep theirs
+ * first, then the most recently reported. A usual 160-pixel frame is 5 to 10 thousand, so a feed keeps them all.
+ */
+export const PICTURE_ROOM = 400000;
+/** A link that rests only on responses while a Player played needs this many (a one-off prefetch isn't enough). */
+export const MIN_PLAY_VOTES = 2;
 /** Responses for one address closer than this count once (players ask for the same file again for each range). */
 export const HIT_GAP_MS = 1000;
 /** A Player is busy (its responses are its own) from this long before its source was set to ATTACH_AFTER_MS after. */
@@ -78,14 +85,23 @@ export function playerReported(state, tabId, frameId, report, now) {
   }
   p.spans = spans.slice(-MAX_SPANS);
   let players = { ...tab.players, [r.id]: p };
-  const ids = Object.keys(players);
-  if (ids.length > MAX_PLAYERS) {
-    const oldest = ids.filter((id) => id !== r.id).sort((a, b) => players[a].seenAt - players[b].seenAt)[0];
+  // Most recent first; a Player playing steadily sends nothing for a while but counts as the most recent.
+  const recent = Object.keys(players).sort((a, b) => recency(players[b]) - recency(players[a]));
+  if (recent.length > MAX_PLAYERS) {
+    const oldest = recent.filter((id) => id !== r.id).at(-1);
     const { [oldest]: _gone, ...rest } = players;
     players = rest;
   }
+  let room = PICTURE_ROOM;
+  for (const id of recent) {
+    const thumb = players[id]?.thumb ?? '';
+    if (thumb.length <= room) room -= thumb.length;
+    else players[id] = { ...players[id], thumb: '' };
+  }
   return { ...state, [tabId]: { ...tab, players } };
 }
+
+const recency = (p) => (p.playing ? Infinity : p.seenAt);
 
 /** The tab's network got a response for a Detected Video's address. Returns the same state when nothing is new. */
 export function hitSeen(state, tabId, frameId, mediaUrl, now) {
@@ -121,10 +137,12 @@ export function tabGone(state, tabId) {
   return rest;
 }
 
+/** Time t is around the moment the Player's source was set (it fetches its first files then). */
+const settingUp = (p, t) => p.attachedAt != null && t >= p.attachedAt - ATTACH_BEFORE_MS && t <= p.attachedAt + ATTACH_AFTER_MS;
+
 /** The Player was busy at time t: its source had just been set, or it was playing. */
 export function busyAt(p, t, now) {
-  if (p.attachedAt != null && t >= p.attachedAt - ATTACH_BEFORE_MS && t <= p.attachedAt + ATTACH_AFTER_MS) return true;
-  return p.spans.some(([a, b]) => t >= a - PLAY_BEFORE_MS && t <= (b ?? now) + PLAY_AFTER_MS);
+  return settingUp(p, t) || p.spans.some(([a, b]) => t >= a - PLAY_BEFORE_MS && t <= (b ?? now) + PLAY_AFTER_MS);
 }
 
 /**
@@ -154,14 +172,24 @@ export function linkVideos(videos, tab, now, { pagePlayer = false } = {}) {
     if (links.has(v.mediaUrl)) continue;
     const hit = tab.hits[withoutHash(v.mediaUrl)];
     if (!hit) continue;
-    const candidates = players.filter((p) => p.frameId === hit.frameId && !byAddress.has(p.id));
-    const votes = new Map();
+    // Every Player of the frame counts as busy, also one linked by address (its own traffic isn't anyone else's),
+    // but only one that isn't gets the vote.
+    const inFrame = players.filter((p) => p.frameId === hit.frameId);
+    const votes = new Map(); // player -> { all, setUp }
     for (const t of hit.at) {
-      const busy = candidates.filter((p) => busyAt(p, t, now));
-      if (busy.length === 1) votes.set(busy[0], (votes.get(busy[0]) ?? 0) + 1);
+      const busy = inFrame.filter((p) => busyAt(p, t, now));
+      if (busy.length !== 1 || byAddress.has(busy[0].id)) continue;
+      const vote = votes.get(busy[0]) ?? { all: 0, setUp: 0 };
+      vote.all++;
+      if (settingUp(busy[0], t)) vote.setUp++;
+      votes.set(busy[0], vote);
     }
-    const ranked = [...votes].sort((a, b) => b[1] - a[1]);
-    if (ranked.length > 0 && (ranked.length === 1 || ranked[0][1] > ranked[1][1])) links.set(v.mediaUrl, { player: ranked[0][0], how: 'timing' });
+    const ranked = [...votes].sort((a, b) => b[1].all - a[1].all);
+    if (ranked.length === 0 || (ranked.length > 1 && ranked[0][1].all === ranked[1][1].all)) continue;
+    const [player, vote] = ranked[0];
+    // Only while it played: a single response may be another video fetched ahead (a feed does that).
+    if (vote.setUp === 0 && vote.all < MIN_PLAY_VOTES) continue;
+    links.set(v.mediaUrl, { player, how: 'timing' });
   }
   const page = videos.find((v) => !v.mediaUrl);
   if (page && pagePlayer) {
@@ -228,7 +256,9 @@ export function rowFacts(video, response) {
   return {
     picture: seen?.thumb || seen?.poster || formatsThumb || '',
     length: lengthText(seen?.duration ?? null) || lengthText(body.durationSeconds ?? null),
-    quality: seen?.height ? `${seen.height}p` : '',
+    // Only where the row is the whole video the Player plays: its own file, the page, or a playlist (HLS, DASH).
+    // A single file linked by timing may be its sound, or another quality.
+    quality: seen?.height && (seen.how !== 'timing' || video.kind === 'hls' || video.kind === 'dash') ? `${seen.height}p` : '',
     pinned: seen?.pinned ?? null,
   };
 }

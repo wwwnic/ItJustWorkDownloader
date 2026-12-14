@@ -44,7 +44,8 @@ frame) and links each Detected Video to the element that plays it.
 - It only reads `<video>` elements. Listeners in the capture phase on `document` for `loadstart`, `loadedmetadata`,
   `loadeddata`, `playing`, `pause`, `ended`, `emptied` (media events don't bubble but do pass through the capture
   phase), plus one scan of the videos already there. Videos inside shadow roots are not seen (their events don't leave
-  the shadow root).
+  the shadow root). The first event of a video also adds the same listeners on the video itself: a feed takes videos
+  out of the page, and their `pause` no longer reaches `document`. Only real events count (`isTrusted`).
 - Each element gets an id for its document: a random prefix per script run + a counter.
 - It sends `{ type: 'player', id, event, src, stream, playing, duration, width, height, poster, thumb? }` to the worker:
   - `src`: `currentSrc` when it is an http(s) address, else '' ; `stream` true when the source is a `blob:` (Media
@@ -52,14 +53,16 @@ frame) and links each Detected Video to the element that plays it.
   - `duration`: seconds when finite, `'live'` when infinite, else null. `width`/`height`: `videoWidth`/`videoHeight`.
   - `poster`: the poster address when http(s).
   - `thumb`: a frame grabbed on a canvas, 160 px wide, JPEG: on `loadeddata`, one second after `playing`, and on
-    `pause`, at most once every 10 s per element. A video from another site without CORS can't be read (the canvas is
+    `pause`, at most once every 10 s per element (the one after `playing` always). None for a protected video
+    (`mediaKeys`: its frames draw black). A video from another site without CORS can't be read (the canvas is
     "tainted"): no frame then, the poster is used.
 - At most one report per element every 500 ms, except play/pause changes. When the Extension is reloaded or updated,
   the old script stops quietly (its messages fail). Pages already open then need a reload to get pictures again.
 
 ### Worker (`background.js`) and the pure module `players.js`
 
-- State in `chrome.storage.session`, key `players`: `{ [tabId]: { players: { [id]: Player }, hits: { [mediaKey]: { frameId, at: [ms] } } } }`.
+- State in `chrome.storage.session`, one key per tab `players:<tabId>`: `{ players: { [id]: Player }, hits: { [mediaKey]: { frameId, at: [ms] } } }`
+  (`players.js` works on `{ [tabId]: that }`).
   - Player = the last report, plus `frameId` (Chrome's, from the message sender), `attachedAt` (time of its last
     `loadstart`: a source was set), `playing`, `playedAt` (last time it started playing), `spans` (last 5 playing
     periods `[start, end|null]`), `seenAt`.
@@ -68,23 +71,27 @@ frame) and links each Detected Video to the element that plays it.
     address, 100 addresses per tab.
   - Reports are checked before they are kept (ids, addresses http(s) only and at most 2048 characters, picture only
     `data:image/jpeg;base64,` up to 40 000 characters, numbers in range). At most 40 Players per tab (the least
-    recently reported goes).
+    recently reported goes; never one playing). Pictures have 400 000 characters of room per tab: the Players
+    playing keep theirs first, then the most recently reported (a usual picture is 5 to 10 thousand).
   - Times are the worker's own clock on receipt (same clock as webRequest).
 - A frame that loads a new document forgets its Players; a new page in the tab (main frame load) or a closed tab
   forgets the tab's Players and hits. A history change (Facebook's own navigation) keeps them, like the Detected Videos.
 - **Linking** (`linkVideos`, pure): each listed Detected Video gets at most one Player:
   1. **Same address**: a Player whose `src` is the entry's media address (hash dropped). Sure.
-  2. **Timing, same frame**: otherwise, for the frame the entry's responses came from, the Players there that aren't
-     linked by address. Each hit is a vote for the one Player that was busy at that moment: its source was set less
-     than 5 s before to 10 s after, or it was playing (from 1 s before to 3 s after). A hit with two or more busy
-     Players counts for no one. Most votes wins; a tie links nothing.
+  2. **Timing, same frame**: otherwise, for the frame the entry's responses came from. Each hit is a vote for the one
+     Player there that was busy at that moment: its source was set less than 5 s before to 10 s after, or it was
+     playing (from 1 s before to 3 s after). A hit with two or more busy Players counts for no one, and neither does
+     one whose only busy Player is linked by address (it was its own file's traffic). Most votes wins; a tie links
+     nothing. Votes only from playing need at least 2 (a feed fetches the next video ahead while one plays); one
+     vote at the moment the source was set is enough.
   3. **Page player**: the page entry of a page that plays a stream the Extension doesn't list (YouTube) gets the
      main frame's stream Player that played last.
   One Player may get several entries (a master and a media playlist; Facebook's separate picture and sound files).
 - **Playing now** (`pinned`): the Player playing now that started last; if none plays, the one that played last.
   Its linked entries come first, in the order spotted, marked `now` or `last`. When that Player has no linked entry,
   nothing is pinned and the popup says "The video playing now isn't matched to a row yet." (or "...played last...").
-- Prepared Formats: the pinned entries are prepared first.
+- Prepared Formats: the pinned entries are prepared first. A prepare is planned when a Player starts playing, and
+  when a response comes in while one plays (its file may only now be linked), unless one is already planned.
 
 ### Popup
 
@@ -92,7 +99,9 @@ frame) and links each Detected Video to the element that plays it.
   length over its corner ("3:24", "1:02:10", "Live"). Without a picture: a grey box with the kind ("MP4", "HLS"), as
   the kind badge today.
 - Detail line: as today ("File · clip.mp4 · up to 720p"); when the Formats aren't known yet, or name no height
-  ("Original (mp4)"), and the Player is known: the Player's height ("720p").
+  ("Original (mp4)"), and the row is the whole video the Player plays (linked by address, the page entry, or a
+  playlist: HLS, DASH): the Player's height ("720p"). Not for a single file linked by timing: it may be the sound,
+  or another quality.
 - Pinned rows: a light green background and a first line "▶ Playing now" or "Played last".
 - The order is fixed when the popup opens; pictures, lengths and qualities update while it is open.
 
@@ -111,6 +120,8 @@ frame) and links each Detected Video to the element that plays it.
   qualities); item 5 of the plan would merge those.
 - HLS (`.m3u8`): the playlists are fetched once, when the video loads. Matching relies on that moment; two videos
   that load together stay unmatched.
+- A video that starts playing right away gets its link after a second response or two, a few seconds in.
+- On Facebook the first pinned row may be the sound file of the video (both are linked to it).
 - A video from another site without CORS: no frame, only the poster (if any) and the length.
 - Videos inside shadow roots (some custom players) are not seen.
 - Pages open before the Extension was installed or updated: reload them for pictures.

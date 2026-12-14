@@ -11,6 +11,8 @@
   let next = 0;
   let stopped = false;
   const ids = new WeakMap();
+  const watched = new WeakSet(); // videos with listeners of their own (a video taken out of the page still reports)
+  const handled = new WeakSet(); // events already reported (the document's listener and the video's can both see one)
   const last = new WeakMap(); // video -> { at, playing, thumbAt, timer, thumbTimer }
 
   const idOf = (v) => {
@@ -27,6 +29,7 @@
 
   /** The current frame as a small JPEG, or undefined (no picture yet, or a video from another site without CORS). */
   function grab(v) {
+    if (v.mediaKeys) return undefined; // protected video: its frames draw black
     if (!v.videoWidth || !v.videoHeight || v.readyState < 2) return undefined;
     try {
       const canvas = document.createElement('canvas');
@@ -55,7 +58,7 @@
       poster: isWeb(v.poster) ? v.poster : '',
     };
     const seen = last.get(v) ?? {};
-    if (withThumb && Date.now() - (seen.thumbAt ?? 0) >= THUMB_EVERY_MS) {
+    if (withThumb && (event === 'frame' || Date.now() - (seen.thumbAt ?? 0) >= THUMB_EVERY_MS)) {
       const thumb = grab(v);
       if (thumb) {
         report.thumb = thumb;
@@ -79,7 +82,8 @@
 
   function stop() {
     stopped = true;
-    for (const e of EVENTS) document.removeEventListener(e, onEvent, true);
+    for (const e of EVENTS) document.removeEventListener(e, onDocumentEvent, true);
+    // Listeners on the videos themselves check `stopped`.
   }
 
   /** At most one report per REPORT_EVERY_MS per video, except when it starts or stops playing. */
@@ -93,9 +97,26 @@
     last.set(v, seen);
   }
 
+  /**
+   * The first event of a video reaches the document (capture); from then on the video's own listeners report it,
+   * also once it's taken out of the page (a feed does that), when events no longer reach the document.
+   */
+  function onDocumentEvent(e) {
+    const v = e.target;
+    if (!e.isTrusted || !(v instanceof HTMLVideoElement) || watched.has(v)) return;
+    watch(v);
+    onEvent(e);
+  }
+
+  function watch(v) {
+    watched.add(v);
+    for (const name of EVENTS) v.addEventListener(name, onEvent);
+  }
+
   function onEvent(e) {
     const v = e.target;
-    if (!(v instanceof HTMLVideoElement)) return;
+    if (stopped || !e.isTrusted || !(v instanceof HTMLVideoElement) || handled.has(e)) return;
+    handled.add(e);
     if (e.type === 'playing') {
       report(v, 'playing');
       // A second in, the picture shows the video rather than a black first frame.
@@ -108,10 +129,13 @@
     report(v, e.type, e.type === 'loadeddata' || e.type === 'pause');
   }
 
-  for (const e of EVENTS) document.addEventListener(e, onEvent, true);
+  for (const e of EVENTS) document.addEventListener(e, onDocumentEvent, true);
 
   function scan() {
-    for (const v of document.querySelectorAll('video')) if (v.currentSrc || v.poster) report(v, 'scan', true);
+    for (const v of document.querySelectorAll('video')) {
+      if (!watched.has(v)) watch(v);
+      if (v.currentSrc || v.poster) report(v, 'scan', true);
+    }
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', scan, { once: true });
   else scan();

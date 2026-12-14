@@ -286,8 +286,9 @@ function renderFacts() {
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== 'session') return;
   if (changes.prepared) prepared = changes.prepared.newValue?.[tabId] ?? {};
-  if (changes.players) tabPlayers = changes.players.newValue?.[tabId];
-  if (changes.prepared || changes.players) renderFacts();
+  const players = changes[`players:${tabId}`]; // the worker keeps one key per tab
+  if (players) tabPlayers = players.newValue;
+  if (changes.prepared || players) renderFacts();
 });
 
 // "Open download list": the side panel (it starts the App itself). Without one: brings the App's page forward
@@ -338,7 +339,7 @@ const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
 tabId = tab?.id;
 ({ prepared = {} } = await chrome.storage.session.get('prepared'));
 prepared = prepared[tabId] ?? {};
-tabPlayers = (await chrome.storage.session.get('players')).players?.[tabId];
+tabPlayers = (await chrome.storage.session.get(`players:${tabId}`))[`players:${tabId}`];
 const opened = await chrome.runtime.sendMessage({ type: 'popup-opened', tabId });
 pagePlayer = !!opened.pagePlayer;
 renderStatus(opened.health);
