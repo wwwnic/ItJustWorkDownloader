@@ -3,9 +3,9 @@ using DownloadManager.App.Startup;
 namespace DownloadManager.App.Settings;
 
 /// <summary>The settings the web page can change. Null fields are left as they are.</summary>
-public sealed record SettingsBody(int? FileConnections, int? StreamConnections, string? VlcPath, bool? StartAtLogin = null);
+public sealed record SettingsBody(int? FileConnections, int? StreamConnections, string? VlcPath, bool? StartAtLogin = null, string? Theme = null);
 
-/// <summary>GET / PUT /api/settings: connections, the VLC location and start at login (the rest stays in the settings file).</summary>
+/// <summary>GET / PUT /api/settings: connections, the VLC location, start at login and the theme (the rest stays in the settings file).</summary>
 public static class SettingsEndpoints
 {
     public static IEndpointRouteBuilder MapSettingsEndpoints(this IEndpointRouteBuilder app)
@@ -24,6 +24,9 @@ public static class SettingsEndpoints
                         error = "bad_request",
                         message = $"connections must be {AppSettings.MinConnections} to {AppSettings.MaxConnections}",
                     });
+            var theme = AppSettings.ParseTheme(body.Theme);
+            if (body.Theme is not null && theme is null)
+                return Results.BadRequest(new { error = "bad_request", message = "theme must be system, light or dark" });
             var s = store.Current;
             if (body.StartAtLogin is { } atLogin)
             {
@@ -42,6 +45,7 @@ public static class SettingsEndpoints
             if (body.FileConnections is { } f) s.FileConnections = f;
             if (body.StreamConnections is { } st) s.StreamConnections = st;
             if (body.VlcPath is not null) s.VlcPath = body.VlcPath.Trim();
+            if (theme is not null) s.Theme = theme;
             try { store.Save(); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
@@ -65,5 +69,6 @@ public static class SettingsEndpoints
         startAtLoginAvailable = login.Unavailable() is null,
         startAtLoginNote = login.Unavailable(),
         platform = LoginStart.Platform,
+        theme = s.Theme,
     };
 }

@@ -9,7 +9,8 @@ import { badgeFor } from './health.js';
 import { playerReported, hitSeen, frameGone, tabGone, pinnedFirst } from './players.js';
 import './permalink.js'; // globalThis.DMPermalink (shared with the content script)
 import { noteSentHeaders, sentHeadersFor, playerHeaders } from './player.js';
-import { checkHealth, createFileDownload, getSettings, listFormats } from './api.js';
+import { checkHealth, createFileDownload, getSettings, listFormats, getAppSettings, putAppSettings } from './api.js';
+import { themeStep, sentDone } from './theme.js';
 import { openList, OFFLINE_TEXT } from './applist.js';
 import { openListView } from './panel.js';
 import { shouldCapture, fileBody, captureOutcome, capturedMessage, notePost, wasPosted, cookieHeader, CAPTURE_DEFAULT } from './capture.js';
@@ -123,7 +124,41 @@ async function refreshHealth() {
   await chrome.storage.session.set({ health });
   await paintAll(); // cheap; also fixes badges after a worker restart
   if (health === 'paired' && before !== 'paired') scheduleActiveTabs();
+  // Not waited for: the popup's first answer doesn't wait on it (its page follows the change when it comes).
+  if (health === 'paired') syncTheme().catch((e) => console.warn('could not sync the theme', e));
   return health;
+}
+
+/** The theme, one choice with the App's page (theme.js): send the Extension's new choice, or copy the App's. */
+let themeSyncing = null;
+let themeAgain = false; // asked again during a sync (a new choice): one more after it
+function syncTheme() {
+  if (themeSyncing) {
+    themeAgain = true;
+    return themeSyncing;
+  }
+  themeSyncing = (async () => {
+    const { theme, themePending } = await chrome.storage.local.get(['theme', 'themePending']);
+    const pending = themeStep({ local: theme, pending: themePending });
+    if (pending) {
+      const out = await putAppSettings({ theme: pending.send });
+      const { theme: now } = await chrome.storage.local.get('theme');
+      if (sentDone({ sent: pending.send, now, status: out.status })) await chrome.storage.local.set({ themePending: false });
+      return;
+    }
+    const step = themeStep({ local: theme, appTheme: (await getAppSettings())?.theme });
+    if (!step?.adopt) return;
+    // Not if a choice was made in the settings meanwhile: that one is sent at the next check.
+    const { themePending: madeMeanwhile } = await chrome.storage.local.get('themePending');
+    if (!madeMeanwhile) await chrome.storage.local.set({ theme: step.adopt });
+  })().finally(() => {
+    themeSyncing = null;
+    if (themeAgain) {
+      themeAgain = false;
+      syncTheme().catch((e) => console.warn('could not sync the theme', e));
+    }
+  });
+  return themeSyncing;
 }
 
 /**
@@ -505,6 +540,11 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (msg?.type === 'open-list-tab') {
     // Side panel's "Open in a tab": the full page in a tab (reuses one already showing it).
     showList().catch((e) => console.error('could not open the download list', e));
+    return false;
+  }
+  if (msg?.type === 'sync-theme') {
+    // Settings page: a theme was chosen; give it to the App now when it's running (else at the next check).
+    refreshHealth().catch((e) => console.error('could not check the App', e));
     return false;
   }
   if (msg?.type === 'check-health') {

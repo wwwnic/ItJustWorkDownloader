@@ -96,6 +96,30 @@ export function createFileDownload(body) {
   return postJson('/downloads/file', body, CREATE_FILE_TIMEOUT_MS);
 }
 
+/** The App's settings (GET /api/settings), or null when it didn't answer with them. */
+export async function getAppSettings() {
+  try {
+    const res = await apiFetch('/settings');
+    return res.ok ? await res.json() : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Changes some of the App's settings (PUT /api/settings); never throws. */
+export async function putAppSettings(body) {
+  try {
+    const res = await apiFetch('/settings', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    return { status: res.status, body: await res.json().catch(() => undefined) };
+  } catch (error) {
+    return { error };
+  }
+}
+
 /** @returns {Promise<'paired'|'bad-token'|'unpaired'|'offline'>} */
 export async function checkHealth() {
   const { token } = await getSettings();

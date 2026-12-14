@@ -24,6 +24,10 @@ _Avoid_: Autostart, startup
 The App's icon in the notification area (Windows) or yad's icon (Linux). Its menu opens the download list, the downloads folder or the log, and quits the App (asking first while Downloads run).
 _Avoid_: Systray, taskbar icon, status icon
 
+**Theme**:
+Light or dark colours for everything the person sees: the App's page (tab and side panel), the popup and the Extension's settings. "Same as the system" (the default) follows the computer's light or dark mode. One choice, kept by the App and copied by the Extension; chosen in either Settings.
+_Avoid_: Skin, dark mode setting, appearance
+
 **Pairing**:
 Giving the Extension the App's token and port. The Extension pairs itself through the Native Host (our fixed Extension id is always allowed); pasting the token from the App's page (Settings) is the way by hand.
 _Avoid_: Linking, connecting, login

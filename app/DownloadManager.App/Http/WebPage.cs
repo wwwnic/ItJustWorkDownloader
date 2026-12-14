@@ -12,6 +12,8 @@ public static class WebPage
 {
     public const string DirKey = "WebPageDir";
     public const string TokenPlaceholder = "__DM_TOKEN__";
+    /// <summary>Replaced by the saved theme (<c>&lt;html data-theme&gt;</c>), so the page has its colours before it runs.</summary>
+    public const string ThemePlaceholder = "__DM_THEME__";
 
     public static WebApplication UseWebPage(this WebApplication app)
     {
@@ -28,7 +30,7 @@ public static class WebPage
 
         app.MapGet("/", (HttpContext ctx, AppSettings settings) => ServeIndex(ctx, settings, dir));
         app.MapGet("/index.html", (HttpContext ctx, AppSettings settings) => ServeIndex(ctx, settings, dir));
-        app.MapGet("/panel", (HttpContext ctx) => ServePanel(ctx, dir));
+        app.MapGet("/panel", (HttpContext ctx, AppSettings settings) => ServePanel(ctx, settings, dir));
         return app;
     }
 
@@ -41,7 +43,8 @@ public static class WebPage
         if (!File.Exists(path))
             return Results.NotFound("Web page not built. Run `npm install && npm run build` in /web.");
 
-        var html = File.ReadAllText(path).Replace(TokenPlaceholder, WebUtility.HtmlEncode(settings.Token));
+        var html = File.ReadAllText(path).Replace(TokenPlaceholder, WebUtility.HtmlEncode(settings.Token))
+            .Replace(ThemePlaceholder, settings.Theme);
         ctx.Response.Headers.CacheControl = "no-store";
         return Results.Content(html, "text/html; charset=utf-8");
     }
@@ -54,7 +57,7 @@ public static class WebPage
     /// serving it to anyone gives nothing away: the panel hands the token to the page's own origin (postMessage).
     /// Loopback Host only (DNS rebinding), and only extension pages may frame it.
     /// </summary>
-    static IResult ServePanel(HttpContext ctx, string dir)
+    static IResult ServePanel(HttpContext ctx, AppSettings settings, string dir)
     {
         if (!IsLoopbackHost(ctx.Request))
             return Results.StatusCode(StatusCodes.Status403Forbidden);
@@ -63,7 +66,7 @@ public static class WebPage
         if (!File.Exists(path))
             return Results.NotFound("Web page not built. Run `npm install && npm run build` in /web.");
 
-        var html = File.ReadAllText(path).Replace(TokenPlaceholder, "");
+        var html = File.ReadAllText(path).Replace(TokenPlaceholder, "").Replace(ThemePlaceholder, settings.Theme);
         ctx.Response.Headers.CacheControl = "no-store";
         ctx.Response.Headers.ContentSecurityPolicy = PanelFrameAncestors;
         return Results.Content(html, "text/html; charset=utf-8");

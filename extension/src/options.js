@@ -5,6 +5,7 @@ import { PREPARE_DEFAULT } from './prepare.js';
 import { offlineText } from './launch.js';
 import { openListView } from './panel.js';
 import { autoPair, PAIRING_TEXT } from './pairing.js';
+import { knownTheme } from './theme.js';
 
 const tokenEl = document.getElementById('token');
 const portEl = document.getElementById('port');
@@ -86,6 +87,25 @@ const videoButtonBox = document.getElementById('video-button');
 const { videoButton = true } = await chrome.storage.local.get('videoButton');
 videoButtonBox.checked = videoButton;
 videoButtonBox.addEventListener('change', () => chrome.storage.local.set({ videoButton: videoButtonBox.checked }));
+
+// Theme (theme.js): shown at once here (theme-boot.js), and given to the App so its page matches.
+const themeBoxes = [...document.querySelectorAll('input[name="theme"]')];
+const { theme: chosenTheme } = await chrome.storage.local.get('theme');
+const shownTheme = knownTheme(chosenTheme) ?? 'system';
+for (const box of themeBoxes) {
+  box.checked = box.value === shownTheme;
+  box.addEventListener('change', async () => {
+    if (!box.checked) return;
+    await chrome.storage.local.set({ theme: box.value, themePending: true });
+    chrome.runtime.sendMessage({ type: 'sync-theme' }).catch(() => {});
+  });
+}
+// Changed on the App's page while this page is open (copied at a Health check).
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== 'local' || !changes.theme) return;
+  const now = knownTheme(changes.theme.newValue) ?? 'system';
+  for (const box of themeBoxes) box.checked = box.value === now;
+});
 
 const { token, port } = await getSettings();
 tokenEl.value = token;

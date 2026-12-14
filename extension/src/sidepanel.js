@@ -85,6 +85,7 @@ window.addEventListener('message', async (event) => {
       // Only to the App's origin: if the frame went anywhere else, the token isn't delivered.
       const { token } = await getSettings();
       frame.contentWindow?.postMessage({ type: 'dm-token', token }, appOrigin(port));
+      sendTheme();
       break;
     }
     case 'open-tab':
@@ -100,7 +101,15 @@ window.addEventListener('message', async (event) => {
   }
 });
 
+/** The page in the frame shows the Extension's theme too (theme.js), as soon as it's ready and on each change. */
+async function sendTheme() {
+  if (!frameAsked || port === null) return;
+  const { theme = 'system' } = await chrome.storage.local.get('theme');
+  frame.contentWindow?.postMessage({ type: 'dm-theme', theme }, appOrigin(port));
+}
+
 chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && changes.theme) sendTheme();
   if (area === 'local' && (changes.token || changes.port)) return load();
   if (area !== 'session' || !changes.health || loading) return;
   const health = changes.health.newValue;

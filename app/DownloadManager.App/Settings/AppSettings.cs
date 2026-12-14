@@ -30,6 +30,15 @@ public sealed class AppSettings
     public bool TrayHintShown { get; set; }
     /// <summary>Start the App when the person logs in (Windows Run key, Linux XDG autostart). On by default.</summary>
     public bool StartAtLogin { get; set; } = true;
+    /// <summary>Theme of the App's page and the Extension: "system" (follow the system's light or dark mode), "light" or "dark".</summary>
+    public string Theme { get; set; } = SystemTheme;
+
+    public const string SystemTheme = "system";
+    public static readonly string[] Themes = [SystemTheme, "light", "dark"];
+
+    /// <summary>A known theme name (any case), or null.</summary>
+    public static string? ParseTheme(string? theme) =>
+        Themes.FirstOrDefault(t => string.Equals(t, theme?.Trim(), StringComparison.OrdinalIgnoreCase));
 
     public const int DefaultFileConnections = 8;
     public const int DefaultStreamConnections = 3;
@@ -80,6 +89,7 @@ public sealed class SettingsStore
         settings.StreamConnections = settings.StreamConnections == 0 ? AppSettings.DefaultStreamConnections : AppSettings.ClampConnections(settings.StreamConnections);
         settings.VlcPath = settings.VlcPath?.Trim() ?? "";
         settings.ChromeExtensions ??= [];
+        settings.Theme = AppSettings.ParseTheme(settings.Theme) ?? AppSettings.SystemTheme;
 
         bool generated = false;
         if (string.IsNullOrWhiteSpace(settings.Token))

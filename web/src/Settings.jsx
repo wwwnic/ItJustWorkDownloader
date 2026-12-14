@@ -1,8 +1,9 @@
-// Settings section: connections for plain files and for streams, where VLC is (for Play), and start at login.
+// Settings section: connections for plain files and for streams, where VLC is (for Play), start at login and the theme.
 // Saved by the App in its settings file; running Downloads use new numbers at once.
 
 import { useEffect, useState } from 'react'
 import { api, embedded, pairingToken } from './api.js'
+import { applyTheme, themeOf } from './theme.js'
 
 export default function Settings({ onLoaded }) {
   const [open, setOpen] = useState(false)
@@ -19,7 +20,7 @@ export default function Settings({ onLoaded }) {
   const range = Array.from({ length: draft.maxConnections - draft.minConnections + 1 }, (_, i) => draft.minConnections + i)
   const changed = saved && (draft.fileConnections !== saved.fileConnections
     || draft.streamConnections !== saved.streamConnections || draft.vlcPath !== saved.vlcPath
-    || draft.startAtLogin !== saved.startAtLogin)
+    || draft.startAtLogin !== saved.startAtLogin || draft.theme !== saved.theme)
 
   async function save(e) {
     e.preventDefault()
@@ -34,8 +35,11 @@ export default function Settings({ onLoaded }) {
           vlcPath: draft.vlcPath,
           // Only when changed: saving other settings leaves start at login (and Task Manager's choice) alone.
           ...(draft.startAtLogin !== saved.startAtLogin && { startAtLogin: draft.startAtLogin }),
+          // Only when changed: the Extension may have changed it meanwhile.
+          ...(draft.theme !== saved.theme && { theme: draft.theme }),
         },
       })
+      applyTheme(s.theme)
       setSaved(s)
       setDraft(s)
       onLoaded?.(s)
@@ -79,6 +83,17 @@ export default function Settings({ onLoaded }) {
                 {loginStartLabel(draft.platform)}
               </span>
               <small>{draft.startAtLoginNote ?? 'The App starts in the background, so Chrome never waits for it. Off: Chrome starts it when you need it.'}</small>
+            </label>
+          )}
+          {'theme' in draft && (
+            <label>
+              Theme
+              <select className="theme" value={themeOf(draft.theme)} onChange={(e) => setDraft({ ...draft, theme: e.target.value })}>
+                <option value="system">Same as the system</option>
+                <option value="light">Light</option>
+                <option value="dark">Dark</option>
+              </select>
+              <small>For this page and the Extension. Same as the system: light or dark as your computer is set.</small>
             </label>
           )}
           {!embedded && <PairingToken />}
