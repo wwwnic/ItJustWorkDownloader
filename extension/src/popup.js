@@ -157,7 +157,7 @@ async function play(download, seq) {
   if (out.kind === 'playing') showMessage(`${out.message} You can close this popup.`, 'note ok');
   else if (out.kind === 'link') {
     const link = el('input', { type: 'text', readOnly: true, value: out.url, className: 'play-link' });
-    const copy = el('button', { type: 'button', textContent: 'Copy link' });
+    const copy = el('button', { type: 'button', textContent: 'Copy player link' });
     copy.addEventListener('click', async () => {
       link.select();
       await navigator.clipboard.writeText(out.url).catch(() => document.execCommand('copy'));

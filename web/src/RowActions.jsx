@@ -15,7 +15,7 @@ const LABELS = {
   'open-folder': 'Open folder',
 }
 
-export default function RowActions({ download, onChanged }) {
+export default function RowActions({ download, pageUrl, onChanged }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
   const [alsoFile, setAlsoFile] = useState(false)
@@ -53,13 +53,18 @@ export default function RowActions({ download, onChanged }) {
     }
   }
 
-  async function copyLink() {
-    const link = `${window.location.protocol}//127.0.0.1:${window.location.port}${download.playUrl}`
+  function copyPlayerLink() {
+    const url = new URL(download.playUrl, window.location.origin)
+    url.hostname = '127.0.0.1'
+    return copyLink(url.href, 'Player link copied. Paste it into VLC or another player.')
+  }
+
+  async function copyLink(link, message) {
     try {
       await navigator.clipboard.writeText(link)
-      setNote('Link copied. Paste it in VLC: Media > Open Network Stream.')
+      setNote(message)
     } catch {
-      window.prompt('Copy this link into your player:', link)
+      setNote(<label>Copy manually <input readOnly value={link} onFocus={(event) => event.target.select()} /></label>)
     }
   }
 
@@ -75,8 +80,14 @@ export default function RowActions({ download, onChanged }) {
       {actions.includes('play') && (
         <button type="button" className="play" disabled={busy} onClick={play} title="Watch in VLC while it downloads">▶ Play</button>
       )}
+      {pageUrl && (
+        <button type="button" title={pageUrl} onClick={() => copyLink(pageUrl, 'Page URL copied.')}>Copy page URL</button>
+      )}
       {download.playUrl && (
-        <button type="button" disabled={busy} onClick={copyLink} title="Link for any video player">Copy link</button>
+        <button type="button" disabled={busy} title="Local playback link for VLC or another player"
+          onClick={copyPlayerLink}>
+          Copy player link
+        </button>
       )}
       {actions.filter((a) => a in LABELS).map((action) => (
         <button key={action} type="button" disabled={busy} onClick={() => run(action)}>{LABELS[action]}</button>

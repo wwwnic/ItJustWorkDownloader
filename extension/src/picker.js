@@ -29,12 +29,15 @@ export function listText(video) {
  * List Formats response → { kind: 'formats', listed } | { kind: 'not-supported', message } | { kind: 'error', message }.
  * When the Formats came from the media URL, yt-dlp's title is only the file name ("index" for most HLS
  * playlists), so the page's title is used instead when the tab has one.
- * @param {{pageTitle?: string}} [video] the clicked Detected Video
+ * @param {{pageTitle?: string, pageUrl?: string}} [video] the clicked Detected Video
  */
 export function formatsOutcome(r, video = {}) {
   if (r.status === 200 && r.body?.formats?.length > 0) {
     const pageTitle = video.pageTitle?.trim();
     const listed = r.body.source === 'media' && pageTitle ? { ...r.body, title: pageTitle } : r.body;
+    // Use the clicked tab's page even when the response was cached by media URL.
+    if (listed.source === 'media' && video.pageUrl)
+      return { kind: 'formats', listed: { ...listed, watchPageUrl: video.pageUrl } };
     return { kind: 'formats', listed };
   }
   if (r.status === 200 || r.status === 422)
@@ -58,8 +61,8 @@ const MOMENT_MS = 60_000;
 
 /**
  * The "already downloaded" sentence, from the App's 409: a row still in the list that you have (previous, plus the row).
- * @param {{title?: string, downloadedAt?: string, fileExists?: boolean, inList?: boolean}|null} previous
- * @param {{state?: string}|null} download
+ * @param {{title?: string, possible?: boolean, downloadedAt?: string, fileExists?: boolean, inList?: boolean}|null} previous
+ * @param {{state?: string, durationSeconds?: number, sourceSizeBytes?: number, totalBytes?: number, sizeIsExact?: boolean, formatLabel?: string}|null} download
  * @param {number} now ms
  * @param {string} [locale] date format (default: the browser's)
  */
@@ -70,6 +73,14 @@ export function duplicateText(previous, download, now, locale) {
     : now - at < MOMENT_MS ? ' a moment ago'
     : ` on ${new Date(at).toLocaleDateString(locale, { day: 'numeric', month: 'short', year: 'numeric' })}`;
   const state = download?.state;
+  if (previous.possible) {
+    const seconds = Math.round(download?.durationSeconds);
+    const duration = seconds > 0 ? Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0') : '';
+    const bytes = download?.sourceSizeBytes ?? (state === 'Done' ? download?.totalBytes : null);
+    const size = sizeText(bytes, download?.sourceSizeBytes != null && !download.sizeIsExact);
+    const details = [download?.formatLabel, duration, size, state !== 'Done' && state].filter(Boolean).join(' · ');
+    return `You may already have this video. “${previous.title}”${details ? ' (' + details + ')' : ''} was added${when}.`;
+  }
   if (state && state !== 'Done') return `It's already in your download list (${state}), added${when}.`;
   if (previous.inList === false) { // an App from before only-what-i-have: it also remembered deleted rows
     const file = previous.fileExists ? 'The file is still in your folder.' : 'The file is no longer there.';
@@ -94,7 +105,7 @@ export function playOutcome(r) {
 }
 
 /** Approximate size → "~246 KB"; '' when unknown. */
-export function sizeText(bytes) {
+export function sizeText(bytes, estimated = true) {
   if (bytes == null) return '';
   const units = ['B', 'KB', 'MB', 'GB'];
   let n = bytes;
@@ -104,22 +115,25 @@ export function sizeText(bytes) {
     i++;
   }
   const shown = n < 10 && i > 0 ? n.toFixed(1).replace(/\.0$/, '') : String(Math.round(n));
-  return `~${shown} ${units[i]}`;
+  return `${estimated ? "~" : ""}${shown} ${units[i]}`;
 }
 
 /**
- * Create Download body. Sends only the URL that yielded the Formats
+ * Create Download body. The watch page is metadata. Download from the URL that yielded the Formats
  * (List Formats' sourceUrl), in the field it came from, with the player's headers (player.playerHeaders) when
  * that is the media URL.
- * @param {{title: string, source: 'page'|'media', sourceUrl: string}} listed List Formats 200 body
- * @param {{id: string, label: string}} format chosen Format
+ * @param {{title: string, source: 'page'|'media', sourceUrl: string, watchPageUrl?: string}} listed List Formats 200 body
+ * @param {{id: string, label: string, approxSizeBytes?: number, durationSeconds?: number, sizeIsExact?: boolean}} format chosen Format
  */
 export function createBody(listed, format, force, headers = {}) {
   const urlField = listed.source === 'media' ? 'mediaUrl' : 'pageUrl';
   return {
     [urlField]: listed.sourceUrl,
+    ...(listed.watchPageUrl ? { watchPageUrl: listed.watchPageUrl } : {}),
     formatId: format.id,
     formatLabel: format.label,
+    ...(format.approxSizeBytes > 0 ? { sourceSizeBytes: format.approxSizeBytes, sizeIsExact: format.sizeIsExact === true } : {}),
+    ...(format.durationSeconds > 0 ? { durationSeconds: format.durationSeconds } : {}),
     title: listed.title,
     force,
     ...(listed.source === 'media' ? headers : {}),

@@ -8,6 +8,8 @@ export default function Connections({ download, settings, onChanged }) {
   const [error, setError] = useState(null)
   if (download.state === 'Done') return <span className="muted">—</span>
 
+  if (download.usesContinuousTransfer) return <span title="AllDebrid uses one continuous transfer per file">1 (AllDebrid)</span>
+
   const auto = settings ? (download.kind === 'File' ? settings.fileConnections : settings.streamConnections) : null
   const max = settings?.maxConnections ?? 16
 

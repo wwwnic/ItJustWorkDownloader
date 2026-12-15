@@ -9,7 +9,8 @@ namespace DownloadManager.App.Downloads;
 /// </summary>
 public sealed record CreateDownloadBody(
     string? PageUrl, string? MediaUrl, string? FormatId, string? FormatLabel, string? Title, bool Force = false,
-    string? Referrer = null, string? Origin = null, string? UserAgent = null, string? Cookies = null);
+    string? Referrer = null, string? Origin = null, string? UserAgent = null, string? Cookies = null, string? WatchPageUrl = null,
+    long? SourceSizeBytes = null, bool SizeIsExact = false, double? DurationSeconds = null);
 
 /// <summary>
 /// Create File Download input (Extension, Captured Download). Url is the file's (final) URL; LinkUrl the address
@@ -38,6 +39,7 @@ public static class DownloadEndpoints
     {
         // List Downloads: the whole Download List, newest first.
         app.MapGet("/api/downloads", (DownloadScheduler scheduler) => Results.Ok(scheduler.List()));
+        app.MapPost("/api/downloads/batch", BatchDownloads.AddAsync);
 
         // Create Download → 201 + the new Download.
         app.MapPost("/api/downloads", (CreateDownloadBody body, DownloadScheduler scheduler) =>
@@ -50,7 +52,8 @@ public static class DownloadEndpoints
 
             var created = scheduler.Create(new NewDownload(
                 body.PageUrl, body.MediaUrl, body.FormatId!.Trim(), body.FormatLabel, body.Title, body.Force,
-                RequestHeaders.From(body.Referrer, body.Origin, body.UserAgent, body.Cookies)));
+                RequestHeaders.From(body.Referrer, body.Origin, body.UserAgent, body.Cookies), body.WatchPageUrl,
+                body.SourceSizeBytes, body.SizeIsExact, body.DurationSeconds));
             return Answer(created);
         });
 
@@ -135,7 +138,8 @@ public static class DownloadEndpoints
             ? Results.Conflict(new
             {
                 error = "duplicate",
-                message = previous.Download?.State == DownloadState.Done ? "You already have this" : "This is already in the Download List",
+                message = previous.Possible ? "You may already have this video"
+                    : previous.Download?.State == DownloadState.Done ? "You already have this" : "This is already in the Download List",
                 download = previous.Download,
                 previous,
             })

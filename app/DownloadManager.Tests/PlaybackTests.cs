@@ -149,7 +149,7 @@ public class PlaybackTests
     }
 
     [Fact]
-    public async Task Play_on_a_paused_download_starts_it_ahead_of_the_queue()
+    public async Task Play_respects_the_download_limit()
     {
         await using var server = new FileServer();
         var content = FileServer.RandomBytes(4 * MiB);
@@ -164,6 +164,11 @@ public class PlaybackTests
 
         var response = await client.PostAsync($"/api/downloads/{id}/play", null);
 
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal("Paused", State(await Get(client, id)));
+        Assert.Empty(app.Player.Opened);
+        await client.PutAsJsonAsync("/api/settings", new { maxDownloads = 4 });
+        response = await client.PostAsync($"/api/downloads/{id}/play", null);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal("Downloading", State(await Get(client, id)));
         Assert.Single(app.Player.Opened);

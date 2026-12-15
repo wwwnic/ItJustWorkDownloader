@@ -85,7 +85,7 @@ What the App remembers about a site: whether yt-dlp has a real extractor for its
 _Avoid_: Site cache, support flag
 
 **Already downloaded check**:
-Before adding any Download, the App looks in the Download List for one asked for at the same address that you still have: not finished yet, or Done with its file still on disk. Deleting the row (or the file) forgets it. There is no separate history.
+Before adding any Download, the App looks in the Download List for one asked for at the same address that you still have: not finished yet, or Done with its file still on disk. Deleting the row (or the file) forgets it. There is no separate history. For videos with a different address, the App can also suggest a possible match from the duration, size, page, title and resolution already available. You can always choose **Download anyway**.
 _Avoid_: Download History, log, archive, cache
 
 ### Download states

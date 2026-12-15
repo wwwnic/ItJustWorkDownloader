@@ -11,3 +11,7 @@ settings.local.json
 *.user
 TestResults/
 .claude/
+
+# Local Chrome extension package and its private signing key
+/extension.crx
+/extension.pem

@@ -10,6 +10,18 @@ namespace DownloadManager.Tests;
 /// <summary>List Formats through the HTTP API (Seam A), yt-dlp faked (Seam B).</summary>
 public class FormatsTests
 {
+    [Fact]
+    public void Duration_is_kept_but_estimated_and_merged_sizes_are_not_exact()
+    {
+        var info = YouTubeLikeInfo();
+        info["duration"] = 42.5;
+        var list = DownloadManager.App.Engine.FormatParser.Parse(info.ToJsonString());
+        Assert.All(list.Formats, f => Assert.Equal(42.5, f.DurationSeconds));
+        Assert.False(list.Formats[0].SizeIsExact);
+        Assert.False(list.Formats[1].SizeIsExact);
+        Assert.True(list.Formats[2].SizeIsExact);
+    }
+
     // Trimmed from real yt-dlp 2026.10.21 -J output for a YouTube video (worst → best order, as yt-dlp prints).
     static JsonObject YouTubeLikeInfo(string title = "Me at the zoo") => new()
     {

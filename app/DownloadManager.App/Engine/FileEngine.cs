@@ -12,6 +12,15 @@ namespace DownloadManager.App.Engine;
 /// </summary>
 public sealed class FileEngine : IFileEngine, IDisposable
 {
+    internal static bool IsAllDebrid(string? url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)) return false;
+        var host = uri.IdnHost.TrimEnd('.');
+        return host is "debrid.it" or "alldebrid.com"
+            || host.EndsWith(".debrid.it", StringComparison.OrdinalIgnoreCase)
+            || host.EndsWith(".alldebrid.com", StringComparison.OrdinalIgnoreCase);
+    }
+
     public static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(15);
     const int MaxRedirects = 10;
     /// <summary>Retries of one Segment (network error, 5xx, dropped connection) before the File Download fails.</summary>
@@ -329,6 +338,20 @@ public sealed class FileEngine : IFileEngine, IDisposable
         var size = probe.Size!.Value;
         var segments = LoadControl(ctrl, part, probe);
         var fresh = segments is null;
+        // AllDebrid can stop honoring small ranges after the initial burst. Keep the
+        // checkpoint machinery but stream one body, requesting a range only to resume.
+        var continuous = IsAllDebrid(request.Url) || IsAllDebrid(request.Referrer);
+        if (continuous)
+        {
+            // Older checkpoints may have gaps. Keep only the uninterrupted prefix.
+            long prefix = 0;
+            foreach (var saved in segments ?? [])
+            {
+                if (saved.Start != prefix) break;
+                prefix += saved.Done;
+            }
+            segments = [new Segment { End = size - 1, Done = prefix }];
+        }
         segments ??= Plan(size, SegmentSizeFor(size));
         var segmentSize = segments[0].Length;
         var gate = new Lock();
@@ -372,7 +395,7 @@ public sealed class FileEngine : IFileEngine, IDisposable
         try
         {
             await RunWorkersAsync(queue, () => control.ConnectionsFor(false), n => meter.SetConnections(key, n),
-                (index, stop) => FetchSegmentAsync(request, segments[index], handle, gate, meter, key, queue, stop),
+                (index, stop) => FetchSegmentAsync(request, segments[index], continuous ? probe : null, handle, gate, meter, key, queue, stop),
                 () => TrySaveControl(ctrl, Save), ct);
         }
         finally
@@ -479,11 +502,12 @@ public sealed class FileEngine : IFileEngine, IDisposable
     }
 
     /// <summary>Fetches the rest of one Segment, retrying network errors, 5xx and dropped connections a few times.</summary>
-    async Task FetchSegmentAsync(FileRequest request, Segment segment, SafeFileHandle handle, Lock gate, Meter meter, int key,
+    async Task FetchSegmentAsync(FileRequest request, Segment segment, FileProbe? continuous, SafeFileHandle handle, Lock gate, Meter meter, int key,
         FetchQueue queue, CancellationToken ct)
     {
         var buffer = new byte[BufferSize];
         var failures = 0;
+        var restarted = false;
         while (true)
         {
             long from, to;
@@ -491,11 +515,31 @@ public sealed class FileEngine : IFileEngine, IDisposable
             if (from > to) return;
             try
             {
-                using var response = await SendAsync(request, (from, to), ct);
+                using var response = await SendAsync(request, continuous != null && from == 0 ? null : (from, to), ct);
                 if ((int)response.StatusCode >= 500) throw new TransientException($"The server answered {(int)response.StatusCode} {response.ReasonPhrase}");
                 EnsureSuccess(response);
-                if (response.StatusCode != HttpStatusCode.PartialContent || response.Content.Headers.ContentRange?.From != from)
-                    throw new EngineException("The server did not send the part of the file that was asked for");
+                var headers = response.Content.Headers;
+                if (continuous != null && response.StatusCode == HttpStatusCode.OK)
+                {
+                    // Never append a whole file (or an HTML error page) at a resume offset.
+                    if (headers.ContentLength != continuous.Size || headers.ContentRange != null
+                        || headers.ContentType?.MediaType is "text/html" or "application/xhtml+xml" or "application/json")
+                        throw new TransientException("AllDebrid did not return the expected file");
+                    if (from > 0)
+                    {
+                        if (restarted) throw new EngineException("The server repeatedly refused to resume the file");
+                        restarted = true;
+                        lock (gate) segment.Done = 0;
+                        meter.Add(key, -from);
+                    }
+                }
+                else if (response.StatusCode != HttpStatusCode.PartialContent || headers.ContentRange?.From != from
+                    || (continuous != null && (headers.ContentRange.Length != continuous.Size || headers.ContentRange.To != to)))
+                {
+                    const string message = "The server did not send the part of the file that was asked for";
+                    if (continuous != null) throw new TransientException(message);
+                    throw new EngineException(message);
+                }
                 await using var body = await response.Content.ReadAsStreamAsync(ct);
                 int n;
                 while (true)

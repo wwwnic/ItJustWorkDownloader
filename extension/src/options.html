@@ -4,16 +4,17 @@
   <meta charset="utf-8" />
   <title>Download Manager settings</title>
   <style>
-    body { font: 14px system-ui, sans-serif; max-width: 480px; margin: 32px auto; }
+    :root { color-scheme: light dark; }
+    body { color: light-dark(black, #e6edf6); background: light-dark(white, #10141c); font: 14px system-ui, sans-serif; max-width: 480px; margin: 32px auto; }
     label { display: block; margin: 12px 0 4px; }
     input { width: 100%; padding: 6px; box-sizing: border-box; }
     button { margin-top: 16px; padding: 6px 16px; }
     details { margin-top: 16px; }
     summary { cursor: pointer; }
-    #pairing { margin-top: 16px; padding: 8px; border-radius: 4px; background: #f1f3f4; }
-    #pairing.paired { background: #e6f4ea; color: #137333; }
-    #pairing.bad { background: #fce8e6; color: #a50e0e; }
-    .note { color: #555; font-size: 13px; }
+    #pairing { margin-top: 16px; padding: 8px; border-radius: 4px; background: light-dark(#f1f3f4, #252f40); }
+    #pairing.paired { background: light-dark(#e6f4ea, #163a2e); color: light-dark(#137333, #76dfa1); }
+    #pairing.bad { background: light-dark(#fce8e6, #46232c); color: light-dark(#a50e0e, #ff9999); }
+    .note { color: light-dark(#555, #bdc8da); font-size: 13px; }
     label.switch { display: flex; gap: 8px; align-items: center; margin-top: 20px; }
     label.switch input { width: auto; }
   </style>

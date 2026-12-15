@@ -64,12 +64,12 @@ public static class SearchText
     }
 
     /// <summary>
-    /// The Download's site: the host of its page URL, else its media URL, else its referrer; lower case, without a
+    /// The Download's site: the host of its watch page, else its page URL, else its media URL, else its referrer; lower case, without a
     /// leading "www.". Null when none of them is an http(s) address.
     /// </summary>
     public static string? SiteOf(Download d)
     {
-        foreach (var url in new[] { d.PageUrl, d.MediaUrl, d.Referrer })
+        foreach (var url in new[] { d.WatchPageUrl, d.PageUrl, d.MediaUrl, d.Referrer })
             if (Uri.TryCreate(url?.Trim(), UriKind.Absolute, out var u) && u.Scheme is "http" or "https" && u.Host.Length > 0)
                 return Host(u.Host);
         return null;

@@ -16,10 +16,16 @@ public sealed class Download
     public long Id { get; set; }
     public DownloadKind Kind { get; set; } = DownloadKind.Video;
     public string? PageUrl { get; set; }
+    // Top-level tab for an embedded video. Never used as a download or playback address.
+    public string? WatchPageUrl { get; set; }
     public string? MediaUrl { get; set; }
     public string Title { get; set; } = "";
     public string FormatId { get; set; } = "";
     public string FormatLabel { get; set; } = "";
+    // Keep the selected format's size separate from progress and the final muxed file.
+    public long? SourceSizeBytes { get; set; }
+    public bool SizeIsExact { get; set; }
+    public double? DurationSeconds { get; set; }
     public DownloadState State { get; set; }
     /// <summary>0-100, null while the total size is unknown.</summary>
     public double? ProgressPercent { get; set; }
@@ -35,6 +41,8 @@ public sealed class Download
 
     /// <summary>Connections chosen for this Download (1..16), or null to use the settings (files / streams).</summary>
     public int? ConnectionsOverride { get; set; }
+    public bool UsesContinuousTransfer => Kind == DownloadKind.File
+        && (Engine.FileEngine.IsAllDebrid(MediaUrl) || Engine.FileEngine.IsAllDebrid(Referrer));
     /// <summary>Connections fetching it right now (Downloading, when the App fetches it itself), else null.</summary>
     public int? Connections { get; set; }
     /// <summary>A player can read it now (Play / Copy link): it is a video or audio Download that is Done, or Downloading with its Tracks known.</summary>

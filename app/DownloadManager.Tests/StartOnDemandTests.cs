@@ -444,9 +444,11 @@ public class StartOnDemandTests
             await client.SendAsync(Health(Origin));
         }
         File.Delete(Path.Combine(hostsDir, NativeHost.Name + ".json"));
-        using var again = Registered(out hostsDir, root, writeSettings: false);
-        _ = again.Services;
-        Assert.Equal([$"{Origin}/"], Origins(ManifestIn(hostsDir)));
+        using (var again = Registered(out hostsDir, root, writeSettings: false))
+        {
+            _ = again.Services;
+            Assert.Equal([$"{Origin}/"], Origins(ManifestIn(hostsDir)));
+        }
         Directory.Delete(root, true);
     }
 

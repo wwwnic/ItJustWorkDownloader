@@ -17,7 +17,8 @@ export default function Settings({ onLoaded }) {
 
   if (!draft) return null
   const range = Array.from({ length: draft.maxConnections - draft.minConnections + 1 }, (_, i) => draft.minConnections + i)
-  const changed = saved && (draft.fileConnections !== saved.fileConnections
+  const changed = saved && (draft.maxDownloads !== saved.maxDownloads
+    || draft.fileConnections !== saved.fileConnections
     || draft.streamConnections !== saved.streamConnections || draft.vlcPath !== saved.vlcPath
     || draft.startAtLogin !== saved.startAtLogin)
 
@@ -29,6 +30,7 @@ export default function Settings({ onLoaded }) {
       const s = await api('/settings', {
         method: 'PUT',
         body: {
+          maxDownloads: draft.maxDownloads,
           fileConnections: draft.fileConnections,
           streamConnections: draft.streamConnections,
           vlcPath: draft.vlcPath,
@@ -53,11 +55,18 @@ export default function Settings({ onLoaded }) {
       {open && (
         <form onSubmit={save}>
           <label>
+            Max simultaneous downloads
+            <select value={draft.maxDownloads} onChange={(e) => setDraft({ ...draft, maxDownloads: Number(e.target.value) })}>
+              {Array.from({ length: draft.downloadLimit }, (_, i) => <option key={i + 1} value={i + 1}>{i + 1}</option>)}
+            </select>
+            <small>Extra downloads wait in order. Lowering the limit lets active downloads finish.</small>
+          </label>
+          <label>
             Connections per file
             <select value={draft.fileConnections} onChange={(e) => setDraft({ ...draft, fileConnections: Number(e.target.value) })}>
               {range.map((n) => <option key={n} value={n}>{n}</option>)}
             </select>
-            <small>Files and videos that are one file. Pieces are fetched in order, so you can watch while it downloads.</small>
+            <small>AllDebrid files use one continuous connection. Other files use this setting.</small>
           </label>
           <label>
             Connections per stream

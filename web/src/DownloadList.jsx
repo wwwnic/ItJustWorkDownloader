@@ -6,9 +6,31 @@ import {
 } from './listQuery.js'
 import { NONE, clear, isSelected, keepShown, selectAll, selectRange, selectedCount, toggle } from './selection.js'
 import Settings from './Settings.jsx'
+import AddUrls from './AddUrls.jsx'
 import SearchBar from './SearchBar.jsx'
 import SelectionBar from './SelectionBar.jsx'
 import DownloadRow from './DownloadRow.jsx'
+
+function ThemePicker() {
+  function changeTheme(event) {
+    const theme = event.target.value
+    document.documentElement.style.colorScheme = theme
+    try {
+      localStorage.setItem('dm-theme', theme)
+    } catch { /* Keep the choice for this page when storage is disabled. */ }
+  }
+
+  return (
+    <label className="theme">
+      Theme{' '}
+      <select defaultValue={document.documentElement.style.colorScheme} onChange={changeTheme}>
+        <option value="">System</option>
+        <option value="light">Light</option>
+        <option value="dark">Dark</option>
+      </select>
+    </label>
+  )
+}
 
 const POLL_MS = 1000
 const PAGE = 50
@@ -52,6 +74,14 @@ function visibleRow(tbody) {
  * it shows (one request, the rows already loaded).
  */
 export default function DownloadList() {
+  const [wrapNames, setWrapNames] = useState(() => {
+    try { return localStorage.getItem('dm-wrap-names') === 'true' } catch { return false }
+  })
+  function changeWrapNames(enabled) {
+    setWrapNames(enabled)
+    try { localStorage.setItem('dm-wrap-names', String(enabled)) } catch { /* Storage may be disabled. */ }
+  }
+
   const [filter, setFilter] = useState(savedFilter)
   const [view, setView] = useState(null) // null until the first answer
   const [error, setError] = useState(null)
@@ -241,6 +271,8 @@ export default function DownloadList() {
     <main className={count > 0 ? 'has-selection' : undefined}>
       <header className="top">
         <h1>Download List</h1>
+        <AddUrls onChanged={onChanged} />
+        <ThemePicker />
         {embedded && <button type="button" className="link open-tab" onClick={openInTab} title="The full page in a tab">Open in a tab ↗</button>}
       </header>
       <Settings onLoaded={setSettings} />
@@ -252,6 +284,12 @@ export default function DownloadList() {
           {count > 0 && !allSelected && count < total && (
             <> · <button type="button" className="link" onClick={() => setSelection(selectAll())}>Select all {total} results</button></>
           )}
+          {rows.length > 0 && (
+            <label className="wrap-toggle">
+              <input type="checkbox" checked={wrapNames} onChange={(e) => changeWrapNames(e.target.checked)} />
+              Wrap filenames
+            </label>
+          )}
         </p>
       )}
       <SelectionBar selection={selection} total={total} rows={rows} filter={filter}
@@ -259,7 +297,7 @@ export default function DownloadList() {
       {error && <p className="error">{error}</p>}
       {view === null && !error && <p>Loading…</p>}
       {view && rows.length === 0 && !filtered && (
-        <p className="empty">No Downloads yet. Send a video from the Extension, or download a file in Chrome.</p>
+        <p className="empty">No downloads yet. Use Add URLs, send a video from the extension, or download a file in Chrome.</p>
       )}
       {view && rows.length === 0 && filtered && (
         <p className="empty">
@@ -268,7 +306,7 @@ export default function DownloadList() {
         </p>
       )}
       {rows.length > 0 && (
-        <table>
+        <table className={wrapNames ? 'wrap-names' : undefined}>
           <colgroup>
             <col className="c-pick" /><col /><col className="c-format" /><col className="c-state" /><col className="c-progress" />
             <col className="c-speed" /><col className="c-connections" /><col className="c-size" /><col className="c-actions" />

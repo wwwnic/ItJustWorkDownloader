@@ -106,6 +106,51 @@ public class SegmentTests
         Assert.Equal("1 connection", (string)done["formatLabel"]!);
     }
 
+    [Theory]
+    [InlineData("https://cdn.debrid.it/file.mkv?key=123", true)]
+    [InlineData("https://debrid.it/file.mkv", true)]
+    [InlineData("https://notdebrid.it/file.mkv", false)]
+    [InlineData("https://debrid.it.example.org/file.mkv", false)]
+    public void AllDebrid_matches_only_provider_hosts(string url, bool expected)
+    {
+        Assert.Equal(expected, DownloadManager.App.Engine.FileEngine.IsAllDebrid(url));
+    }
+
+    [Fact]
+    public async Task AllDebrid_uses_one_continuous_transfer_even_if_only_the_probe_supports_ranges()
+    {
+        await using var server = new FileServer();
+        var content = FileServer.RandomBytes(22 * MiB + 17);
+        var url = server.Serve("/batch.mkv", new ServedFile { Content = content, RangeOnlyForProbe = true });
+        using var app = new AppFactory();
+        using var client = app.CreateAuthedClient();
+        var id = Id(await CreateFile(client, url, referrer: "https://alldebrid.com/service/"));
+        var done = await WaitSettled(client, id);
+        Assert.Equal("Done", State(done));
+        Assert.Equal(content, await File.ReadAllBytesAsync((string)done["filePath"]!));
+        Assert.True((bool)done["usesContinuousTransfer"]!);
+        Assert.Null(Assert.Single(server.Requests("/batch.mkv"), r => r.Range != "bytes=0-0").Range);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AllDebrid_recovers_from_a_cut_after_18_MiB(bool ignoresResume)
+    {
+        await using var server = new FileServer();
+        var content = FileServer.RandomBytes(21 * MiB + 101);
+        var url = server.Serve("/resume.mkv", new ServedFile {
+            Content = content, CutBodyRequests = (1, 18 * MiB), RangeOnlyForProbe = ignoresResume
+        });
+        using var app = new AppFactory();
+        using var client = app.CreateAuthedClient();
+        var id = Id(await CreateFile(client, url, referrer: "https://www.alldebrid.com/"));
+        var done = await WaitSettled(client, id);
+        Assert.Equal("Done", State(done));
+        Assert.Equal(content, await File.ReadAllBytesAsync((string)done["filePath"]!));
+        Assert.Contains(server.Requests("/resume.mkv"), r => r.Range == $"bytes={18 * MiB}-{content.Length - 1}");
+    }
+
     [Fact]
     public async Task Server_not_sending_the_asked_range_fails_with_a_clear_message()
     {

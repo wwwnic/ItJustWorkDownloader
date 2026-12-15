@@ -88,7 +88,7 @@ public sealed class QuickFormats(FileEngine files)
         var ext = ExtensionOf(kind, request.Url, probe);
         return
         [
-            new Format(SingleFormatId, ext is null ? "Original" : $"Original ({ext})", probe.Size),
+            new Format(SingleFormatId, ext is null ? "Original" : $"Original ({ext})", probe.Size, SizeIsExact: probe.Size > 0),
             new Format(YtDlpEngine.ExtractedAudioFormatId, "Audio only", null),
         ];
     }
@@ -108,8 +108,10 @@ public sealed class QuickFormats(FileEngine files)
         var master = HlsMaster.Parse(text, landed);
         if (master is null)
         {
-            HlsPlaylist.Parse(text, landed); // live, or a key the App doesn't read: throws → yt-dlp
-            return [new Format(SingleFormatId, "Original (mp4)", null), new Format(YtDlpEngine.ExtractedAudioFormatId, "Audio only", null)];
+            var playlist = HlsPlaylist.Parse(text, landed); // live, or a key the App doesn't read: throws → yt-dlp
+            var seconds = Duration(playlist);
+            return [new Format(SingleFormatId, "Original (mp4)", null, DurationSeconds: seconds),
+                new Format(YtDlpEngine.ExtractedAudioFormatId, "Audio only", null, DurationSeconds: seconds)];
         }
 
         // The best variant's playlist: is it a finished video (live → yt-dlp), and how long (sizes)?
@@ -118,18 +120,24 @@ public sealed class QuickFormats(FileEngine files)
         var cookies = SameHost(request.Url, best.Url) ? request.Cookies : null;
         var (mediaBytes, mediaUrl) = await files.GetWithUrlAsync(request with { Url = best.Url, Cookies = cookies }, null, MaxPlaylistBytes, null, ct);
         var media = HlsPlaylist.Parse(Encoding.UTF8.GetString(mediaBytes), mediaUrl);
-        var duration = media.Pieces.Sum(p => p.Duration);
+        var duration = Duration(media);
 
         var formats = master.Variants
             .GroupBy(v => v.Height)
             .Select(g => g.MaxBy(v => v.Bandwidth)!)
             .OrderByDescending(v => v.Height)
             .Select(v => new Format(HeightId(v.Height), $"{v.Height}p (mp4)",
-                duration > 0 && v.Bandwidth > 0 ? (long)(v.Bandwidth * duration / 8) : null))
+                duration > 0 && v.Bandwidth > 0 ? (long)(v.Bandwidth * duration.Value / 8) : null, DurationSeconds: duration))
             .ToList();
-        if (master.HasAudioRendition) formats.Add(new Format(BestAudioId, "Audio only", null));
-        else if (!master.Silent) formats.Add(new Format(YtDlpEngine.ExtractedAudioFormatId, "Audio only", null));
+        if (master.HasAudioRendition) formats.Add(new Format(BestAudioId, "Audio only", null, DurationSeconds: duration));
+        else if (!master.Silent) formats.Add(new Format(YtDlpEngine.ExtractedAudioFormatId, "Audio only", null, DurationSeconds: duration));
         return formats;
+    }
+
+    static double? Duration(HlsMedia playlist)
+    {
+        var seconds = playlist.Pieces.Sum(p => p.Duration);
+        return seconds > 0 && double.IsFinite(seconds) ? seconds : null;
     }
 
     static bool SameHost(string a, string b) =>

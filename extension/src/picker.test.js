@@ -36,6 +36,8 @@ test('Create Download sends only the URL that yielded the Formats: page', () => 
     pageUrl: 'https://site/watch',
     formatId: '395+251',
     formatLabel: '240p (mp4)',
+    sourceSizeBytes: 475960,
+    sizeIsExact: false,
     title: 'Me at the zoo',
     force: false,
   });
@@ -134,9 +136,23 @@ test('Create Download sends only the URL that yielded the Formats: media fallbac
     mediaUrl: 'https://cdn/v.m3u8',
     formatId: '251',
     formatLabel: 'Audio only (webm)',
+    sourceSizeBytes: 252182,
+    sizeIsExact: false,
     title: 'Me at the zoo',
     force: true,
   });
+});
+
+test('embedded media keeps the catalog page separate from the player and stream', () => {
+  const pageUrl = 'https://catalog.example/series?ep=2#watch';
+  const mediaUrl = 'https://cdn.example/video.m3u8';
+  const referrer = 'https://player.example/embed/2';
+  const result = formatsOutcome({ status: 200, body: listed('media', mediaUrl) }, { pageUrl });
+  const body = createBody(result.listed, result.listed.formats[0], false, { referrer });
+  assert.equal(body.watchPageUrl, pageUrl);
+  assert.equal(body.mediaUrl, mediaUrl);
+  assert.equal(body.referrer, referrer);
+  assert.equal(body.pageUrl, undefined);
 });
 
 test('Formats from the media URL take the page title, not the playlist file name', () => {
@@ -163,6 +179,24 @@ test('Create Download carries the player headers when it works from the media UR
   const page = createBody(listed('page', 'https://site/watch'), listed().formats[0], false, headers);
   assert.equal(page.referrer, undefined);
   assert.equal(page.cookies, undefined);
+});
+
+test('only the selected format supplies the duplicate hints, including when forced', () => {
+  const listing = listed('page', 'https://example.com/story');
+  const chosen = { ...listing.formats[0], approxSizeBytes: 123456, durationSeconds: 97.5 };
+  const body = createBody(listing, chosen, false);
+  assert.equal(body.sourceSizeBytes, 123456);
+  assert.equal(body.sizeIsExact, false);
+  assert.equal(body.durationSeconds, 97.5);
+  assert.equal(createBody(listing, { ...chosen, sizeIsExact: true }, true).sizeIsExact, true);
+});
+
+test('a probable duplicate is worded as a reminder and identifies the previous video', () => {
+  const previous = { possible: true, title: 'A walk', downloadedAt: '2026-10-03T12:00:00Z' };
+  const row = { state: 'Done', formatLabel: '720p', durationSeconds: 91, sourceSizeBytes: 1048576 };
+  const text = duplicateText(previous, row, NOW, 'en-GB');
+  assert.match(text, /may already have.*A walk.*720p.*1:31.*~1 MB/);
+  assert.doesNotMatch(duplicateText(previous, { ...row, sizeIsExact: true }, NOW), /~/);
 });
 
 test('Play 200: VLC is starting', () => {

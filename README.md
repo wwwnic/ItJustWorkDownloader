@@ -34,6 +34,26 @@ winget install Gyan.FFmpeg
 
 Files go to `Downloads\DownloadManager` in your user folder.
 
+### Add several links at once
+
+Open the download list, choose **Add URLs**, paste one HTTP or HTTPS link per line, and click **Add to queue**.
+The App checks links in order. **Settings → Max simultaneous downloads** controls how many files and videos
+can download at once (1–16, default 3), including downloads started by **Play**. Raising the limit starts
+waiting downloads immediately. Lowering it lets active downloads finish before filling free slots.
+
+For generated AllDebrid links, paste one per line and choose **Direct file**. Auto also recognizes AllDebrid
+MKV links. Each AllDebrid file uses one continuous connection to avoid repeated range requests. On retry
+the App keeps the contiguous beginning of a matching partial file. If the server ignores a resume request
+and returns the full file, the transfer starts over from byte zero.
+
+**Auto** recognizes common file links and chooses the best available video format for supported pages.
+Choose **Direct file** for file links without an extension, or **Video** to treat every link as a video.
+For sites that need your browser session or a running embedded player, use the Extension on that page.
+You can close the box while links are being checked. Reopen it to review skipped lines, fix them, or choose
+**Download anyway** for a duplicate.
+
+### Starting the App
+
 The Extension pairs with the App by itself. Once the App has run once, it starts with Windows (you can
 turn that off in the App's Settings), and Chrome starts it when needed if it isn't running. Next time you only need **Start Download Manager.cmd**, or nothing at all. After a `git pull`, run the Build
 script again and reload the Extension on `chrome://extensions`.

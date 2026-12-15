@@ -158,6 +158,11 @@ public sealed class AppFactory : WebApplicationFactory<Program>
     protected override void Dispose(bool disposing)
     {
         base.Dispose(disposing);
+        // The test host can stop just before Program exits its using block.
+        // Let it release app.lock before a restart or temporary folder cleanup.
+        var lockPath = InstanceLock.PathFor(SettingsPath);
+        if (disposing && OperatingSystem.IsWindows())
+            SpinWait.SpinUntil(() => !InstanceLock.IsHeld(lockPath), TimeSpan.FromSeconds(1));
         if (ownsRootDir)
             try { Directory.Delete(RootDir, recursive: true); } catch { /* best effort */ }
     }

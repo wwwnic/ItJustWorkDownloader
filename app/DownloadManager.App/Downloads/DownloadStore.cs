@@ -13,6 +13,8 @@ public sealed class DownloadStore
 {
     public const string FileName = "downloads.db";
 
+    // Older videos have no format metadata. Their final size is already in SQLite.
+    const string VideoBytes = "COALESCE(source_bytes, CASE WHEN state = 'Done' THEN total_bytes END)";
     readonly string connectionString;
     readonly Lock gate = new();
 
@@ -57,13 +59,18 @@ public sealed class DownloadStore
                      ("site", "TEXT NULL"), ("search_text", "TEXT NULL"),
                      // "Already downloaded" check (only-what-i-have): filled below for rows from before.
                      ("duplicate_key", "TEXT NULL"),
+                     ("watch_page_url", "TEXT NULL"),
+                     ("source_bytes", "INTEGER NULL"), ("size_exact", "INTEGER NOT NULL DEFAULT 0"),
+                     ("duration_seconds", "REAL NULL"),
                  })
             if (!HasColumn(column)) Execute($"ALTER TABLE downloads ADD COLUMN {column} {type}");
-        Execute("""
+        Execute($"""
             CREATE INDEX IF NOT EXISTS downloads_created ON downloads (created_at DESC, id DESC);
             CREATE INDEX IF NOT EXISTS downloads_state ON downloads (state, waiting_order);
             CREATE INDEX IF NOT EXISTS downloads_site ON downloads (site);
             CREATE INDEX IF NOT EXISTS downloads_stem ON downloads (output_stem COLLATE NOCASE);
+            CREATE INDEX IF NOT EXISTS downloads_duration ON downloads (duration_seconds) WHERE duration_seconds IS NOT NULL;
+            CREATE INDEX IF NOT EXISTS downloads_video_bytes ON downloads ({VideoBytes}) WHERE kind = 'Video';
             CREATE INDEX IF NOT EXISTS downloads_duplicate ON downloads (duplicate_key);
             """);
         FillSearchText();
@@ -83,13 +90,30 @@ public sealed class DownloadStore
     public IReadOnlyList<Download> WithDuplicateKey(string key) =>
         Query("WHERE duplicate_key = $key ORDER BY created_at DESC, id DESC", ("$key", key));
 
+    // Bound the work even for large collections of same-length clips. A match must
+    // have either compatible durations or matching sizes when duration is missing.
+    internal IEnumerable<Download> VideoCandidates(Download video)
+    {
+        if (video.DurationSeconds is double seconds)
+            foreach (var row in Query("WHERE duration_seconds BETWEEN $low AND $high AND kind = 'Video' ORDER BY id DESC LIMIT 64",
+                         ("$low", seconds - VideoMatch.Seconds), ("$high", seconds + VideoMatch.Seconds)))
+                yield return row;
+        if (video.SourceSizeBytes is long bytes)
+        {
+            var missing = video.DurationSeconds is null ? "" : "AND duration_seconds IS NULL";
+            foreach (var row in Query($"WHERE {VideoBytes} BETWEEN $low AND $high AND kind = 'Video' {missing} ORDER BY id DESC LIMIT 64",
+                         ("$low", bytes * (1 - VideoMatch.Tolerance)), ("$high", bytes * (1 + VideoMatch.Tolerance))))
+                yield return row;
+        }
+    }
+
     bool HasColumn(string name) =>
         Query<long>($"SELECT COUNT(*) FROM pragma_table_info('downloads') WHERE name = '{name}'") > 0;
 
     const string Columns =
         "page_url, media_url, title, format_id, format_label, state, progress_percent, downloaded_bytes, " +
         "total_bytes, speed, file_path, error_message, created_at, output_stem, waiting_order, kind, referrer, cookies, user_agent, origin, connections, " +
-        "site, search_text";
+        "site, search_text, watch_page_url, source_bytes, size_exact, duration_seconds";
 
     /// <summary>A Waiting order after every existing one (for a Download becoming Waiting).</summary>
     public long NextWaitingOrder() => Query<long>("SELECT COALESCE(MAX(waiting_order), 0) + 1 FROM downloads");
@@ -424,6 +448,10 @@ public sealed class DownloadStore
     {
         void P(string name, object? value) => cmd.Parameters.AddWithValue("$" + name, value ?? DBNull.Value);
         P("page_url", d.PageUrl);
+        P("watch_page_url", d.WatchPageUrl);
+        P("source_bytes", d.SourceSizeBytes);
+        P("size_exact", d.SizeIsExact);
+        P("duration_seconds", d.DurationSeconds);
         P("media_url", d.MediaUrl);
         P("title", d.Title);
         P("format_id", d.FormatId);
@@ -484,6 +512,10 @@ public sealed class DownloadStore
                     UserAgent = r.IsDBNull(19) ? null : r.GetString(19),
                     Origin = r.IsDBNull(20) ? null : r.GetString(20),
                     ConnectionsOverride = r.IsDBNull(21) ? null : r.GetInt32(21),
+                    WatchPageUrl = r.IsDBNull(24) ? null : r.GetString(24),
+                    SourceSizeBytes = r.IsDBNull(25) ? null : r.GetInt64(25),
+                    SizeIsExact = r.GetBoolean(26),
+                    DurationSeconds = r.IsDBNull(27) ? null : r.GetDouble(27),
                 });
             }
             return list;

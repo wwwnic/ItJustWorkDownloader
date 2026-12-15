@@ -3,7 +3,7 @@ using DownloadManager.App.Startup;
 namespace DownloadManager.App.Settings;
 
 /// <summary>The settings the web page can change. Null fields are left as they are.</summary>
-public sealed record SettingsBody(int? FileConnections, int? StreamConnections, string? VlcPath, bool? StartAtLogin = null);
+public sealed record SettingsBody(int? FileConnections, int? StreamConnections, string? VlcPath, bool? StartAtLogin = null, int? MaxDownloads = null);
 
 /// <summary>GET / PUT /api/settings: connections, the VLC location and start at login (the rest stays in the settings file).</summary>
 public static class SettingsEndpoints
@@ -15,8 +15,10 @@ public static class SettingsEndpoints
         // PUT → 200 + the settings, saved to the settings file; a number out of 1..16 → 400 and nothing changes.
         // Running Downloads use new connection numbers at once (unless they have their own).
         // Start at login is written or removed first; if that fails → 500 and nothing changes.
-        app.MapPut("/api/settings", (SettingsBody body, SettingsStore store, LoginStart login, ILogger<LoginStart> log) =>
+        app.MapPut("/api/settings", (SettingsBody body, SettingsStore store, LoginStart login, ILogger<LoginStart> log, Downloads.DownloadScheduler scheduler) =>
         {
+            if (body.MaxDownloads is < 1 or > AppSettings.DownloadLimit)
+                return Results.BadRequest(new { error = "bad_request", message = $"Maximum downloads must be 1 to {AppSettings.DownloadLimit}." });
             foreach (var n in new[] { body.FileConnections, body.StreamConnections })
                 if (n is { } v && (v < AppSettings.MinConnections || v > AppSettings.MaxConnections))
                     return Results.BadRequest(new
@@ -42,12 +44,16 @@ public static class SettingsEndpoints
             if (body.FileConnections is { } f) s.FileConnections = f;
             if (body.StreamConnections is { } st) s.StreamConnections = st;
             if (body.VlcPath is not null) s.VlcPath = body.VlcPath.Trim();
+            var previousLimit = s.MaxDownloads;
+            if (body.MaxDownloads is { } limit) s.MaxDownloads = limit;
             try { store.Save(); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
+                s.MaxDownloads = previousLimit;
                 return Results.Json(new { error = "save_failed", message = $"Could not save the settings: {e.Message}" },
                     statusCode: StatusCodes.Status500InternalServerError);
             }
+            if (s.MaxDownloads > previousLimit) scheduler.StartWaiting();
             return Results.Ok(View(s, login));
         });
         return app;
@@ -55,6 +61,8 @@ public static class SettingsEndpoints
 
     static object View(AppSettings s, LoginStart login) => new
     {
+        maxDownloads = s.MaxDownloads,
+        downloadLimit = AppSettings.DownloadLimit,
         fileConnections = s.FileConnections,
         streamConnections = s.StreamConnections,
         vlcPath = s.VlcPath,

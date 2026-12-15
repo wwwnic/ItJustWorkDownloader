@@ -8,17 +8,23 @@ import Connections from './Connections.jsx'
 import BufferBar from './BufferBar.jsx'
 
 function DownloadRow({ download: d, settings, selected, onSelect, onChanged }) {
+  const name = d.title || d.pageUrl || d.mediaUrl
+  const format = d.formatLabel || d.formatId
+  const count = d.kind === 'File' && /^(\d+) connections?$/.exec(format)
+  const pageUrl = d.kind === 'File' ? null : d.watchPageUrl || d.pageUrl
   return (
     <tr className={selected ? 'selected' : undefined} data-id={d.id}>
       <td className="pick">
         <input type="checkbox" checked={selected} aria-label={`Select ${d.title}`}
           onChange={() => {}} onClick={(e) => onSelect(d.id, e.shiftKey)} />
       </td>
-      <td className="title" title={d.kind === 'File' ? d.mediaUrl ?? d.pageUrl : d.pageUrl ?? d.mediaUrl}>
-        <span className="kind" title={d.kind === 'File' ? 'File' : 'Video'}>{d.kind === 'File' ? '📄' : '🎬'}</span>
-        {d.title || d.pageUrl || d.mediaUrl}
+      <td className="title" title={name}>
+        <span className="kind" title={pageUrl || d.mediaUrl || d.pageUrl} aria-label={d.kind === 'File' ? 'File' : 'Video'}>{d.kind === 'File' ? '📄' : '🎬'}</span>
+        {name}
       </td>
-      <td data-label="Format">{d.formatLabel || d.formatId}</td>
+      <td data-label="Format">
+        {count ? <span className="connection-count" title={format} aria-label={format}>{count[1]} conn.</span> : format}
+      </td>
       <td className="state-cell">
         <span className={`state state-${d.state.toLowerCase()}`}>{d.state}</span>
         {d.state === 'Failed' && d.errorMessage && <div className="reason">{d.errorMessage}</div>}
@@ -30,7 +36,7 @@ function DownloadRow({ download: d, settings, selected, onSelect, onChanged }) {
       <td data-label="Speed">{speed(d.speedBytesPerSecond)}</td>
       <td data-label="Connections"><Connections download={d} settings={settings} onChanged={onChanged} /></td>
       <td data-label="Size">{size(d)}</td>
-      <td className="actions"><RowActions download={d} onChanged={onChanged} /></td>
+      <td className="actions"><RowActions download={d} pageUrl={pageUrl} onChanged={onChanged} /></td>
     </tr>
   )
 }

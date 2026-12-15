@@ -49,6 +49,32 @@ public class MaxDownloadingTests
     }
 
     [Fact]
+    public async Task Changing_limit_fills_slots_and_lowering_it_keeps_active_transfers()
+    {
+        using var app = new AppFactory();
+        using var client = app.CreateAuthedClient();
+        async Task Limit(int maxDownloads) =>
+            (await client.PutAsJsonAsync("/api/settings", new { maxDownloads })).EnsureSuccessStatusCode();
+        await Limit(1);
+        var first = await Create(client, Hang);
+        var second = await Create(client, Hang);
+        Assert.Equal("Waiting", second.State);
+        await Limit(2);
+        await WaitForState(client, second.Id, "Downloading");
+        await Limit(1);
+        var third = await Create(client, Hang);
+        Assert.Equal("Waiting", third.State);
+        Assert.Equal("Downloading", await State(client, first.Id));
+        Assert.Equal("Downloading", await State(client, second.Id));
+        await client.PostAsync($"/api/downloads/{first.Id}/pause", null);
+        Assert.Equal("Waiting", await State(client, third.Id));
+        await client.PostAsync($"/api/downloads/{second.Id}/pause", null);
+        await WaitForState(client, third.Id, "Downloading");
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PutAsJsonAsync("/api/settings", new { maxDownloads = 0 })).StatusCode);
+        Assert.Equal(1, (int)(await client.GetFromJsonAsync<JsonObject>("/api/settings"))!["maxDownloads"]!);
+    }
+
+    [Fact]
     public void Max_is_three()
     {
         Assert.Equal(3, Max);

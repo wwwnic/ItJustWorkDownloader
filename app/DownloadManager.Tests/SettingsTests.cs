@@ -43,6 +43,7 @@ public class SettingsTests
         using var doc = JsonDocument.Parse(File.ReadAllText(app.SettingsPath));
         var root = doc.RootElement;
         Assert.Equal(app.DownloadFolder, root.GetProperty("DownloadFolder").GetString());
+        Assert.Equal(3, root.GetProperty("MaxDownloads").GetInt32());
         Assert.Equal(5179, root.GetProperty("Port").GetInt32());
         Assert.False(string.IsNullOrWhiteSpace(root.GetProperty("Token").GetString()));
         Assert.Equal(YtDlpFake.ExecutablePath, root.GetProperty("YtDlpPath").GetString());

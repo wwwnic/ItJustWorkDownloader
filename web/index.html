@@ -2,6 +2,14 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      // Apply the saved choice before the first paint, even while the panel waits for pairing.
+      try {
+        const theme = localStorage.getItem('dm-theme')
+        if (theme === 'light' || theme === 'dark') document.documentElement.style.colorScheme = theme
+      } catch { /* Storage may be disabled in an embedded page. */ }
+    </script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <!-- The App replaces the placeholder with the pairing token when serving this page. -->
     <meta name="dm-token" content="__DM_TOKEN__" />

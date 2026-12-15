@@ -6,6 +6,9 @@ namespace DownloadManager.App.Settings;
 /// <summary>User settings, stored as JSON in the settings file.</summary>
 public sealed class AppSettings
 {
+    public const int DefaultMaxDownloads = 3;
+    public const int DownloadLimit = 16;
+    public int MaxDownloads { get; set; } = DefaultMaxDownloads;
     public const int DefaultPort = 5179;
 
     /// <summary>Where Downloads are saved.</summary>
@@ -76,6 +79,7 @@ public sealed class SettingsStore
                 Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "DownloadManager");
         if (string.IsNullOrWhiteSpace(settings.YtDlpPath)) settings.YtDlpPath = "yt-dlp";
         if (string.IsNullOrWhiteSpace(settings.FfmpegPath)) settings.FfmpegPath = "ffmpeg";
+        if (settings.MaxDownloads is < 1 or > AppSettings.DownloadLimit) settings.MaxDownloads = AppSettings.DefaultMaxDownloads;
         settings.FileConnections = settings.FileConnections == 0 ? AppSettings.DefaultFileConnections : AppSettings.ClampConnections(settings.FileConnections);
         settings.StreamConnections = settings.StreamConnections == 0 ? AppSettings.DefaultStreamConnections : AppSettings.ClampConnections(settings.StreamConnections);
         settings.VlcPath = settings.VlcPath?.Trim() ?? "";

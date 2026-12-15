@@ -9,7 +9,7 @@ namespace DownloadManager.Tests;
 /// <summary>Quick Formats (ticket fast-formats 01): List Formats of plain files and HLS playlists without yt-dlp.</summary>
 public class QuickFormatsTests
 {
-    sealed record FormatDto(string Id, string Label, long? ApproxSizeBytes);
+    sealed record FormatDto(string Id, string Label, long? ApproxSizeBytes, bool SizeIsExact, double? DurationSeconds);
     sealed record ListDto(string Title, List<FormatDto> Formats, string SourceUrl, string Source, string Reader);
 
     static ServedFile Text(string body, string type = "application/vnd.apple.mpegurl") =>
@@ -59,6 +59,8 @@ public class QuickFormatsTests
         Assert.Equal("master", list.Title);
         Assert.Equal(["720p (mp4)", "360p (mp4)", "Audio only"], list.Formats.Select(f => f.Label));
         Assert.Equal(["bv*[height=720]+ba/b[height=720]", "bv*[height=360]+ba/b[height=360]", "ba"], list.Formats.Select(f => f.Id));
+        Assert.Equal(60, list.Formats[0].DurationSeconds);
+        Assert.False(list.Formats[0].SizeIsExact);
         Assert.Equal(2_000_000L * 60 / 8, list.Formats[0].ApproxSizeBytes); // average bandwidth × duration
         Assert.Equal(800_000L * 60 / 8, list.Formats[1].ApproxSizeBytes);
         Assert.Null(list.Formats[2].ApproxSizeBytes);
@@ -97,6 +99,7 @@ public class QuickFormatsTests
 
         Assert.Equal("app", list!.Reader);
         Assert.Equal("index", list.Title);
+        Assert.Equal(12, list.Formats[0].DurationSeconds);
         Assert.Equal([("bv*+ba/b", "Original (mp4)"), ("dm:extract-audio", "Audio only")], list.Formats.Select(f => (f.Id, f.Label)));
     }
 
@@ -115,6 +118,7 @@ public class QuickFormatsTests
         Assert.Equal("Original (webm)", list.Formats[0].Label);
         Assert.Equal("bv*+ba/b", list.Formats[0].Id);
         Assert.Equal(123_456, list.Formats[0].ApproxSizeBytes);
+        Assert.True(list.Formats[0].SizeIsExact);
         Assert.Equal("bytes=0-0", Assert.Single(server.Requests("/v/clip.webm")).Range); // one first-byte request
     }
 

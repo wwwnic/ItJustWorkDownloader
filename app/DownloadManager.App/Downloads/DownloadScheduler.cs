@@ -9,7 +9,8 @@ namespace DownloadManager.App.Downloads;
 /// <summary>Create Download input (HTTP API). <paramref name="Force"/> skips the duplicate check (ticket 08).</summary>
 /// <param name="Headers">Headers the player sent for the media URL; kept only when the Download works from its media URL.</param>
 public sealed record NewDownload(string? PageUrl, string? MediaUrl, string FormatId, string? FormatLabel, string? Title, bool Force = false,
-    RequestHeaders? Headers = null);
+    RequestHeaders? Headers = null, string? WatchPageUrl = null,
+    long? SourceSizeBytes = null, bool SizeIsExact = false, double? DurationSeconds = null);
 
 /// <summary>
 /// Create File Download input: the request to replay, the probe's answer, the Extension's suggested name.
@@ -27,14 +28,14 @@ public sealed record CreateResult(Download? Download, PreviousDownload? Duplicat
 /// check only reads the list; kept for the Extension's sake).
 /// </summary>
 public sealed record PreviousDownload(string Title, DateTimeOffset DownloadedAt, string? FileName, bool FileExists, bool InList,
-    [property: System.Text.Json.Serialization.JsonIgnore] Download? Download);
+    [property: System.Text.Json.Serialization.JsonIgnore] Download? Download, bool Possible = false);
 
 /// <summary>Delete answer. FileDeleted: file + partials all removed (false when not asked, or some stayed locked).</summary>
 public sealed record DeleteResult(long Id, bool FileDeleted);
 
 /// <summary>
 /// Owns the Download state machine (transitions themselves live on <see cref="Download"/>). At most
-/// <see cref="MaxDownloading"/> Downloads are Downloading at once; the rest are Waiting and start in
+/// <see cref="AppSettings.MaxDownloads"/> Downloads are Downloading at once; the rest are Waiting and start in
 /// Waiting order when a slot frees (order added; resume/retry go to the back).
 /// Live progress of Downloading Downloads is kept in memory
 /// (<see cref="List"/> overlays it) and written to the store at most every <see cref="SaveInterval"/>,
@@ -46,8 +47,8 @@ public sealed class DownloadScheduler(
     DownloadStore store, IEngine engine, IFileEngine fileEngine, AppSettings settings, ILogger<DownloadScheduler> log)
     : IHostedService
 {
-    /// <summary>Most Downloads Downloading at once; the rest are Waiting.</summary>
-    public const int MaxDownloading = 3;
+    /// <summary>Default number downloading at once; the rest are Waiting.</summary>
+    public const int MaxDownloading = AppSettings.DefaultMaxDownloads;
 
     static readonly TimeSpan SaveInterval = TimeSpan.FromMilliseconds(500);
 
@@ -457,8 +458,7 @@ public sealed class DownloadScheduler(
     }
 
     /// <summary>
-    /// Play: a Paused, Waiting or Failed Download starts now, ahead of the queue (even when <see cref="MaxDownloading"/>
-    /// already run), so a player can read it. Downloading or Done: nothing to do. Null when unknown.
+    /// Start playback only if a slot is free. Leave the current state unchanged when full.
     /// </summary>
     public Download? StartForPlay(long id)
     {
@@ -468,6 +468,7 @@ public sealed class DownloadScheduler(
             if (d is null) return null;
             if (d.State is DownloadState.Paused or DownloadState.Failed or DownloadState.Waiting && !downloading.ContainsKey(id))
             {
+                if (downloading.Count >= settings.MaxDownloads) return d;
                 if (d.State == DownloadState.Paused) d.Resume(0);
                 else if (d.State == DownloadState.Failed) d.Retry(0);
                 d.Start();
@@ -493,6 +494,10 @@ public sealed class DownloadScheduler(
             var d = new Download
             {
                 PageUrl = TrimToNull(input.PageUrl),
+                WatchPageUrl = TrimToNull(input.WatchPageUrl),
+                SourceSizeBytes = input.SourceSizeBytes > 0 ? input.SourceSizeBytes : null,
+                SizeIsExact = input.SourceSizeBytes > 0 && input.SizeIsExact,
+                DurationSeconds = input.DurationSeconds > 0 ? input.DurationSeconds : null,
                 MediaUrl = TrimToNull(input.MediaUrl),
                 Title = TrimToNull(input.Title) ?? TrimToNull(input.PageUrl) ?? input.MediaUrl ?? "",
                 FormatId = input.FormatId,
@@ -500,6 +505,9 @@ public sealed class DownloadScheduler(
                 State = DownloadState.Waiting,
                 CreatedAt = DateTimeOffset.UtcNow,
             };
+            if (!input.Force && FindSimilar(d) is { } similar)
+                return new CreateResult(null, similar);
+
             if (d.PageUrl is null && input.Headers is { } h) // yt-dlp works from the media URL: fetch it like the player did
             {
                 d.Referrer = h.Referrer;
@@ -572,10 +580,25 @@ public sealed class DownloadScheduler(
     PreviousDownload? FindPrevious(string? key)
     {
         if (key is null) return null;
-        foreach (var row in store.WithDuplicateKey(key))
+        return FirstAvailable(store.WithDuplicateKey(key));
+    }
+
+    PreviousDownload? FindSimilar(Download video)
+    {
+        var matches = store.VideoCandidates(video)
+            .Select(row => (Row: row, Score: VideoMatch.Score(video, row)))
+            .Where(match => match.Score >= VideoMatch.Threshold)
+            .OrderByDescending(match => match.Score).ThenByDescending(match => match.Row.Id)
+            .Select(match => match.Row);
+        return FirstAvailable(matches) is { } hit ? hit with { Possible = true } : null;
+    }
+
+    PreviousDownload? FirstAvailable(IEnumerable<Download> candidates)
+    {
+        foreach (var row in candidates)
         {
-            var d = Get(row.Id) ?? row; // live progress
-            var fileThere = FileThere(d.FilePath); // once: a slow or offline drive is asked as little as possible
+            var d = Live(row);
+            var fileThere = d.Kind == DownloadKind.Video && d.State == DownloadState.Done ? d.CanPlay : FileThere(d.FilePath);
             if (d.State == DownloadState.Done && !fileThere && !DriveOutOfReach(d.FilePath)) continue; // deleted outside the App
             return new PreviousDownload(d.Title, d.CreatedAt, FileNameOf(d.FilePath), fileThere, true, d);
         }
@@ -616,11 +639,11 @@ public sealed class DownloadScheduler(
     /// Fills free slots with Waiting Downloads, oldest first. Call after anything that adds a Waiting
     /// Download or frees a slot.
     /// </summary>
-    void StartWaiting()
+    internal void StartWaiting()
     {
         lock (gate)
         {
-            while (!stopping.IsCancellationRequested && downloading.Count < MaxDownloading
+            while (!stopping.IsCancellationRequested && downloading.Count < settings.MaxDownloads
                    && store.OldestWaiting() is { } next)
             {
                 next.Start();

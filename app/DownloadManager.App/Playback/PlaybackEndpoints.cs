@@ -36,7 +36,8 @@ public static class PlaybackEndpoints
             if (s.Get(id) is not { } d) return Results.NotFound(new { error = "not_found", message = $"No Download {id}" });
             if (!d.CanPlay)
                 return Results.Conflict(new { error = "not_playable", message = "This Download is not a video or audio file" });
-            s.StartForPlay(id);
+            if (s.StartForPlay(id)?.State is DownloadState.Paused or DownloadState.Failed or DownloadState.Waiting)
+                return Results.Conflict(new { error = "queue_full", message = "All download slots are busy. Pause a download or increase the limit in Settings to play now." });
             var ready = await WaitPlayableAsync(s, id, ctx.RequestAborted);
             if (ready?.PlayUrl is not { } path)
                 return Results.Conflict(new

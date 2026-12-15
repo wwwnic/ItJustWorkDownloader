@@ -71,6 +71,7 @@ static class FormatParser
                 .OrderByDescending(x => x.f.Height ?? -1).ThenByDescending(x => x.i)
                 .Select(x => x.f);
 
+            var duration = Num(root, "duration") is double seconds && seconds > 0 && double.IsFinite(seconds) ? seconds : (double?)null;
             var formats = new List<Format>();
             foreach (var v in videos)
             {
@@ -78,13 +79,13 @@ static class FormatParser
                 var id = merge ? $"{v.Id}+{audio!.Id}" : v.Id!;
                 var size = merge ? Sum(v.Size, audio!.Size) : v.Size;
                 var name = v.Height is { } h ? $"{h}p" : v.Note ?? "Original";
-                formats.Add(new Format(id, Label(name, v.Ext), size));
+                formats.Add(new Format(id, Label(name, v.Ext), size, !merge && v.Exact, duration));
             }
             if (audio is not null)
-                formats.Add(new Format(audio.Id!, Label("Audio only", audio.Ext), audio.Size));
+                formats.Add(new Format(audio.Id!, Label("Audio only", audio.Ext), audio.Size, audio.Exact, duration));
             else if (formats.Count > 0 && offered.Any(f => f.Kind == Kind.Combined))
                 // No separate audio stream: download a file with sound and keep only the audio (ffmpeg).
-                formats.Add(new Format(YtDlpEngine.ExtractedAudioFormatId, "Audio only", null));
+                formats.Add(new Format(YtDlpEngine.ExtractedAudioFormatId, "Audio only", null, DurationSeconds: duration));
 
             if (formats.Count == 0) throw new EngineException("no downloadable Formats found");
             return new FormatList(title, formats);
@@ -98,7 +99,7 @@ static class FormatParser
     enum Kind { Combined, Video, Audio, None }
 
     /// <summary>One entry of yt-dlp's formats[] (one stream or file), before it becomes a Format.</summary>
-    sealed record YtDlpFormat(string? Id, string? Ext, Kind Kind, int? Height, long? Size, string? Note)
+    sealed record YtDlpFormat(string? Id, string? Ext, Kind Kind, int? Height, long? Size, bool Exact, string? Note)
     {
         public static YtDlpFormat From(JsonElement f)
         {
@@ -114,8 +115,9 @@ static class FormatParser
             };
             if (Str(f, "ext") == "mhtml") kind = Kind.None;
             var height = Num(f, "height") is { } h && h > 0 ? (int)h : (int?)null;
-            var size = Num(f, "filesize") ?? Num(f, "filesize_approx");
-            return new YtDlpFormat(Str(f, "format_id"), Str(f, "ext"), kind, height, size is { } s && s > 0 ? (long)s : null, Str(f, "format_note"));
+            var exact = Num(f, "filesize");
+            var size = exact > 0 ? exact : Num(f, "filesize_approx");
+            return new YtDlpFormat(Str(f, "format_id"), Str(f, "ext"), kind, height, size is { } s && s > 0 ? (long)s : null, exact > 0, Str(f, "format_note"));
         }
     }
 

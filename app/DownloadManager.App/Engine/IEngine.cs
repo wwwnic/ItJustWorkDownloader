@@ -25,7 +25,7 @@ public interface IEngine
         CancellationToken ct = default);
 }
 
-public sealed record Format(string Id, string Label, long? ApproxSizeBytes);
+public sealed record Format(string Id, string Label, long? ApproxSizeBytes, bool SizeIsExact = false, double? DurationSeconds = null);
 
 public sealed record FormatList(string Title, IReadOnlyList<Format> Formats);
 

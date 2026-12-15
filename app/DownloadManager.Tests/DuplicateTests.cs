@@ -28,6 +28,61 @@ public class DuplicateTests
         }
     }
 
+    [Fact]
+    public async Task Older_completed_video_can_match_by_final_size_title_and_resolution()
+    {
+        using var app = new AppFactory();
+        using var client = app.CreateAuthedClient();
+        var url = YtDlpFake.UniqueUrl();
+        YtDlpFake.Register(url, new FakeScenario { Download = new FakeDownload { StepDelayMs = 1 } });
+        const string title = "An old clip";
+        const string formatLabel = "720p (mp4)";
+        var first = await Json(await Post(client, new { mediaUrl = url, title, formatLabel, formatId = "best" }));
+        var saved = await WaitFor(client, (long)first["id"]!, "Done");
+        var response = await Post(client, new
+        {
+            mediaUrl = YtDlpFake.UniqueUrl(), title, formatLabel, formatId = "best",
+            sourceSizeBytes = (long)saved["totalBytes"]!, sizeIsExact = true
+        });
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.True((bool)(await Json(response))["previous"]!["possible"]!);
+    }
+
+    [Theory]
+    [InlineData(600d, 602d, false)]
+    [InlineData(null, null, true)]
+    public async Task Changed_media_address_gives_an_optional_reminder(double? before, double? after, bool exact)
+    {
+        using var app = new AppFactory();
+        using var client = app.CreateAuthedClient();
+        var firstUrl = YtDlpFake.UniqueUrl();
+        var secondUrl = YtDlpFake.UniqueUrl();
+        foreach (var url in new[] { firstUrl, secondUrl })
+            YtDlpFake.Register(url, new FakeScenario { Download = new FakeDownload { StepDelayMs = 1 } });
+
+        object Body(string url, double? seconds, bool force = false) => new
+        {
+            mediaUrl = url, formatId = "best", formatLabel = "720p (mp4)", title = "The Long Walk",
+            watchPageUrl = "https://catalog.example/watch/8", durationSeconds = seconds,
+            sourceSizeBytes = exact ? 5000000 : (long?)null, sizeIsExact = exact, force
+        };
+        var first = await Json(await Post(client, Body(firstUrl, before)));
+        var saved = await WaitFor(client, (long)first["id"]!, "Done");
+        var reminder = await Post(client, Body(secondUrl, after));
+        Assert.Equal(HttpStatusCode.Conflict, reminder.StatusCode);
+        var body = await Json(reminder);
+        Assert.True((bool)body["previous"]!["possible"]!);
+        Assert.Equal((long)first["id"]!, (long)body["download"]!["id"]!);
+        var forced = await Post(client, Body(secondUrl, after, true));
+        Assert.Equal(HttpStatusCode.Created, forced.StatusCode);
+        var second = await WaitFor(client, (long)(await Json(forced))["id"]!, "Done");
+        File.Delete((string)saved["filePath"]!);
+        File.Delete((string)second["filePath"]!);
+        var third = YtDlpFake.UniqueUrl();
+        YtDlpFake.Register(third, new FakeScenario { Download = new FakeDownload { StepDelayMs = 1 } });
+        Assert.Equal(HttpStatusCode.Created, (await Post(client, Body(third, after))).StatusCode);
+    }
+
     [Theory]
     [InlineData(FakeEnd.Success, "Done")]
     [InlineData(FakeEnd.Failure, "Failed")]
@@ -69,6 +124,23 @@ public class DuplicateTests
         var second = await Json(forced);
         Assert.NotEqual((long)first["id"]!, (long)second["id"]!);
         Assert.Equal(2, (await client.GetFromJsonAsync<JsonArray>("/api/downloads"))!.Count);
+    }
+
+    [Fact]
+    public async Task Embedded_video_keeps_the_watch_page_but_downloads_and_matches_by_media()
+    {
+        using var app = new AppFactory();
+        using var client = app.CreateAuthedClient();
+        var media = YtDlpFake.UniqueUrl();
+        const string page = "https://catalog.example/watch?id=42#episode";
+        YtDlpFake.Register(media, new FakeScenario { Download = new FakeDownload { StepDelayMs = 1 } });
+        var first = await Json(await Post(client, new { mediaUrl = media, watchPageUrl = page, formatId = "best" }));
+        var saved = await WaitFor(client, (long)first["id"]!, "Done");
+        Assert.Equal(page, (string?)saved["watchPageUrl"]);
+        Assert.Equal(media, (string?)saved["mediaUrl"]);
+        Assert.Null(saved["pageUrl"]);
+        var again = await Post(client, new { mediaUrl = media, formatId = "best" });
+        Assert.Equal(HttpStatusCode.Conflict, again.StatusCode);
     }
 
     [Fact]
