@@ -162,8 +162,25 @@ public sealed class Pulse
 /// What a running Download shares with its engine while it runs: the connection count to use (can change at any
 /// time; engines read it between Segments / Fragments) and the Tracks a player can read.
 /// </summary>
-public sealed class TransferControl(Func<bool, int> connections)
+public sealed class TransferControl(Func<bool, int> connections, TransferControl? parent = null)
 {
+    // Include saved pieces in the total, but loading a checkpoint is not recovery.
+    long completed;
+    internal long Completed => Interlocked.Read(ref completed);
+    internal void CountSaved(int count)
+    {
+        Interlocked.Add(ref completed, count);
+        parent?.CountSaved(count);
+    }
+    volatile bool recovered;
+    internal bool Recovered => recovered;
+    internal void MarkRecovered()
+    {
+        Interlocked.Increment(ref completed);
+        recovered = true;
+        parent?.MarkRecovered();
+    }
+
     /// <summary>Connections for a plain-file Track (<paramref name="fragments"/> false) or an HLS / DASH Track.</summary>
     public int ConnectionsFor(bool fragments) => connections(fragments);
 

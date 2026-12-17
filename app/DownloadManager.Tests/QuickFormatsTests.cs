@@ -148,7 +148,7 @@ public class QuickFormatsTests
     }
 
     [Fact]
-    public async Task Without_the_players_referer_it_falls_back_to_yt_dlp()
+    public async Task A_server_refusal_does_not_fall_back_to_yt_dlp()
     {
         await using var server = new FileServer();
         var url = server.Serve("/r/index.m3u8", new ServedFile { Content = Encoding.UTF8.GetBytes(Media(2)), RequireReferer = "https://player.test/" });
@@ -157,17 +157,17 @@ public class QuickFormatsTests
         using var app = new AppFactory();
         using var client = app.CreateAuthedClient();
 
-        var (_, list) = await List(client, new { mediaUrl = url, kind = "hls" });
+        var (status, list) = await List(client, new { mediaUrl = url, kind = "hls" });
 
-        Assert.Equal("yt-dlp", list!.Reader);
-        Assert.Equal("from yt-dlp", list.Title);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, status);
+        Assert.Null(list);
+        Assert.Empty(YtDlpFake.Calls(url));
     }
 
     public static TheoryData<string, string, ServedFile> NotQuick => new()
     {
         { "live playlist", "/x/live.m3u8", Text(Media(3, live: true)) },
         { "html page", "/x/page.mp4", Text("<html>nope</html>", "text/html") },
-        { "server error", "/x/err.mp4", new ServedFile { Status = 500 } },
         { "not a playlist", "/x/bad.m3u8", Text("hello") },
         { "master without resolution", "/x/nores.m3u8", Text("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000\na.m3u8\n") },
         { "other key method", "/x/drm.m3u8", Text("#EXTM3U\n#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"k\"\n#EXTINF:4,\na.ts\n#EXT-X-ENDLIST\n") },

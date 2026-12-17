@@ -10,7 +10,7 @@ public sealed partial class YtDlpEngine
     /// yt-dlp fails at once, without a request.
     /// </summary>
     internal static IReadOnlyList<string> FormatsArgs(string url, IReadOnlyList<string>? headerArgs = null, bool realExtractorsOnly = false) =>
-        ["-J", "--no-playlist", "--no-warnings", .. realExtractorsOnly ? (string[])["--use-extractors", "default,-generic"] : [],
+        ["-J", "--no-playlist", .. SingleAttempt, .. realExtractorsOnly ? (string[])["--use-extractors", "default,-generic"] : [],
             .. headerArgs ?? [], "--", url];
 
     static readonly TimeSpan FormatsTimeout = TimeSpan.FromSeconds(90);
@@ -28,11 +28,10 @@ public sealed partial class YtDlpEngine
         try
         {
             r = await WithHeaderArgsAsync(url, headers, headerArgs =>
-                RunYtDlpAsync(FormatsArgs(url, headerArgs, realExtractorsOnly), FormatsTimeout, "yt-dlp timed out while listing Formats", ct));
+                RunNetworkAsync(url, FormatsArgs(url, headerArgs, realExtractorsOnly), ct, timeout: FormatsTimeout));
         }
         finally { listings.Release(); }
         // stderr may carry noise even on success (e.g. Python deprecation notices): judge by exit code + JSON.
-        if (r.ExitCode != 0) throw new EngineException(ErrorMessage(r));
         return FormatParser.Parse(r.StdOut);
     }
 }

@@ -39,7 +39,7 @@ public static class DownloadEndpoints
     {
         // List Downloads: the whole Download List, newest first.
         app.MapGet("/api/downloads", (DownloadScheduler scheduler) => Results.Ok(scheduler.List()));
-        app.MapPost("/api/downloads/batch", BatchDownloads.AddAsync);
+        app.MapPost("/api/downloads/batch", BatchDownloads.Add);
 
         // Create Download → 201 + the new Download.
         app.MapPost("/api/downloads", (CreateDownloadBody body, DownloadScheduler scheduler) =>
@@ -59,7 +59,7 @@ public static class DownloadEndpoints
 
         // Create File Download → probe first: 201 + the new File Download; can't fetch → 422 unreachable
         // (the Extension then gives the download back to Chrome); bad URL → 400.
-        app.MapPost("/api/downloads/file", async (CreateFileDownloadBody body, IFileEngine files, DownloadScheduler scheduler,
+        app.MapPost("/api/downloads/file", async (CreateFileDownloadBody body, IFileEngine files, DownloadScheduler scheduler, SitePolicy sites,
             CancellationToken ct) =>
         {
             if (!Uri.TryCreate(body.Url?.Trim(), UriKind.Absolute, out var url) || url.Scheme is not ("http" or "https"))
@@ -69,6 +69,7 @@ public static class DownloadEndpoints
                 ? body.LinkUrl!.Trim() : null;
             if (!body.Force && scheduler.AlreadyDownloadedFile(link, request.Url) is { } previous)
                 return Answer(new CreateResult(null, previous));
+            using var origin = sites.Origin(link ?? request.Url);
             FileProbe probe;
             try { probe = await files.ProbeAsync(request, ct); }
             catch (EngineException e)
@@ -82,6 +83,7 @@ public static class DownloadEndpoints
         app.MapPost("/api/downloads/{id:long}/pause", (long id, DownloadScheduler s) => Transition(id, s.PauseAsync));
         app.MapPost("/api/downloads/{id:long}/resume", (long id, DownloadScheduler s) => Transition(id, s.ResumeAsync));
         app.MapPost("/api/downloads/{id:long}/retry", (long id, DownloadScheduler s) => Transition(id, s.RetryAsync));
+        app.MapPost("/api/downloads/{id:long}/force", (long id, DownloadScheduler s) => Transition(id, s.ForceAsync));
 
         // Delete → 200 {id, fileDeleted}; ?deleteFile=true also removes the file + partials. Unknown id → 404.
         app.MapDelete("/api/downloads/{id:long}", async (long id, bool? deleteFile, DownloadScheduler s) =>

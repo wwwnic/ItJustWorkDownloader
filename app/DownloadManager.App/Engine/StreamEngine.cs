@@ -20,8 +20,8 @@ public sealed class StreamEngine(FileEngine files, Func<string> ffmpeg, Func<str
 
     /// <summary>
     /// Gets ready to fetch <paramref name="plan"/>: reads the playlists and keys, fetches the init segments and the first
-    /// missing Fragment, and checks plain files answer. Null when any of it fails (the caller lets yt-dlp download it):
-    /// a site that only yt-dlp can talk to still downloads.
+    /// missing Fragment, and checks plain files answer. Return null for unsupported formats only.
+    /// Network errors, refusals and local failures belong to the scheduler.
     /// </summary>
     public async Task<StreamJob?> PrepareAsync(StreamPlan plan, DownloadRequest request, IProgress<DownloadProgress> progress,
         TransferControl control, CancellationToken ct)
@@ -37,32 +37,17 @@ public sealed class StreamEngine(FileEngine files, Func<string> ffmpeg, Func<str
                 job.Tracks.Add(plan.Tracks[i].Protocol == "http"
                     ? await PreparePlainAsync(job, i, ct)
                     : await PrepareFragmentsAsync(job, i, ct));
-            try
+            await RunTracksAsync(job.Tracks.Where(t => t.Queue is not null), async (t, token) =>
             {
-                // The first missing Fragment of each Track proves the App can fetch them (else yt-dlp, which may know
-                // the site's tricks).
-                await Task.WhenAll(job.Tracks.Where(t => t.Queue is not null).Select(async t =>
-                {
-                    var first = Enumerable.Range(0, t.Pieces!.Count).FirstOrDefault(idx => !t.Queue!.IsDone(idx), -1);
-                    if (first < 0) return;
-                    await FetchFragmentAsync(job, t, first, ct);
-                    t.Queue!.Complete(first);
-                }));
-            }
-            catch
-            {
-                control.SetTracks([]);
-                throw;
-            }
-            // A player can start only now: had the check above failed, yt-dlp would take over and the player's
-            // Fragments would be gone.
+                var first = Enumerable.Range(0, t.Pieces!.Count).FirstOrDefault(idx => !t.Queue!.IsDone(idx), -1);
+                if (first < 0) return;
+                await FetchFragmentAsync(job, t, first, token);
+                t.Queue!.Complete(first);
+            }, ct);
             job.Publish();
             return job;
         }
-        catch (Exception e) when (!ct.IsCancellationRequested && e is EngineException or StreamUnsupportedException
-                                      or HttpRequestException or IOException or JsonException or CryptographicException
-                                      or UriFormatException or UnauthorizedAccessException or FormatException or OverflowException
-                                      or NotSupportedException or ArgumentException or InvalidOperationException)
+        catch (StreamUnsupportedException) when (!ct.IsCancellationRequested)
         {
             if (created) TryDeleteDir(dir);
             return null;
@@ -73,7 +58,7 @@ public sealed class StreamEngine(FileEngine files, Func<string> ffmpeg, Func<str
     {
         var track = job.Plan.Tracks[i];
         var request = job.RequestFor(track, track.Url);
-        await files.ProbeAsync(request, ct); // the server answers: else yt-dlp
+        await files.ProbeAsync(request, ct);
         return new TrackJob(i, track) { Target = Path.Combine(PartsDir(job.Stem), $"t{i}{track.Ext}") };
     }
 
@@ -119,6 +104,7 @@ public sealed class StreamEngine(FileEngine files, Func<string> ffmpeg, Func<str
             t.DoneBytes += new FileInfo(f).Length;
             t.DoneCount++;
         }
+        job.Control.CountSaved(t.DoneCount);
         t.MeterKey = job.Meter.AddTrack(t.Estimate(), t.DoneBytes);
         t.Playback = new FragmentTrack(track.Content, t.Queue, pieces.Select(p => p.Duration).ToList(),
             pieces.Select(p => p.Discontinuity).ToList(), t.InitPath, t.FragmentPath, init is not null);
@@ -159,6 +145,7 @@ public sealed class StreamEngine(FileEngine files, Func<string> ffmpeg, Func<str
             t.DoneCount++;
         }
         job.Meter.SetTotal(t.MeterKey, t.Estimate());
+        job.Control.MarkRecovered();
     }
 
     static byte[] Decrypt(byte[] data, byte[] key, byte[] iv)
@@ -181,22 +168,13 @@ public sealed class StreamEngine(FileEngine files, Func<string> ffmpeg, Func<str
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* removed with the Download */ }
     }
 
-    /// <summary>Fetches every Track side by side, then joins them into the finished file.</summary>
-    internal async Task<DownloadOutcome> RunAsync(StreamJob job, CancellationToken ct)
+    static async Task RunTracksAsync(IEnumerable<TrackJob> tracks, Func<TrackJob, CancellationToken, Task> fetch,
+        CancellationToken ct)
     {
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var running = job.Tracks.Select(async t =>
+        var running = tracks.Select(async t =>
         {
-            try
-            {
-                if (t.Target is not null)
-                    await files.FetchToPartAsync(job.RequestFor(t.Track, t.Track.Url), t.Target, t.Track.Content, job.Meter,
-                        new TransferControl(_ => job.ConnectionsOf(t)), ft => job.Publish(t, ft), stop.Token);
-                else
-                    await FileEngine.RunWorkersAsync(t.Queue!, () => job.ConnectionsOf(t), n => job.Meter.SetConnections(t.MeterKey, n),
-                        (index, token) => FetchFragmentAsync(job, t, index, token), () => { }, stop.Token);
-                t.Finished = true;
-            }
+            try { await fetch(t, stop.Token); }
             catch
             {
                 stop.Cancel(); // one Track failing stops the others (their work is kept)
@@ -207,9 +185,27 @@ public sealed class StreamEngine(FileEngine files, Func<string> ffmpeg, Func<str
         catch
         {
             ct.ThrowIfCancellationRequested();
-            var failure = running.Select(r => r.Exception?.InnerException).FirstOrDefault(e => e is not null and not OperationCanceledException);
+            var failure = running.Select(r => r.Exception?.InnerException).Aggregate(RetryPolicy.Prefer);
             if (failure is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
             throw;
+        }
+    }
+
+    /// <summary>Fetches every Track side by side, then joins them into the finished file.</summary>
+    internal async Task<DownloadOutcome> RunAsync(StreamJob job, CancellationToken ct)
+    {
+        try
+        {
+            await RunTracksAsync(job.Tracks, async (t, token) =>
+            {
+                if (t.Target is not null)
+                    await files.FetchToPartAsync(job.RequestFor(t.Track, t.Track.Url), t.Target, t.Track.Content, job.Meter,
+                        new TransferControl(_ => job.ConnectionsOf(t), job.Control), ft => job.Publish(t, ft), token);
+                else
+                    await FileEngine.RunWorkersAsync(t.Queue!, () => job.ConnectionsOf(t), n => job.Meter.SetConnections(t.MeterKey, n),
+                        (index, partToken) => FetchFragmentAsync(job, t, index, partToken), () => { }, token);
+                t.Finished = true;
+            }, ct);
         }
         finally { job.Meter.Report(force: true); }
 
@@ -333,6 +329,7 @@ public sealed class StreamJob
     internal DownloadRequest Request { get; }
     internal string Stem { get; }
     internal Meter Meter { get; }
+    internal TransferControl Control => control;
     internal List<TrackJob> Tracks { get; } = [];
 
     public Task<DownloadOutcome> RunAsync(CancellationToken ct) => engine.RunAsync(this, ct);

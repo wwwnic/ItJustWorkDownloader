@@ -11,8 +11,14 @@ public enum DownloadState { Waiting, Downloading, Paused, Done, Failed }
 public enum DownloadKind { Video, File }
 
 /// <summary>One Download in the Download List. Also the HTTP API's JSON shape (camelCase).</summary>
-public sealed class Download
+public sealed partial class Download
 {
+    // A pasted row keeps its requested mode until first transfer. Before the check it owns no files.
+    [JsonIgnore] public string? BatchMode { get; set; }
+    [JsonIgnore] public string? LinkUrl { get; set; }
+    [JsonIgnore] public bool ForceDuplicate { get; set; }
+    [JsonIgnore] public bool NeedsCheck => BatchMode != null && OutputStem.Length == 0;
+    public bool DuplicateWarning { get; set; }
     public long Id { get; set; }
     public DownloadKind Kind { get; set; } = DownloadKind.Video;
     public string? PageUrl { get; set; }
@@ -98,7 +104,7 @@ public sealed class Download
     /// <summary>What the user may do with this Download now (HTTP API action names, e.g. "pause").</summary>
     public IReadOnlyList<string> Actions => UserActions
         .Where(a => a.From.Contains(State) && (a.Action != "play" || CanPlay))
-        .Select(a => a.Action).ToList();
+        .Select(a => a.Action == "retry" && DuplicateWarning ? "force" : a.Action).ToList();
 
     /// <summary>Play is offered when a player can read it now, or when starting it will make it readable (a video or media file).</summary>
     [JsonIgnore] public bool CanPlay { get; set; }

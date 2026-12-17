@@ -29,7 +29,7 @@ public sealed partial class YtDlpEngine
     /// <summary>Args for one Download into OutputPathWithoutExtension + ".<ext>".</summary>
     internal IReadOnlyList<string> DownloadArgs(DownloadRequest r, IReadOnlyList<string>? headerArgs = null, int? fragments = null) =>
     [
-        "--newline", "--no-playlist", "--no-warnings", "--continue",
+        "--newline", "--no-playlist", "--continue", .. SingleAttempt,
         // Fragments of an HLS / DASH stream fetched at once (Stream connections): servers often limit each connection.
         "--concurrent-fragments", (fragments ?? settings.StreamConnections).ToString(CultureInfo.InvariantCulture),
         "--progress", "--progress-template", ProgressTemplate,
@@ -54,15 +54,14 @@ public sealed partial class YtDlpEngine
         var parser = new ProgressParser();
         string? file = null;
 
-        var r = await WithHeaderArgsAsync(request.Url, request.Headers, headerArgs => RunYtDlpAsync(DownloadArgs(request, headerArgs, control?.ConnectionsFor(true)), line =>
+        await WithHeaderArgsAsync(request.Url, request.Headers, headerArgs => RunNetworkAsync(request.Url, DownloadArgs(request, headerArgs, control?.ConnectionsFor(true)), ct, line =>
         {
             if (line.StartsWith(FilePrefix, StringComparison.Ordinal))
                 file = line[FilePrefix.Length..].Trim();
             else if (line.StartsWith(ProgressPrefix, StringComparison.Ordinal) && parser.Parse(line[ProgressPrefix.Length..]) is { } p)
                 progress.Report(p);
-        }, ct));
+        }));
 
-        if (r.ExitCode != 0) throw new EngineException(ErrorMessage(r));
         if (file is null) throw new EngineException("yt-dlp finished without reporting the downloaded file");
         if (!File.Exists(file)) throw new EngineException($"yt-dlp reported '{file}' but the file is missing");
         return new DownloadOutcome(await RemuxToPlayableAsync(file, ct));

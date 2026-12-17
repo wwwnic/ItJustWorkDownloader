@@ -129,6 +129,26 @@ public class PlaybackTests
     }
 
     [Fact]
+    public async Task Play_opens_the_finished_file_directly()
+    {
+        await using var server = new FileServer();
+        var url = server.Serve("/clip.mp4", new ServedFile { Content = FileServer.RandomBytes(MiB) });
+        using var app = new AppFactory();
+        using var client = app.CreateAuthedClient();
+        var id = Id(await CreateFile(client, url, fileName: "My clip.mp4"));
+        var done = await WaitSettled(client, id);
+        Assert.Equal("Done", State(done));
+
+        var response = await client.PostAsync($"/api/downloads/{id}/play", null);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var opened = Assert.Single(app.Player.Opened);
+        Assert.Null(opened.Slave);
+        Assert.Null(opened.Title);
+        Assert.Equal((string)done["filePath"]!, opened.Url);
+    }
+
+    [Fact]
     public async Task Play_starts_vlc_on_the_link()
     {
         await using var server = new FileServer();

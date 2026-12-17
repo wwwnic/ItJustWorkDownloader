@@ -140,7 +140,7 @@ public class SegmentTests
         await using var server = new FileServer();
         var content = FileServer.RandomBytes(21 * MiB + 101);
         var url = server.Serve("/resume.mkv", new ServedFile {
-            Content = content, CutBodyRequests = (1, 18 * MiB), RangeOnlyForProbe = ignoresResume
+            Content = content, CutBodyRequests = (1, 18 * MiB), RangeOnlyForProbe = ignoresResume, ETag = "\"stable\""
         });
         using var app = new AppFactory();
         using var client = app.CreateAuthedClient();

@@ -12,6 +12,7 @@ const LABELS = {
   pause: 'Pause',
   resume: 'Resume',
   retry: 'Retry',
+  force: 'Download anyway',
   'open-folder': 'Open folder',
 }
 
@@ -81,7 +82,7 @@ export default function RowActions({ download, pageUrl, onChanged }) {
         <button type="button" className="play" disabled={busy} onClick={play} title="Watch in VLC while it downloads">▶ Play</button>
       )}
       {pageUrl && (
-        <button type="button" title={pageUrl} onClick={() => copyLink(pageUrl, 'Page URL copied.')}>Copy page URL</button>
+        <button type="button" title={pageUrl.split(/[?#]/)[0]} onClick={() => copyLink(pageUrl, 'Page URL copied.')}>Copy page URL</button>
       )}
       {download.playUrl && (
         <button type="button" disabled={busy} title="Local playback link for VLC or another player"

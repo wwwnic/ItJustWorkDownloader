@@ -10,7 +10,7 @@ namespace DownloadManager.App.Engine;
 /// HTTP-backed File Engine. Follows redirects itself so cookies only go to the host they belong to.
 /// Asks for no compression (byte ranges must address the file's own bytes).
 /// </summary>
-public sealed class FileEngine : IFileEngine, IDisposable
+public sealed class FileEngine(SitePolicy? sites = null) : IFileEngine, IDisposable
 {
     internal static bool IsAllDebrid(string? url)
     {
@@ -23,8 +23,6 @@ public sealed class FileEngine : IFileEngine, IDisposable
 
     public static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(15);
     const int MaxRedirects = 10;
-    /// <summary>Retries of one Segment (network error, 5xx, dropped connection) before the File Download fails.</summary>
-    const int SegmentRetries = 3;
     static readonly TimeSpan IdleTimeout = TimeSpan.FromSeconds(30);
     static readonly TimeSpan SaveInterval = TimeSpan.FromSeconds(1);
     const int BufferSize = 64 * 1024;
@@ -41,17 +39,23 @@ public sealed class FileEngine : IFileEngine, IDisposable
 
     public void Dispose() => http.Dispose();
 
-    public async Task<FileProbe> ProbeAsync(FileRequest request, CancellationToken ct = default)
+    public Task<FileProbe> ProbeAsync(FileRequest request, CancellationToken ct = default) =>
+        ProbeAsync(request, ct, ProbeTimeout);
+
+    internal async Task<FileProbe> ProbeAsync(FileRequest request, CancellationToken ct, TimeSpan timeout)
     {
-        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        cts.CancelAfter(ProbeTimeout);
+        // Count time on the wire across redirects and the fallback, never time
+        // waiting for another worker to finish a site's recovery trial.
+        using var budget = new NetworkBudget(ct, timeout);
         try
         {
-            using var response = await SendAsync(request, (0, 0), cts.Token);
+            using var transfer = await SendAsync(request, (0, 0), budget.Token, budget);
+            var response = transfer.Response;
             if (response.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable)
             {
                 // Empty file (no byte 0 to ask for): ask for the whole thing.
-                using var whole = await SendAsync(request, null, cts.Token);
+                using var fallback = await SendAsync(request, null, budget.Token, budget);
+                var whole = fallback.Response;
                 EnsureSuccess(whole);
                 return ProbeOf(whole, acceptsRanges: false, size: whole.Content.Headers.ContentLength);
             }
@@ -64,7 +68,7 @@ public sealed class FileEngine : IFileEngine, IDisposable
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            throw new EngineException("The server did not answer in time");
+            throw new EngineException("The server did not answer in time", transient: true);
         }
         catch (HttpRequestException e)
         {
@@ -77,7 +81,12 @@ public sealed class FileEngine : IFileEngine, IDisposable
         r.Headers.ETag?.ToString(),
         r.Content.Headers.LastModified?.ToString("R"),
         FileNameOf(r.Content.Headers.ContentDisposition),
-        r.Content.Headers.ContentType?.MediaType?.ToLowerInvariant());
+        r.Content.Headers.ContentType?.MediaType?.ToLowerInvariant())
+        { Resource = ResourceId(r.RequestMessage!.RequestUri!) };
+
+    // ETags are scoped to a resource. Don't store redirected URLs with signed queries.
+    static string ResourceId(Uri uri) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+        System.Text.Encoding.UTF8.GetBytes(uri.AbsoluteUri)));
 
     static string? FileNameOf(ContentDispositionHeaderValue? cd)
     {
@@ -125,7 +134,7 @@ public sealed class FileEngine : IFileEngine, IDisposable
         }
         catch (IOException e) when (!ct.IsCancellationRequested)
         {
-            throw new EngineException($"The connection broke: {e.Message}", e);
+            throw DiskError(e);
         }
         return probe;
     }
@@ -168,7 +177,8 @@ public sealed class FileEngine : IFileEngine, IDisposable
     async Task RunSingleAsync(FileRequest request, string part, string extension, TrackContent content, Meter meter,
         Action<FileTrack>? onTrack, CancellationToken ct)
     {
-        using var response = await SendAsync(request, null, ct);
+        using var transfer = await SendAsync(request, null, ct);
+        var response = transfer.Response;
         EnsureSuccess(response);
         var total = response.Content.Headers.ContentLength;
         var key = meter.AddTrack(total, 0);
@@ -184,7 +194,7 @@ public sealed class FileEngine : IFileEngine, IDisposable
                     offset => Math.Max(0, Interlocked.Read(ref written) - offset), _ => 0, () => [(0, Interlocked.Read(ref written) - 1)]));
             var buffer = new byte[BufferSize];
             int n;
-            while ((n = await ReadAsync(body, buffer, ct)) > 0)
+            while ((n = await ReadAsync(body, buffer, transfer.Token, ct)) > 0)
             {
                 try
                 {
@@ -198,7 +208,7 @@ public sealed class FileEngine : IFileEngine, IDisposable
             }
         }
         if (total is { } t && written != t)
-            throw new EngineException($"The connection closed early ({written} of {t} bytes)");
+            throw new EngineException($"The connection closed early ({written} of {t} bytes)", transient: true);
         meter.SetConnections(key, 0);
         queue.Complete(0);
     }
@@ -230,6 +240,7 @@ public sealed class FileEngine : IFileEngine, IDisposable
     {
         public int Version { get; set; }
         public string Url { get; set; } = "";
+        public string? Resource { get; set; }
         public long Size { get; set; }
         public string? ETag { get; set; }
         public string? LastModified { get; set; }
@@ -253,13 +264,16 @@ public sealed class FileEngine : IFileEngine, IDisposable
     }
 
     /// <summary>The saved Segments if they describe this same file and its partial file is there; else null (start over).</summary>
-    static Segment[]? LoadControl(string ctrl, string part, FileProbe probe)
+    static Segment[]? LoadControl(string ctrl, string part, string url, FileProbe probe)
     {
         try
         {
+            // Last-Modified can be identical for two versions written in one second.
+            if (probe.ETag is not { } tag || !tag.StartsWith('"')) return null;
             if (!File.Exists(ctrl) || !File.Exists(part)) return null;
             var c = JsonSerializer.Deserialize<Control>(File.ReadAllText(ctrl));
-            if (c is null || c.Size != probe.Size || c.ETag != probe.ETag || c.LastModified != probe.LastModified) return null;
+            if (c is null || c.Url != url || c.Size != probe.Size || c.ETag != probe.ETag || c.LastModified != probe.LastModified) return null;
+            if ((c.Resource ?? ResourceId(new Uri(url))) != probe.Resource) return null;
             if (new FileInfo(part).Length != c.Size) return null;
             var size = c.Size;
             if (c.Version >= 2)
@@ -322,7 +336,7 @@ public sealed class FileEngine : IFileEngine, IDisposable
         }
         return new Control
         {
-            Version = 2, Url = request.Url, Size = probe.Size!.Value, ETag = probe.ETag, LastModified = probe.LastModified,
+            Version = 2, Url = request.Url, Resource = probe.Resource, Size = probe.Size!.Value, ETag = probe.ETag, LastModified = probe.LastModified,
             SegmentSize = segmentSize, Complete = Convert.ToBase64String(bits), Partial = partial,
         };
     }
@@ -336,7 +350,7 @@ public sealed class FileEngine : IFileEngine, IDisposable
         TrackContent content, Meter meter, TransferControl control, Action<FileTrack>? onTrack, CancellationToken ct)
     {
         var size = probe.Size!.Value;
-        var segments = LoadControl(ctrl, part, probe);
+        var segments = LoadControl(ctrl, part, request.Url, probe);
         var fresh = segments is null;
         // AllDebrid can stop honoring small ranges after the initial burst. Keep the
         // checkpoint machinery but stream one body, requesting a range only to resume.
@@ -353,12 +367,15 @@ public sealed class FileEngine : IFileEngine, IDisposable
             segments = [new Segment { End = size - 1, Done = prefix }];
         }
         segments ??= Plan(size, SegmentSizeFor(size));
+        control.CountSaved(segments.Count(s => s.Complete));
         var segmentSize = segments[0].Length;
         var gate = new Lock();
         var queue = new FetchQueue(segments.Length, i => segments[i].Complete);
         var key = meter.AddTrack(size, segments.Sum(s => s.Done));
         meter.Report(force: true);
 
+        // Invalidate the old bitmap before truncating its file, even if the next save fails.
+        if (fresh) File.Delete(ctrl);
         using var handle = OpenOrDiskError(() => File.OpenHandle(part, fresh ? FileMode.Create : FileMode.Open, FileAccess.ReadWrite,
             FileShare.Read | FileShare.Delete, FileOptions.Asynchronous));
         if (fresh)
@@ -395,7 +412,11 @@ public sealed class FileEngine : IFileEngine, IDisposable
         try
         {
             await RunWorkersAsync(queue, () => control.ConnectionsFor(false), n => meter.SetConnections(key, n),
-                (index, stop) => FetchSegmentAsync(request, segments[index], continuous ? probe : null, handle, gate, meter, key, queue, stop),
+                async (index, stop) =>
+                {
+                    await FetchSegmentAsync(request, segments[index], probe, continuous, handle, gate, meter, key, queue, stop);
+                    control.MarkRecovered();
+                },
                 () => TrySaveControl(ctrl, Save), ct);
         }
         finally
@@ -444,6 +465,7 @@ public sealed class FileEngine : IFileEngine, IDisposable
                     }
                     catch
                     {
+                        stop.Cancel();
                         queue.Release(index);
                         throw;
                     }
@@ -462,17 +484,16 @@ public sealed class FileEngine : IFileEngine, IDisposable
                 workers.RemoveAll(w =>
                 {
                     if (!w.IsCompleted) return false;
-                    if (w.Exception?.InnerException is { } e && (failure is null || failure is OperationCanceledException))
-                        failure = e;
+                    failure = RetryPolicy.Prefer(failure, w.Exception?.InnerException);
                     return true;
                 });
                 if (failure is not null) { stop.Cancel(); break; }
-                if (ct.IsCancellationRequested) break;
+                if (stop.IsCancellationRequested) break;
                 if (queue.AllDone && workers.Count == 0) break;
                 var asked = Math.Max(1, connections());
                 queue.Window = 2 * asked; // in flight within this far ahead of a player's jump: keeps going
                 var wanted = Math.Min(asked, queue.Remaining);
-                while (Volatile.Read(ref active) < wanted && queue.HasWork)
+                while (!stop.IsCancellationRequested && Volatile.Read(ref active) < wanted && queue.HasWork)
                 {
                     Interlocked.Increment(ref active);
                     workers.Add(Task.Run(Worker));
@@ -492,7 +513,7 @@ public sealed class FileEngine : IFileEngine, IDisposable
             stop.Cancel();
             try { await Task.WhenAll(workers); } catch { /* collected below */ }
             foreach (var w in workers)
-                if (w.Exception?.InnerException is { } e && (failure is null || failure is OperationCanceledException)) failure = e;
+                failure = RetryPolicy.Prefer(failure, w.Exception?.InnerException);
             save();
             reportConnections(0);
         }
@@ -501,94 +522,111 @@ public sealed class FileEngine : IFileEngine, IDisposable
         if (failure is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
     }
 
-    /// <summary>Fetches the rest of one Segment, retrying network errors, 5xx and dropped connections a few times.</summary>
-    async Task FetchSegmentAsync(FileRequest request, Segment segment, FileProbe? continuous, SafeFileHandle handle, Lock gate, Meter meter, int key,
+    async Task FetchSegmentAsync(FileRequest request, Segment segment, FileProbe probe, bool continuous, SafeFileHandle handle, Lock gate, Meter meter, int key,
         FetchQueue queue, CancellationToken ct)
     {
         var buffer = new byte[BufferSize];
-        var failures = 0;
-        var restarted = false;
+        long from, to;
+        lock (gate) (from, to) = (segment.Start + segment.Done, segment.End);
+        if (from > to) return;
+        using var transfer = await SendAsync(request, continuous && from == 0 ? null : (from, to), ct);
+        var response = transfer.Response;
+        EnsureSuccess(response);
+        var headers = response.Content.Headers;
+        if ((probe.ETag != null && (response.Headers.ETag?.ToString() != probe.ETag
+            || ResourceId(response.RequestMessage!.RequestUri!) != probe.Resource))
+            || (probe.LastModified != null && headers.LastModified?.ToString("R") != probe.LastModified))
+            throw new EngineException("The file version changed during the download. Retry to check it again.");
+        if (continuous && response.StatusCode == HttpStatusCode.OK)
+        {
+            // Never append a whole file (or an HTML error page) at a resume offset.
+            if (headers.ContentLength != probe.Size || headers.ContentRange != null
+                || headers.ContentType?.MediaType is "text/html" or "application/xhtml+xml" or "application/json")
+                throw new EngineException("AllDebrid did not return the expected file");
+            if (from > 0)
+            {
+                lock (gate) segment.Done = 0;
+                meter.Add(key, -from);
+            }
+        }
+        else if (response.StatusCode != HttpStatusCode.PartialContent || headers.ContentRange?.From != from
+            || headers.ContentRange.Length != probe.Size || headers.ContentRange.To != to)
+        {
+            const string message = "The server did not send the part of the file that was asked for";
+            throw new EngineException(message);
+        }
+        await using var body = await response.Content.ReadAsStreamAsync(ct);
+        int n;
         while (true)
         {
-            long from, to;
-            lock (gate) (from, to) = (segment.Start + segment.Done, segment.End);
-            if (from > to) return;
-            try
-            {
-                using var response = await SendAsync(request, continuous != null && from == 0 ? null : (from, to), ct);
-                if ((int)response.StatusCode >= 500) throw new TransientException($"The server answered {(int)response.StatusCode} {response.ReasonPhrase}");
-                EnsureSuccess(response);
-                var headers = response.Content.Headers;
-                if (continuous != null && response.StatusCode == HttpStatusCode.OK)
-                {
-                    // Never append a whole file (or an HTML error page) at a resume offset.
-                    if (headers.ContentLength != continuous.Size || headers.ContentRange != null
-                        || headers.ContentType?.MediaType is "text/html" or "application/xhtml+xml" or "application/json")
-                        throw new TransientException("AllDebrid did not return the expected file");
-                    if (from > 0)
-                    {
-                        if (restarted) throw new EngineException("The server repeatedly refused to resume the file");
-                        restarted = true;
-                        lock (gate) segment.Done = 0;
-                        meter.Add(key, -from);
-                    }
-                }
-                else if (response.StatusCode != HttpStatusCode.PartialContent || headers.ContentRange?.From != from
-                    || (continuous != null && (headers.ContentRange.Length != continuous.Size || headers.ContentRange.To != to)))
-                {
-                    const string message = "The server did not send the part of the file that was asked for";
-                    if (continuous != null) throw new TransientException(message);
-                    throw new EngineException(message);
-                }
-                await using var body = await response.Content.ReadAsStreamAsync(ct);
-                int n;
-                while (true)
-                {
-                    lock (gate) if (segment.Start + segment.Done > segment.End) break;
-                    n = await ReadAsync(body, buffer, ct);
-                    if (n == 0) break;
-                    long offset, room;
-                    lock (gate) (offset, room) = (segment.Start + segment.Done, segment.End - (segment.Start + segment.Done) + 1);
-                    var take = (int)Math.Min(n, room);
-                    try { await RandomAccess.WriteAsync(handle, buffer.AsMemory(0, take), offset, ct); }
-                    catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw DiskError(e); }
-                    lock (gate) segment.Done += take;
-                    meter.Add(key, take);
-                    queue.Changed.Signal();
-                    failures = 0;
-                }
-                lock (gate) if (segment.Start + segment.Done <= segment.End) throw new TransientException("The connection closed early");
-                return;
-            }
-            catch (Exception e) when (!ct.IsCancellationRequested && e is TransientException or HttpRequestException or IOException)
-            {
-                if (++failures > SegmentRetries)
-                    throw new EngineException(e is HttpRequestException h ? NetworkMessage(h) : e.Message, e);
-                await Task.Delay(TimeSpan.FromMilliseconds(250 * (1 << failures)), ct);
-            }
+            lock (gate) if (segment.Start + segment.Done > segment.End) break;
+            n = await ReadAsync(body, buffer, transfer.Token, ct);
+            if (n == 0) break;
+            long offset, room;
+            lock (gate) (offset, room) = (segment.Start + segment.Done, segment.End - (segment.Start + segment.Done) + 1);
+            var take = (int)Math.Min(n, room);
+            try { await RandomAccess.WriteAsync(handle, buffer.AsMemory(0, take), offset, ct); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw DiskError(e); }
+            lock (gate) segment.Done += take;
+            meter.Add(key, take);
+            queue.Changed.Signal();
+        }
+        lock (gate) if (segment.Start + segment.Done <= segment.End) throw new EngineException("The connection closed early", transient: true);
+    }
+
+    /// <summary>Classify IO failures as transient here, where the stream is known to be a network response.</summary>
+    static async Task<int> ReadAsync(Stream body, byte[] buffer, CancellationToken transfer, CancellationToken ct)
+    {
+        using var idle = CancellationTokenSource.CreateLinkedTokenSource(transfer);
+        idle.CancelAfter(IdleTimeout);
+        try
+        {
+            transfer.ThrowIfCancellationRequested();
+            return await body.ReadAsync(buffer, idle.Token);
+        }
+        catch (Exception e) when (e is OperationCanceledException or IOException && transfer.IsCancellationRequested)
+        {
+            ct.ThrowIfCancellationRequested();
+            throw new SiteHeldException();
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            throw new EngineException("The server stopped sending data", transient: true);
+        }
+        catch (IOException e) when (!ct.IsCancellationRequested)
+        {
+            throw new EngineException($"The connection broke: {e.Message}", e, transient: true);
         }
     }
 
-    /// <summary>A Segment error worth retrying.</summary>
-    sealed class TransientException(string message) : Exception(message);
-
-    /// <summary>Read that fails (IOException) when the server sends nothing for <see cref="IdleTimeout"/>.</summary>
-    static async Task<int> ReadAsync(Stream body, byte[] buffer, CancellationToken ct)
+    // One deadline across hops and body reads. Pause only the network timer
+    // while waiting for admission, leaving caller cancellation in force.
+    internal sealed class NetworkBudget(CancellationToken ct, TimeSpan timeout) : IDisposable
     {
-        using var idle = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        idle.CancelAfter(IdleTimeout);
-        try { return await body.ReadAsync(buffer, idle.Token); }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        readonly Stopwatch elapsed = new();
+        readonly CancellationTokenSource source = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        public CancellationToken Token => source.Token;
+        public void Pause()
         {
-            throw new IOException("The server stopped sending data");
+            elapsed.Stop();
+            source.CancelAfter(Timeout.InfiniteTimeSpan);
         }
+        public void Start()
+        {
+            var remaining = timeout - elapsed.Elapsed;
+            if (remaining <= TimeSpan.Zero) throw new EngineException("The server did not answer in time", transient: true);
+            source.CancelAfter(remaining);
+            elapsed.Start();
+        }
+        public void Dispose() => source.Dispose();
     }
 
     /// <summary>
     /// GET <paramref name="request"/> (optionally a byte range), following redirects by hand: the Cookie
     /// header is only sent while the host is still the original one and the address hasn't dropped from https to http. Headers only; the body is streamed.
     /// </summary>
-    async Task<HttpResponseMessage> SendAsync(FileRequest request, (long From, long? To)? range, CancellationToken ct)
+    async Task<Transfer> SendAsync(FileRequest request, (long From, long? To)? range, CancellationToken ct,
+        NetworkBudget? budget = null)
     {
         var url = new Uri(request.Url);
         var originalHost = url.Host;
@@ -608,25 +646,58 @@ public sealed class FileEngine : IFileEngine, IDisposable
                     message.Headers.TryAddWithoutValidation(name, value);
             message.Headers.AcceptEncoding.ParseAdd("identity");
 
-            // A server that takes the connection but never answers must not hold a worker for ever (retried).
-            HttpResponseMessage response;
-            var answer = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            var transfer = await SendHopAsync(message, request.Url, ct, budget);
+            var response = transfer.Response;
+            if ((int)response.StatusCode is not (>= 300 and < 400) || response.Headers.Location is not { } location)
+                return transfer;
+            transfer.Dispose();
+            if (hop == MaxRedirects) throw new EngineException("The server redirected too many times");
+            url = location.IsAbsoluteUri ? location : new Uri(url, location);
+            if (url.Scheme is not ("http" or "https")) throw new EngineException("The server redirected to a non-web address");
+        }
+    }
+
+    sealed class Transfer(HttpResponseMessage response, SitePolicy.Permit? permit, CancellationToken ct) : IDisposable
+    {
+        public HttpResponseMessage Response => response;
+        public CancellationToken Token => permit?.Token ?? ct;
+        public void Dispose()
+        {
+            response.Dispose();
+            permit?.Dispose();
+        }
+    }
+
+    async Task<Transfer> SendHopAsync(HttpRequestMessage message, string initialUrl, CancellationToken ct, NetworkBudget? budget)
+    {
+        budget?.Pause();
+        var permit = sites == null ? null : await sites.BeginHttpAsync(message.RequestUri!.AbsoluteUri, ct, initialUrl);
+        HttpResponseMessage? response = null;
+        try
+        {
+            using var answer = CancellationTokenSource.CreateLinkedTokenSource(permit?.Token ?? ct);
+            budget?.Start();
             answer.CancelAfter(AnswerTimeout);
             try { response = await http.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, answer.Token); }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested && permit?.Token.IsCancellationRequested == true)
+            {
+                throw new SiteHeldException();
+            }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested)
             {
-                throw new TransientException("The server did not answer");
+                throw new EngineException("The server did not answer", transient: true);
             }
-            finally { answer.Dispose(); }
-            if ((int)response.StatusCode is >= 300 and < 400 && response.Headers.Location is { } location)
-            {
-                response.Dispose();
-                if (hop == MaxRedirects) throw new EngineException("The server redirected too many times");
-                url = location.IsAbsoluteUri ? location : new Uri(url, location);
-                if (url.Scheme is not ("http" or "https")) throw new EngineException("The server redirected to a non-web address");
-                continue;
-            }
-            return response;
+            var status = (int)response.StatusCode;
+            permit?.ReportHeaders(status,
+                response.Headers.TryGetValues("Retry-After", out var delays) ? delays.FirstOrDefault() : null,
+                stop: status is >= 400 and < 600 && SitePolicy.IsStopInstruction(response.ReasonPhrase));
+            return new Transfer(response, permit, ct);
+        }
+        catch
+        {
+            response?.Dispose();
+            permit?.Dispose();
+            throw;
         }
     }
 
@@ -641,7 +712,7 @@ public sealed class FileEngine : IFileEngine, IDisposable
 
     /// <summary>
     /// GET a small resource whole (or <paramref name="range"/> of it) into memory: a playlist, a key, a stream Fragment.
-    /// Network errors, 5xx and broken connections are retried a few times. <paramref name="received"/> counts bytes as
+    /// Reports failure to the scheduler. <paramref name="received"/> counts bytes as
     /// they arrive (progress). More than <paramref name="maxBytes"/> fails.
     /// </summary>
     internal async Task<byte[]> GetBytesAsync(FileRequest request, (long From, long? To)? range, long maxBytes,
@@ -652,47 +723,38 @@ public sealed class FileEngine : IFileEngine, IDisposable
     /// playlist are resolved against it, as players do).
     /// </summary>
     internal async Task<(byte[] Bytes, Uri Url)> GetWithUrlAsync(FileRequest request, (long From, long? To)? range, long maxBytes,
-        Action<int>? received, CancellationToken ct)
+        Action<int>? received, CancellationToken ct, NetworkBudget? budget = null)
     {
-        var failures = 0;
+        if (budget != null) ct = budget.Token;
         var buffer = new byte[BufferSize];
-        while (true)
+        var counted = 0L;
+        try
         {
-            var counted = 0L;
-            try
+            using var transfer = await SendAsync(request, range, ct, budget);
+            var response = transfer.Response;
+            EnsureSuccess(response);
+            if (range is { } r && response.StatusCode != HttpStatusCode.PartialContent)
+                throw new EngineException("The server did not send the part of the stream that was asked for");
+            var expected = response.Content.Headers.ContentLength;
+            if (expected > maxBytes) throw new EngineException("A piece of the stream is unexpectedly large");
+            using var memory = new MemoryStream(expected is > 0 ? (int)expected.Value : 0);
+            await using var body = await response.Content.ReadAsStreamAsync(ct);
+            int n;
+            while ((n = await ReadAsync(body, buffer, transfer.Token, ct)) > 0)
             {
-                using var response = await SendAsync(request, range, ct);
-                if ((int)response.StatusCode >= 500) throw new TransientException($"The server answered {(int)response.StatusCode} {response.ReasonPhrase}");
-                EnsureSuccess(response);
-                if (range is { } r && response.StatusCode != HttpStatusCode.PartialContent)
-                    throw new EngineException("The server did not send the part of the stream that was asked for");
-                var expected = response.Content.Headers.ContentLength;
-                if (expected > maxBytes) throw new EngineException("A piece of the stream is unexpectedly large");
-                using var memory = new MemoryStream(expected is > 0 ? (int)expected.Value : 0);
-                await using var body = await response.Content.ReadAsStreamAsync(ct);
-                int n;
-                while ((n = await ReadAsync(body, buffer, ct)) > 0)
-                {
-                    if (memory.Length + n > maxBytes) throw new EngineException("A piece of the stream is unexpectedly large");
-                    memory.Write(buffer, 0, n);
-                    counted += n;
-                    received?.Invoke(n);
-                }
-                if (expected is { } e && memory.Length != e) throw new TransientException("The connection closed early");
-                return (memory.ToArray(), response.RequestMessage?.RequestUri ?? new Uri(request.Url));
+                if (memory.Length + n > maxBytes) throw new EngineException("A piece of the stream is unexpectedly large");
+                memory.Write(buffer, 0, n);
+                counted += n;
+                received?.Invoke(n);
             }
-            catch (Exception e) when (!ct.IsCancellationRequested && e is TransientException or HttpRequestException or IOException)
-            {
-                if (counted > 0) received?.Invoke((int)-counted); // the retry counts them again
-                if (++failures > SegmentRetries)
-                    throw new EngineException(e is HttpRequestException h ? NetworkMessage(h) : e.Message, e);
-                await Task.Delay(TimeSpan.FromMilliseconds(250 * (1 << failures)), ct);
-            }
-            catch (OperationCanceledException) when (counted > 0)
-            {
-                received?.Invoke((int)-counted); // stopped half-way: nothing of it is kept
-                throw;
-            }
+            if (expected is { } e && memory.Length != e) throw new EngineException("The connection closed early", transient: true);
+            return (memory.ToArray(), response.RequestMessage?.RequestUri ?? new Uri(request.Url));
+        }
+        catch (Exception error)
+        {
+            if (counted > 0) received?.Invoke((int)-counted);
+            if (error is HttpRequestException h) throw new EngineException(NetworkMessage(h), h);
+            throw;
         }
     }
 
@@ -701,7 +763,7 @@ public sealed class FileEngine : IFileEngine, IDisposable
         if (r.IsSuccessStatusCode) return;
         var code = (int)r.StatusCode;
         var reason = string.IsNullOrWhiteSpace(r.ReasonPhrase) ? r.StatusCode.ToString() : r.ReasonPhrase;
-        throw new EngineException($"The server answered {code} {reason}");
+        throw new EngineException($"The server answered {code} {reason}", statusCode: code);
     }
 
     static string NetworkMessage(HttpRequestException e) =>

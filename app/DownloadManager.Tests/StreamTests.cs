@@ -372,7 +372,7 @@ public class StreamTests
     [InlineData("data_key")]   // an AES key given as a data: address
     [InlineData("empty_range")] // a zero-length byte range
     [InlineData("segment_500")] // the first Fragment never comes: never playable on the App's link meanwhile
-    public async Task Streams_the_app_cannot_fetch_are_downloaded_by_yt_dlp(string kind)
+    public async Task Only_an_unsupported_stream_falls_back_to_yt_dlp(string kind)
     {
         await using var server = new FileServer();
         var odd = kind switch
@@ -403,6 +403,18 @@ public class StreamTests
         var response = await client.PostAsJsonAsync("/api/downloads", new { mediaUrl = url, formatId = "best", title = "Fallback" });
         var id = Id((await response.Content.ReadFromJsonAsync<JsonObject>())!);
 
+        if (kind is "m3u8_404" or "segment_500")
+        {
+            var failed = await WaitFor(client, id, d => State(d) == "Failed" || d["retryAt"] != null, "failed or waiting to retry");
+            if (kind == "m3u8_404") Assert.Contains("404", (string?)failed["errorMessage"]);
+            else
+            {
+                Assert.Equal("Retry 1 of 3", (string?)failed["waitReason"]);
+                Assert.Single(server.Requests($"/odd-{kind}/s.ts"));
+            }
+            Assert.Empty(YtDlpFake.Calls(url));
+            return;
+        }
         var done = await WaitFor(client, id, d =>
         {
             // A player started on the App's own link now would lose it when yt-dlp takes over.

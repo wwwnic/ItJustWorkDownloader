@@ -19,14 +19,16 @@ function DownloadRow({ download: d, settings, selected, onSelect, onChanged }) {
           onChange={() => {}} onClick={(e) => onSelect(d.id, e.shiftKey)} />
       </td>
       <td className="title" title={name}>
-        <span className="kind" title={pageUrl || d.mediaUrl || d.pageUrl} aria-label={d.kind === 'File' ? 'File' : 'Video'}>{d.kind === 'File' ? '📄' : '🎬'}</span>
+        <span className="kind" title={(pageUrl || d.mediaUrl || d.pageUrl)?.split(/[?#]/)[0]} aria-label={d.kind === 'File' ? 'File' : 'Video'}>{d.kind === 'File' ? '📄' : '🎬'}</span>
         {name}
       </td>
       <td data-label="Format">
         {count ? <span className="connection-count" title={format} aria-label={format}>{count[1]} conn.</span> : format}
       </td>
       <td className="state-cell">
-        <span className={`state state-${d.state.toLowerCase()}`}>{d.state}</span>
+        <span className={`state state-${d.state.toLowerCase()}`}>{d.heldSite ? 'Site paused' : d.waitReason || d.state}</span>
+        {d.heldSite && <div className="muted">{d.waitReason}</div>}
+        {d.retryAt && <div className="muted">Next attempt after {new Date(d.retryAt).toLocaleTimeString()}</div>}
         {d.state === 'Failed' && d.errorMessage && <div className="reason">{d.errorMessage}</div>}
       </td>
       <td className="progress">

@@ -68,6 +68,8 @@ td.progress { white-space: nowrap; }
 .state-downloading { color: var(--accent); }
 .state-waiting { color: var(--muted); }
 .state-paused { color: var(--paused); }
+.site-pause { background: var(--surface); border-left: 3px solid var(--paused); padding: .6rem; margin: .5rem 0; overflow-wrap: anywhere; }
+.state-cell .muted { max-width: 18rem; overflow-wrap: anywhere; }
 .state-done { color: var(--success); }
 .state-failed { color: var(--error); }
 .reason { font-size: .8rem; color: var(--error); max-width: 260px; }

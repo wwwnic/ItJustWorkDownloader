@@ -24,6 +24,7 @@ public sealed class AppFactory : WebApplicationFactory<Program>
     public string DownloadFolder { get; }
     /// <summary>Built web page folder (empty by default; never the real wwwroot).</summary>
     public string WebPageDir { get; }
+    public TimeProvider? Clock { get; init; }
 
     readonly bool ownsRootDir;
 
@@ -86,6 +87,7 @@ public sealed class AppFactory : WebApplicationFactory<Program>
         if (TrayYadPath is not null) builder.UseSetting("TrayYadPath", TrayYadPath);
         builder.ConfigureTestServices(s =>
         {
+            if (Clock is not null) s.AddSingleton<TimeProvider>(Clock);
             s.AddSingleton<IShellOpener>(Shell); // never open a real browser or file
             s.AddSingleton<IFolderOpener>(FolderOpener); // never open real windows
             s.AddSingleton<IPlayerLauncher>(Player); // never start a real player

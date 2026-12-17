@@ -22,13 +22,14 @@ public static class FormatsEndpoint
     public sealed record Response(string Title, IReadOnlyList<Format> Formats, string SourceUrl, string Source, string Reader = "yt-dlp");
 
     public static void MapFormatsEndpoint(this IEndpointRouteBuilder app) =>
-        app.MapPost("/api/formats", async (Request? body, FormatLister lister, CancellationToken ct) =>
+        app.MapPost("/api/formats", async (Request? body, FormatLister lister, SitePolicy sites, CancellationToken ct) =>
         {
             var page = Clean(body?.PageUrl);
             var media = Clean(body?.MediaUrl);
             if (page is null && media is null)
                 return Results.BadRequest(new { error = "bad_request", message = "pageUrl or mediaUrl is required" });
             if (page == media) media = null; // the tab's own address is the video
+            using var origin = sites.Origin(page ?? media!);
             var headers = RequestHeaders.From(body!.Referrer, body.Origin, body.UserAgent, body.Cookies);
             // One deadline for the whole answer, waits for a free yt-dlp included, under the Extension's 190 s.
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -63,12 +64,23 @@ public static class FormatsEndpoint
 /// </summary>
 public sealed class FormatLister(IEngine engine, QuickFormats quick, SiteVerdicts verdicts)
 {
-    public sealed record Outcome(FormatsEndpoint.Response? Response, string? Error);
+    public sealed record Outcome(FormatsEndpoint.Response? Response, string? Error, EngineException? Failure = null);
 
     /// <summary>The longest one List Formats answer may take (the Extension gives up after 190 s).</summary>
     public static readonly TimeSpan Deadline = TimeSpan.FromSeconds(175);
 
     public async Task<Outcome> ListAsync(string? page, string? media, string? kind, RequestHeaders? headers, CancellationToken ct)
+    {
+        try { return await FindAsync(page, media, kind, headers, ct); }
+        catch (EngineException e) { return new(null, e.Message, e); }
+    }
+
+    // Only a format/extractor mismatch should try another route. Never work around
+    // a refusal or spend additional attempts after a network failure.
+    static bool AllowFallback(EngineException e) =>
+        e is not SiteHeldException && e.StatusCode is null && e.InnerException is null && !RetryPolicy.IsTransient(e);
+
+    async Task<Outcome> FindAsync(string? page, string? media, string? kind, RequestHeaders? headers, CancellationToken ct)
     {
         if (media is null) return await PageOnlyAsync(page!, ct);
         if (page is null) return await MediaAsync(media, kind, headers, ct);
@@ -90,10 +102,21 @@ public sealed class FormatLister(IEngine engine, QuickFormats quick, SiteVerdict
 
         using var both = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var quickTask = quick.ListAsync(media, kind, headers, both.Token);
-        var first = await PageAsync(page, true, ct);
+        Outcome first;
+        try
+        {
+            first = await PageAsync(page, true, ct);
+            if (first.Response is not null) verdicts.Set(host, SiteVerdict.Page);
+        }
+        catch
+        {
+            both.Cancel();
+            try { await quickTask; }
+            catch (Exception e) when (e is OperationCanceledException or EngineException) { }
+            throw;
+        }
         if (first.Response is not null)
         {
-            verdicts.Set(host, SiteVerdict.Page);
             both.Cancel();
             try { await quickTask; }
             catch (OperationCanceledException) { } // cancelled just above: its answer isn't needed
@@ -129,7 +152,7 @@ public sealed class FormatLister(IEngine engine, QuickFormats quick, SiteVerdict
     async Task<Outcome> YtDlpAsync(string media, RequestHeaders? headers, CancellationToken ct)
     {
         try { return new(Media(await engine.ListFormatsAsync(media, headers, ct), media, "yt-dlp"), null); }
-        catch (EngineException e) { return new(null, e.Message); }
+        catch (EngineException e) when (AllowFallback(e)) { return new(null, e.Message, e); }
     }
 
     /// <summary>yt-dlp on the page URL, as the browser shows it (no player headers).</summary>
@@ -140,7 +163,7 @@ public sealed class FormatLister(IEngine engine, QuickFormats quick, SiteVerdict
             var list = await engine.ListFormatsAsync(page, null, ct, realExtractorsOnly);
             return new(new FormatsEndpoint.Response(list.Title, list.Formats, page, "page"), null);
         }
-        catch (EngineException e) { return new(null, e.Message); }
+        catch (EngineException e) when (AllowFallback(e)) { return new(null, e.Message, e); }
     }
 }
 

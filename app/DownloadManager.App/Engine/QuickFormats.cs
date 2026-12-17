@@ -7,11 +7,11 @@ namespace DownloadManager.App.Engine;
 /// Quick Formats: the Formats of a media URL listed by the App itself, without starting yt-dlp, when it is a plain
 /// video file or an HLS playlist. Fetched through the File Engine with the player's headers. Ids are yt-dlp format
 /// selectors, so Create Download (yt-dlp resolving the chosen Format, then the Stream Engine) works as for yt-dlp's own
-/// list. Anything else, and anything that fails, is "not quick" (null): the caller asks yt-dlp, as before.
+/// list. Unsupported shapes return null for yt-dlp. Refusals and network failures propagate.
 /// </summary>
 public sealed class QuickFormats(FileEngine files)
 {
-    /// <summary>The whole quick listing gives up after this (then yt-dlp lists it).</summary>
+    /// <summary>Timeout for the whole quick listing.</summary>
     public static readonly TimeSpan Timeout = TimeSpan.FromSeconds(8);
 
     const long MaxPlaylistBytes = 4L << 20;
@@ -65,22 +65,24 @@ public sealed class QuickFormats(FileEngine files)
         if (shape is null) return null;
         var request = new FileRequest(url, headers?.Referrer, headers?.Cookies, headers?.UserAgent,
             headers?.Origin is { } origin ? [KeyValuePair.Create("Origin", origin)] : null);
-        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        cts.CancelAfter(Timeout);
         try
         {
-            var formats = shape == "hls" ? await HlsAsync(request, cts.Token) : await FileAsync(request, kind, cts.Token);
+            var formats = shape == "hls" ? await HlsAsync(request, ct) : await FileAsync(request, kind, ct);
             return formats is null ? null : new FormatList(TitleOf(url), formats);
         }
-        catch (Exception) when (!ct.IsCancellationRequested)
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            return null; // timeout, network, unreadable, unsupported: yt-dlp will say
+            throw new EngineException("The server did not answer in time", transient: true);
+        }
+        catch (Exception e) when (e is StreamUnsupportedException or FormatException or OverflowException)
+        {
+            return null;
         }
     }
 
     async Task<IReadOnlyList<Format>?> FileAsync(FileRequest request, string? kind, CancellationToken ct)
     {
-        var probe = await files.ProbeAsync(request, ct);
+        var probe = await files.ProbeAsync(request, ct, Timeout);
         var type = probe.ContentType ?? "";
         if (type.StartsWith("text/", StringComparison.Ordinal) || type.Contains("json") || type.Contains("xml")
             || type.Contains("mpegurl")) return null; // an error page or a playlist in disguise: yt-dlp
@@ -103,7 +105,8 @@ public sealed class QuickFormats(FileEngine files)
 
     async Task<IReadOnlyList<Format>?> HlsAsync(FileRequest request, CancellationToken ct)
     {
-        var (bytes, landed) = await files.GetWithUrlAsync(request, null, MaxPlaylistBytes, null, ct);
+        using var budget = new FileEngine.NetworkBudget(ct, Timeout);
+        var (bytes, landed) = await files.GetWithUrlAsync(request, null, MaxPlaylistBytes, null, ct, budget);
         var text = Encoding.UTF8.GetString(bytes);
         var master = HlsMaster.Parse(text, landed);
         if (master is null)
@@ -118,7 +121,7 @@ public sealed class QuickFormats(FileEngine files)
         var best = master.Variants.MaxBy(v => (v.Height, v.Bandwidth))!;
         // The player's cookies are for the master playlist's host only (as StreamEngine.RequestFor sends them).
         var cookies = SameHost(request.Url, best.Url) ? request.Cookies : null;
-        var (mediaBytes, mediaUrl) = await files.GetWithUrlAsync(request with { Url = best.Url, Cookies = cookies }, null, MaxPlaylistBytes, null, ct);
+        var (mediaBytes, mediaUrl) = await files.GetWithUrlAsync(request with { Url = best.Url, Cookies = cookies }, null, MaxPlaylistBytes, null, ct, budget);
         var media = HlsPlaylist.Parse(Encoding.UTF8.GetString(mediaBytes), mediaUrl);
         var duration = Duration(media);
 

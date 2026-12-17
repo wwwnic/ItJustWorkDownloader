@@ -255,10 +255,8 @@ public class FormatsTests
         var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
         Assert.Equal("not_supported", body.GetProperty("error").GetString());
         Assert.Contains("403 Forbidden", body.GetProperty("message").GetString());
-        // Page with real extractors only, media, then the page with the generic extractor as a last try.
-        Assert.Equal(2, YtDlpFake.Calls(page).Count);
-        Assert.Contains("-generic", string.Join(" ", YtDlpFake.Calls(page)[0]));
-        Assert.DoesNotContain("--use-extractors", YtDlpFake.Calls(page)[1]);
+        // A media refusal stops the lookup before another page request.
+        Assert.Contains("-generic", string.Join(" ", Assert.Single(YtDlpFake.Calls(page))));
         Assert.Single(YtDlpFake.Calls(media));
     }
 

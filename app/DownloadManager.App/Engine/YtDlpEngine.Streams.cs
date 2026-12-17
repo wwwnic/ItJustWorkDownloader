@@ -20,7 +20,7 @@ public sealed partial class YtDlpEngine
 
     /// <summary>Args asking yt-dlp where the streams of one Format are (info dict of the chosen Format, no download).</summary>
     internal static IReadOnlyList<string> ResolveArgs(DownloadRequest r, IReadOnlyList<string>? headerArgs = null) =>
-        ["-J", "--no-playlist", "--no-warnings", "-f", r.FormatId, .. headerArgs ?? [], "--", r.Url];
+        ["-J", "--no-playlist", .. SingleAttempt, "-f", r.FormatId, .. headerArgs ?? [], "--", r.Url];
 
     /// <summary>
     /// The streams of <paramref name="request"/>'s Format when the App can fetch them itself (plain files, VOD HLS,
@@ -29,16 +29,13 @@ public sealed partial class YtDlpEngine
     async Task<StreamPlan?> ResolveAsync(DownloadRequest request, CancellationToken ct)
     {
         if (request.FormatId == ExtractedAudioFormatId) return null;
-        ProcessResult r;
-        try
-        {
-            r = await WithHeaderArgsAsync(request.Url, request.Headers, headerArgs =>
-                RunYtDlpAsync(ResolveArgs(request, headerArgs), ResolveTimeout, "yt-dlp timed out", ct));
-        }
-        catch (EngineException) { return null; }
-        if (r.ExitCode != 0) return null;
+        var r = await WithHeaderArgsAsync(request.Url, request.Headers, headerArgs =>
+            RunNetworkAsync(request.Url, ResolveArgs(request, headerArgs), ct, timeout: ResolveTimeout));
         try { return StreamPlanParser.Parse(r.StdOut); }
-        catch (Exception e) when (e is JsonException or FormatException or InvalidOperationException or UriFormatException) { return null; }
+        catch (Exception e) when (e is JsonException or FormatException or InvalidOperationException or UriFormatException)
+        {
+            throw new EngineException("yt-dlp returned unreadable stream information", e);
+        }
     }
 }
 

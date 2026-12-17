@@ -22,7 +22,7 @@ Version (startup check):
 
 List Formats (`YtDlpEngine.FormatsArgs`):
 
-    yt-dlp -J --no-playlist --no-warnings [--use-extractors default,-generic] -- <url>
+    yt-dlp -J --no-playlist [--use-extractors default,-generic] -- <url>
 
 `--use-extractors default,-generic` (the App's first look at a page, see `FormatsEndpoint`): a scenario with
 `GenericOnly` (or none at all) fails with `ERROR: No suitable extractor found for URL <url>`, unless
@@ -35,17 +35,23 @@ verbatim. `Info` null → `InfoFailure` (stderr + exit code).
 
 Resolve a Format's streams (`YtDlpEngine.ResolveArgs`, before each Download):
 
-    yt-dlp -J --no-playlist --no-warnings -f <format_id> [header args] -- <url>
+    yt-dlp -J --no-playlist -f <format_id> [header args] -- <url>
+
+Set `ResolveWarning` to simulate a warning during a lookup. Set `AfterWarningDelayMs`
+to keep the process alive after flushing the warning. The App monitors stderr during the run,
+stops the process on a restriction and reads any remaining buffered headers.
 
 stdout = the info dict of the chosen Format: `requested_formats[]` (picture + sound) or a top-level `url`,
 `protocol` (`https`, `m3u8_native`, `http_dash_segments` with `fragments[]` / `fragment_base_url`), `ext`,
 `vcodec`, `acodec`, `http_headers`. The App then fetches those streams itself (`StreamEngine`). The fake
-prints `FakeScenario.Resolved`; null → the call fails and the App runs the yt-dlp download below.
+prints `FakeScenario.Resolved`. A null value returns an empty object for a format only yt-dlp can download.
+Set `ResolveFailure` to report a failure instead. All three network operations use
+`--retries 0 --fragment-retries 0 --extractor-retries 0 --abort-on-unavailable-fragments`.
 `YtDlpFake.Calls(url)` leaves these calls out; `YtDlpFake.ResolveCalls(url)` lists them.
 
 Download (`YtDlpEngine.DownloadArgs`):
 
-    yt-dlp --newline --no-playlist --no-warnings --continue
+    yt-dlp --newline --no-playlist --continue
            --progress --progress-template "download:DMPROG|%(progress.status)s|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s"
            --print "after_move:DMFILE|%(filepath)s"
            --ffmpeg-location <ffmpeg> -f <format_id> -o "<folder>/<name>.%(ext)s" -- <url>

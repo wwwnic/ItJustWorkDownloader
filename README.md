@@ -37,9 +37,28 @@ Files go to `Downloads\DownloadManager` in your user folder.
 ### Add several links at once
 
 Open the download list, choose **Add URLs**, paste one HTTP or HTTPS link per line, and click **Add to queue**.
-The App checks links in order. **Settings → Max simultaneous downloads** controls how many files and videos
+Accepted links appear immediately. The App checks a few links ahead, starting checks for the same host
+at least two seconds apart. Paste individual video links for a batch. A channel URL won't import all its videos.
+**Settings → Max simultaneous downloads** controls how many files and videos
 can download at once (1–16, default 3), including downloads started by **Play**. Raising the limit starts
 waiting downloads immediately. Lowering it lets active downloads finish before filling free slots.
+
+Temporary network failures get up to three retries after 5, 15 and 60 seconds. The retry count resets
+when the download finishes more segments or fragments than it did on any earlier failed attempt.
+Repeating the same portion of a file does not reset it. While offline, the App
+waits for connectivity and staggers the first checks and downloads when it returns.
+A site's rate limit suspends active downloads from that site and takes priority over scheduled retries. The App waits for the
+server's deadline or shows **Resume site** for an explicit stop or a rate limit without a usable deadline. Other sites can
+continue. The App monitors yt-dlp warnings while it runs. When multiple delays are reported, the
+latest deadline applies. A 429 without its own usable delay still requires **Resume site**.
+When the pause ends, parallel requests wait for one trial response before continuing.
+This wait does not use up the network timeout for file probes or quick format checks.
+Progress made before a site pause or a network outage still counts toward recovery.
+After restarting the App, resume unfinished downloads yourself. Site limits still apply.
+
+For partial HTTP files, the App checks the original and final URLs, size and file version before reusing
+saved bytes. A matching strong ETag is required. A Last-Modified date alone can match different versions
+created in the same second, so in that case the App starts over.
 
 For generated AllDebrid links, paste one per line and choose **Direct file**. Auto also recognizes AllDebrid
 MKV links. Each AllDebrid file uses one continuous connection to avoid repeated range requests. On retry

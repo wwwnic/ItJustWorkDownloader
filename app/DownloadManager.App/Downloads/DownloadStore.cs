@@ -62,6 +62,8 @@ public sealed class DownloadStore
                      ("watch_page_url", "TEXT NULL"),
                      ("source_bytes", "INTEGER NULL"), ("size_exact", "INTEGER NOT NULL DEFAULT 0"),
                      ("duration_seconds", "REAL NULL"),
+                     ("batch_mode", "TEXT NULL"), ("force_duplicate", "INTEGER NOT NULL DEFAULT 0"),
+                     ("duplicate_warning", "INTEGER NOT NULL DEFAULT 0"),
                  })
             if (!HasColumn(column)) Execute($"ALTER TABLE downloads ADD COLUMN {column} {type}");
         Execute($"""
@@ -113,22 +115,32 @@ public sealed class DownloadStore
     const string Columns =
         "page_url, media_url, title, format_id, format_label, state, progress_percent, downloaded_bytes, " +
         "total_bytes, speed, file_path, error_message, created_at, output_stem, waiting_order, kind, referrer, cookies, user_agent, origin, connections, " +
-        "site, search_text, watch_page_url, source_bytes, size_exact, duration_seconds";
+        "site, search_text, watch_page_url, source_bytes, size_exact, duration_seconds, batch_mode, force_duplicate, duplicate_warning";
 
     /// <summary>A Waiting order after every existing one (for a Download becoming Waiting).</summary>
     public long NextWaitingOrder() => Query<long>("SELECT COALESCE(MAX(waiting_order), 0) + 1 FROM downloads");
 
     /// <summary>Inserts <paramref name="d"/> and sets its Id. DuplicateKey: what the "already downloaded" check finds it by.</summary>
-    public void Insert(Download d, string? duplicateKey = null)
+    public void Insert(Download d, string? duplicateKey = null) => InsertBatch([(d, duplicateKey)]);
+
+    internal void InsertBatch(IReadOnlyList<(Download Row, string? Key)> rows)
     {
+        if (rows.Count == 0) return;
         lock (gate)
         {
             using var c = Open();
+            using var tx = c.BeginTransaction();
             using var cmd = c.CreateCommand();
+            cmd.Transaction = tx;
             cmd.CommandText = $"INSERT INTO downloads ({Columns}, duplicate_key) VALUES ({Params}, $duplicate_key); SELECT last_insert_rowid();";
-            Bind(cmd, d);
-            cmd.Parameters.AddWithValue("$duplicate_key", (object?)duplicateKey ?? DBNull.Value);
-            d.Id = (long)cmd.ExecuteScalar()!;
+            foreach (var (d, duplicateKey) in rows)
+            {
+                cmd.Parameters.Clear();
+                Bind(cmd, d);
+                cmd.Parameters.AddWithValue("$duplicate_key", (object?)duplicateKey ?? DBNull.Value);
+                d.Id = (long)cmd.ExecuteScalar()!;
+            }
+            tx.Commit();
             Interlocked.Increment(ref version);
         }
     }
@@ -317,7 +329,7 @@ public sealed class DownloadStore
         {
             using var c = Open();
             using var cmd = c.CreateCommand();
-            cmd.CommandText = "SELECT kind, output_stem, file_path FROM downloads";
+            cmd.CommandText = "SELECT kind, output_stem, file_path FROM downloads WHERE output_stem <> ''";
             using var r = cmd.ExecuteReader();
             var list = new List<(DownloadKind, string, string?)>();
             while (r.Read())
@@ -431,9 +443,8 @@ public sealed class DownloadStore
 
     public Download? Get(long id) => Query("WHERE id = $id", ("$id", id)).SingleOrDefault();
 
-    /// <summary>The Waiting Download first in Waiting order (added, resumed or retried first), if any.</summary>
-    public Download? OldestWaiting() =>
-        Query("WHERE state = $state ORDER BY waiting_order, id LIMIT 1", ("$state", nameof(DownloadState.Waiting))).SingleOrDefault();
+    internal List<Download> Waiting() =>
+        Query("WHERE state = 'Waiting' ORDER BY waiting_order, id");
 
     /// <summary>True when a Download already reserved this output stem (case-insensitive).</summary>
     public bool IsStemTaken(string outputStem) =>
@@ -452,6 +463,9 @@ public sealed class DownloadStore
         P("source_bytes", d.SourceSizeBytes);
         P("size_exact", d.SizeIsExact);
         P("duration_seconds", d.DurationSeconds);
+        P("batch_mode", d.BatchMode);
+        P("force_duplicate", d.ForceDuplicate);
+        P("duplicate_warning", d.DuplicateWarning);
         P("media_url", d.MediaUrl);
         P("title", d.Title);
         P("format_id", d.FormatId);
@@ -482,7 +496,7 @@ public sealed class DownloadStore
         {
             using var c = Open();
             using var cmd = c.CreateCommand();
-            cmd.CommandText = $"SELECT id, {Columns} FROM downloads {tail}";
+            cmd.CommandText = $"SELECT id, {Columns}, duplicate_key FROM downloads {tail}";
             foreach (var (name, value) in args) cmd.Parameters.AddWithValue(name, value);
             using var r = cmd.ExecuteReader();
             var list = new List<Download>();
@@ -516,6 +530,10 @@ public sealed class DownloadStore
                     SourceSizeBytes = r.IsDBNull(25) ? null : r.GetInt64(25),
                     SizeIsExact = r.GetBoolean(26),
                     DurationSeconds = r.IsDBNull(27) ? null : r.GetDouble(27),
+                    BatchMode = r.IsDBNull(28) ? null : r.GetString(28),
+                    ForceDuplicate = r.GetBoolean(29),
+                    DuplicateWarning = r.GetBoolean(30),
+                    LinkUrl = r.GetString(16) == "File" && !r.IsDBNull(31) ? r.GetString(31) : null,
                 });
             }
             return list;

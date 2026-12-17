@@ -36,6 +36,8 @@ builder.Services.AddSingleton<FileEngine>();
 builder.Services.AddSingleton<IFileEngine>(sp => sp.GetRequiredService<FileEngine>());
 builder.Services.AddSingleton<QuickFormats>();
 builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddSingleton(sp => new SitePolicy(sp.GetRequiredService<TimeProvider>(),
+    Path.Combine(Path.GetDirectoryName(sp.GetRequiredService<SettingsStore>().FilePath)!, "site-holds.json")));
 builder.Services.AddSingleton<SiteVerdicts>();
 builder.Services.AddSingleton<FormatLister>();
 builder.Services.AddHostedService<StartupChecks>();
@@ -74,6 +76,9 @@ app.UseExtensionLearning();
 
 app.MapGet("/api/health", () => Results.Ok(new { status = "ok" }));
 app.MapFormatsEndpoint();
+app.MapGet("/api/sites/holds", (SitePolicy sites) => Results.Ok(sites.Holds()));
+app.MapPost("/api/sites/resume", (ResumeSiteBody body, SitePolicy sites) =>
+    sites.Resume(body.Site) ? Results.NoContent() : Results.Conflict(new { message = "This site is not paused manually." }));
 app.MapDownloadEndpoints();
 app.MapListEndpoints();
 app.MapSettingsEndpoints();
@@ -106,3 +111,4 @@ catch (Exception e) when (!throwStartupErrors)
 }
 
 public partial class Program;
+public sealed record ResumeSiteBody(string? Site);

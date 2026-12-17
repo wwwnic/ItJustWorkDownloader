@@ -100,7 +100,8 @@ public class HostPlayerTests
         using var app = new AppFactory();
         using var client = app.CreateAuthedClient();
         var page = YtDlpFake.UniqueUrl("page"); // no scenario: unsupported, like a page embedding a hosting site's player
-        var media = "https://cdn.example/hls/" + Guid.NewGuid().ToString("N") + "/master.m3u8";
+        // DASH goes straight to the scripted tool, with no real network probe of the example host.
+        var media = "https://cdn.example/dash/" + Guid.NewGuid().ToString("N") + "/manifest.mpd";
         YtDlpFake.Register(media, Info());
 
         var response = await client.PostAsJsonAsync("/api/formats",

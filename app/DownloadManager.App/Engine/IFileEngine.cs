@@ -35,4 +35,7 @@ public sealed record FileRequest(string Url, string? Referrer, string? Cookies, 
 /// <param name="FileName">Name from Content-Disposition, if the server gave one.</param>
 /// <param name="ContentType">Media type the server gave (e.g. "video/mp4"), lower case, without parameters.</param>
 public sealed record FileProbe(bool AcceptsRanges, long? Size, string? ETag, string? LastModified, string? FileName,
-    string? ContentType = null);
+    string? ContentType = null)
+{
+    internal string? Resource { get; init; }
+}

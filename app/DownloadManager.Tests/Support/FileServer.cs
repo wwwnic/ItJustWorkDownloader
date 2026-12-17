@@ -75,6 +75,7 @@ public sealed class FileServer : IAsyncDisposable
         lock (seen) seen.Add(req);
 
         if (file is null) { ctx.Response.StatusCode = 404; return; }
+        if (file.RetryAfter is { } delay) ctx.Response.Headers.RetryAfter = delay;
         if (file.RedirectTo is { } target) { ctx.Response.StatusCode = 302; ctx.Response.Headers.Location = target; return; }
         if (file.Status is { } forced) { ctx.Response.StatusCode = forced; return; }
         if (file.RequireCookie is { } cookie && req.Cookie != cookie) { ctx.Response.StatusCode = 403; return; }
@@ -177,6 +178,7 @@ public sealed class ServedFile
     public long? BytesPerSecond { get; set; }
     /// <summary>Every request answers this status.</summary>
     public int? Status { get; set; }
+    public string? RetryAfter { get; set; }
     public string? RedirectTo { get; set; }
     public string? RequireCookie { get; set; }
     public string? RequireReferer { get; set; }

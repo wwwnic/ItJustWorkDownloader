@@ -70,4 +70,9 @@ public sealed record DownloadProgress(double? Percent, long DownloadedBytes, lon
 public sealed record DownloadOutcome(string FilePath);
 
 /// <summary>yt-dlp missing, failed or produced unusable output. Message is user-readable.</summary>
-public sealed class EngineException(string message, Exception? inner = null) : Exception(message, inner);
+public class EngineException(string message, Exception? inner = null, int? statusCode = null, bool transient = false)
+    : Exception(message, inner)
+{
+    public int? StatusCode { get; } = statusCode;
+    internal bool Transient { get; } = transient;
+}

@@ -20,9 +20,12 @@ public sealed class FakeScenario
 
     /// <summary>
     /// Info dict printed for <c>-J -f FORMAT</c> (the chosen Format's streams: requested_formats or url/protocol).
-    /// Null → that call fails, so the App lets yt-dlp download the Format.
+    /// Null → valid metadata without a direct stream, so the App lets yt-dlp download the Format.
     /// </summary>
     public JsonObject? Resolved { get; set; }
+    public FakeFailure? ResolveFailure { get; set; }
+    public string? ResolveWarning { get; set; }
+    public int AfterWarningDelayMs { get; set; }
 
     /// <summary>
     /// Only yt-dlp's generic extractor handles this URL (a web page with a plain video, a media URL): with

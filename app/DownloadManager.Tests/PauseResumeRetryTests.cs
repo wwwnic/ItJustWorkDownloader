@@ -28,7 +28,7 @@ public class PauseResumeRetryTests
         Download = new FakeDownload
         {
             TotalBytes = 1000, ProgressSteps = 2, StepDelayMs = 1, End = FakeEnd.Failure,
-            Failure = new FakeFailure { Stderr = "ERROR: HTTP Error 503: Service Unavailable" },
+            Failure = new FakeFailure { Stderr = "ERROR: HTTP Error 403: Forbidden" },
         },
     };
 
@@ -122,7 +122,7 @@ public class PauseResumeRetryTests
         using var client = app.CreateAuthedClient();
         var (url, id) = await Create(client, Failure());
         var failed = await WaitForState(client, id, "Failed");
-        Assert.Equal("HTTP Error 503: Service Unavailable", (string)failed["errorMessage"]!);
+        Assert.Equal("HTTP Error 403: Forbidden", (string)failed["errorMessage"]!);
         YtDlpFake.Register(url, Success());
 
         var retried = await ActOk(client, id, "retry");

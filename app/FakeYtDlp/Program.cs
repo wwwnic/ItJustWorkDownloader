@@ -45,8 +45,14 @@ scenario ??= new FakeScenario();
 if (cli.DumpJson && cli.Format is not null)
 {
     // The App asking where the streams of the chosen Format are (info dict of that Format).
-    if (scenario.Resolved is null) return Fail(new FakeFailure { Stderr = "ERROR: [fake] no resolved Format scripted for {url}" });
-    stdout.WriteLine(scenario.Resolved.ToJsonString());
+    if (scenario.ResolveFailure is { } failure) return Fail(failure);
+    if (scenario.ResolveWarning is { } warning && !args.Contains("--no-warnings"))
+    {
+        stderr.WriteLine("WARNING: " + warning);
+        stderr.Flush();
+        if (scenario.AfterWarningDelayMs > 0) Thread.Sleep(scenario.AfterWarningDelayMs);
+    }
+    stdout.WriteLine(scenario.Resolved?.ToJsonString() ?? "{}");
     return 0;
 }
 
@@ -168,6 +174,7 @@ sealed class Cli
         "-o", "--output", "-f", "--format", "--progress-template", "--print", "-O",
         "--ffmpeg-location", "-P", "--paths", "--encoding", "-N", "--concurrent-fragments",
         "--referer", "--user-agent", "--add-headers", "--cookies", "--plugin-dirs", "--use-extractors",
+        "--retries", "--fragment-retries", "--extractor-retries",
     };
     static readonly HashSet<string> Stages = new(StringComparer.Ordinal)
     {

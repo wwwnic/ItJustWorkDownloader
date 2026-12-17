@@ -29,7 +29,7 @@ public static class PlaybackEndpoints
         app.MapMethods("/play/{key}/{id:long}/{**rest}", ["GET", "HEAD"],
             (string key, long id, string? rest, HttpContext ctx, DownloadScheduler s) => ServeAsync(key, id, rest ?? "", ctx, s));
 
-        // Play → starts it if Paused, Waiting or Failed (ahead of the queue), then VLC on its Playback Link.
+        // Play opens a finished file directly. Otherwise start/resume it and use its Playback Link.
         // 200 {playUrl}; VLC missing → 422 vlc_not_found (with playUrl); can't be played before it is done → 409.
         app.MapPost("/api/downloads/{id:long}/play", async (long id, HttpContext ctx, DownloadScheduler s, IPlayerLauncher player) =>
         {
@@ -47,7 +47,8 @@ public static class PlaybackEndpoints
                 });
             var origin = Origin(ctx);
             var url = origin + path;
-            var slave = s.PlaybackOf(id) is { } p && ready.State != DownloadState.Done
+            var finished = ready.State == DownloadState.Done;
+            var slave = !finished && s.PlaybackOf(id) is { } p
                 ? PlaybackLinks.SlavePath(s.PlayKey(id), id, p.Tracks) is { } sp ? origin + sp : null
                 : null;
             var exe = player.Find();
@@ -58,7 +59,11 @@ public static class PlaybackEndpoints
                     message = "VLC was not found. Install it, or set where it is in Settings. You can also copy the link into another player.",
                     playUrl = url,
                 });
-            try { player.Open(exe, url, slave, ready.Title); }
+            try
+            {
+                if (finished) player.Open(exe, ready.FilePath!, null, null);
+                else player.Open(exe, url, slave, ready.Title);
+            }
             catch (Exception e)
             {
                 return Results.Json(new { error = "play_failed", message = $"Could not start VLC: {e.Message}", playUrl = url },

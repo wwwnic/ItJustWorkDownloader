@@ -63,16 +63,17 @@ export default function AddUrls({ onChanged }) {
               </label>
               <small>Auto recognizes common file links and selects the best available quality for videos.
                 For file links without an extension, choose Direct file.</small>
-              <small>Downloads start in order. Change the simultaneous download limit in Settings.</small>
+              <small>Links are checked in the background. Change the simultaneous download limit in Settings.</small>
             </>
           ) : (
             <>
-              <div role="status">{results.length - skipped.length} added · {skipped.length} skipped</div>
+              <div role="status">{results.length - skipped.length} queued · {skipped.length} skipped</div>
+              <small>Follow checks and downloads in the Download List.</small>
               {skipped.length > 0 && <ul>
                 {skipped.map(item => (
                   <li key={item.line}>
                     <strong>Line {item.line}</strong> — {item.message}
-                    <small>{lines[item.line - 1]}</small>
+                    <small>{lines[item.line - 1].split(/[?#]/)[0]}</small>
                     {item.status === 'duplicate' &&
                       <button type="button" disabled={busy} onClick={() => submit(item)}>Download anyway</button>}
                   </li>
@@ -80,7 +81,7 @@ export default function AddUrls({ onChanged }) {
               </ul>}
             </>
           )}
-          {busy && <small role="status">Checking links in order. You can close this box and follow downloads in the list.</small>}
+          {busy && <small role="status">Adding links to the queue…</small>}
           {error && <div className="error" role="alert">{error}</div>}
           <div className="url-buttons">
             {!results && <button disabled={busy || !count} type="submit">Add to queue ({count})</button>}

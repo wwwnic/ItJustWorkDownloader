@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using DownloadManager.App.Engine;
+using DownloadManager.App.Http;
 using DownloadManager.App.Playback;
 using DownloadManager.App.Settings;
 
@@ -43,8 +44,9 @@ public sealed record DeleteResult(long Id, bool FileDeleted);
 /// Stopping the App cancels the Engine runs without touching their stored state; the next
 /// startup turns Downloading/Waiting into Paused.
 /// </summary>
-public sealed class DownloadScheduler(
-    DownloadStore store, IEngine engine, IFileEngine fileEngine, AppSettings settings, ILogger<DownloadScheduler> log)
+public sealed partial class DownloadScheduler(
+    DownloadStore store, IEngine engine, IFileEngine fileEngine, AppSettings settings, ILogger<DownloadScheduler> log,
+    FormatLister formats, TimeProvider? timeProvider = null, SitePolicy? sites = null)
     : IHostedService
 {
     /// <summary>Default number downloading at once; the rest are Waiting.</summary>
@@ -98,6 +100,9 @@ public sealed class DownloadScheduler(
             {
                 d.Pause();
                 store.Update(d);
+                CancelCheck(id);
+                ClearRecovery(id);
+                StartWaiting();
                 return d;
             }
         }
@@ -116,7 +121,20 @@ public sealed class DownloadScheduler(
     /// <summary>Retry: Failed → Waiting (last in Waiting order; error message cleared). Null when unknown.</summary>
     /// <exception cref="InvalidTransitionException">Not Failed.</exception>
     public Task<Download?> RetryAsync(long id) =>
-        Task.FromResult(MoveToWaiting(id, (d, order) => d.Retry(order)));
+        Task.FromResult(MoveToWaiting(id, (d, order) =>
+        {
+            if (d.DuplicateWarning) throw new InvalidTransitionException("Choose Download anyway to confirm a duplicate.");
+            d.Retry(order);
+        }));
+
+    internal Task<Download?> ForceAsync(long id) =>
+        Task.FromResult(MoveToWaiting(id, (d, order) =>
+        {
+            if (!d.DuplicateWarning) throw new InvalidTransitionException("No duplicate to confirm.");
+            d.Retry(order);
+            d.DuplicateWarning = false;
+            d.ForceDuplicate = true;
+        }));
 
     Download? MoveToWaiting(long id, Action<Download, long> transition)
     {
@@ -125,6 +143,7 @@ public sealed class DownloadScheduler(
             var d = store.Get(id);
             if (d is null) return null;
             transition(d, store.NextWaitingOrder());
+            ClearRecovery(id);
             store.Update(d);
             StartWaiting();
             return Get(id);
@@ -167,7 +186,11 @@ public sealed class DownloadScheduler(
                 if (d is null) return null;
                 if (downloading.ContainsKey(id)) continue; // resumed and restarted in between: stop again
                 store.Delete(id);
+                CancelCheck(id);
+                ClearRecovery(id);
                 retained.TryRemove(id, out _);
+                StartWaiting();
+                if (d.NeedsCheck) return new DeleteResult(id, deleteFile);
                 // Listed now, while the row's stem is still known; a new Download can't take this stem
                 // while these files exist (FileNames.FreeStem checks the disk).
                 files = !deleteFile ? []
@@ -298,7 +321,8 @@ public sealed class DownloadScheduler(
     Download Decorate(Download d, Fetch? fetch)
     {
         var media = d.Kind == DownloadKind.Video || PlaybackLinks.IsMediaFile(d.FilePath ?? d.OutputStem);
-        d.CanPlay = media && (d.State != DownloadState.Done || (d.FilePath is not null && File.Exists(d.FilePath)));
+        d.CanPlay = !d.NeedsCheck && !d.DuplicateWarning && media &&
+            (d.State != DownloadState.Done || (d.FilePath is not null && File.Exists(d.FilePath)));
         d.Playable = false;
         d.PlayUrl = null;
         d.Buffered = null;
@@ -319,6 +343,11 @@ public sealed class DownloadScheduler(
         }
         else if (lastBuffered.TryGetValue(d.Id, out var kept))
             d.Buffered = kept;
+        if (d.State == DownloadState.Waiting)
+        {
+            d.WaitReason = !d.NeedsCheck ? "Ready" : checks.ContainsKey(d.Id) ? "Checking" : "Waiting to check";
+            DescribeWait(d);
+        }
         return d;
     }
 
@@ -468,7 +497,8 @@ public sealed class DownloadScheduler(
             if (d is null) return null;
             if (d.State is DownloadState.Paused or DownloadState.Failed or DownloadState.Waiting && !downloading.ContainsKey(id))
             {
-                if (downloading.Count >= settings.MaxDownloads) return d;
+                if (downloading.Count >= settings.MaxDownloads || d.NeedsCheck || d.DuplicateWarning ||
+                    !Eligible(d) || !ConfirmReady(d)) return Get(id);
                 if (d.State == DownloadState.Paused) d.Resume(0);
                 else if (d.State == DownloadState.Failed) d.Retry(0);
                 d.Start();
@@ -538,6 +568,7 @@ public sealed class DownloadScheduler(
             var d = new Download
             {
                 Kind = DownloadKind.File,
+                LinkUrl = input.LinkUrl,
                 PageUrl = TrimToNull(input.PageUrl),
                 MediaUrl = input.Request.Url,
                 Referrer = TrimToNull(input.Request.Referrer),
@@ -586,6 +617,7 @@ public sealed class DownloadScheduler(
     PreviousDownload? FindSimilar(Download video)
     {
         var matches = store.VideoCandidates(video)
+            .Where(row => row.Id != video.Id && !row.DuplicateWarning)
             .Select(row => (Row: row, Score: VideoMatch.Score(video, row)))
             .Where(match => match.Score >= VideoMatch.Threshold)
             .OrderByDescending(match => match.Score).ThenByDescending(match => match.Row.Id)
@@ -643,18 +675,43 @@ public sealed class DownloadScheduler(
     {
         lock (gate)
         {
-            while (!stopping.IsCancellationRequested && downloading.Count < settings.MaxDownloads
-                   && store.OldestWaiting() is { } next)
+            if (stopping.IsCancellationRequested) return;
+            var waiting = store.Waiting().Where(d => Eligible(d)).ToList();
+            var ready = 0;
+            DateTimeOffset? passAfter = null;
+            foreach (var next in waiting)
             {
+                // Keep normal paste order across hosts. Once an earlier lookup has taken a full
+                // pacing interval, a ready link from another site can use the free slot.
+                if (next.NeedsCheck)
+                {
+                    if (checks.TryGetValue(next.Id, out var check) && check.PassAfter > clock.GetUtcNow() &&
+                        (passAfter is null || check.PassAfter > passAfter)) passAfter = check.PassAfter;
+                    continue;
+                }
+                if (!Eligible(next) || downloading.Count >= settings.MaxDownloads)
+                {
+                    ready++;
+                    continue;
+                }
+                if (next.BatchMode != null && passAfter is { } until)
+                {
+                    WakeAt(until);
+                    ready++;
+                    continue;
+                }
+                if (!ConfirmReady(next)) continue;
                 next.Start();
                 store.Update(next);
                 Start(next);
             }
+            PrepareAhead(waiting, ready);
         }
     }
 
     void Start(Download d)
     {
+        PaceReconnect();
         var fetch = new Fetch(d, stopping.Token, settings);
         retained.TryRemove(d.Id, out _); // its new run publishes new Tracks
         lock (fetch.Gate) // FetchAsync waits for Task to be set before it can finish
@@ -666,6 +723,7 @@ public sealed class DownloadScheduler(
 
     async Task FetchAsync(Fetch fetch, CancellationToken ct)
     {
+        using var attempt = NetworkAttempt(ct);
         var d = fetch.Live;
         var lastSave = Stopwatch.StartNew();
         var progress = new SyncProgress(p =>
@@ -686,12 +744,13 @@ public sealed class DownloadScheduler(
 
         try
         {
+            using var scope = policy?.Origin(WorkUrl(d));
             DownloadOutcome outcome;
             if (d.Kind == DownloadKind.File)
             {
                 FileRequest request;
                 lock (fetch.Gate) request = new FileRequest(d.MediaUrl ?? "", d.Referrer, d.Cookies, d.UserAgent);
-                outcome = await fileEngine.DownloadAsync(request, d.OutputStem, progress, fetch.Control, ct);
+                outcome = await fileEngine.DownloadAsync(request, d.OutputStem, progress, fetch.Control, attempt.Token);
             }
             else
             {
@@ -699,12 +758,13 @@ public sealed class DownloadScheduler(
                 lock (fetch.Gate)
                     request = new DownloadRequest(d.SourceUrl, d.FormatId, d.OutputStem,
                         RequestHeaders.From(d.Referrer, d.Origin, d.UserAgent, d.Cookies));
-                outcome = await engine.DownloadAsync(request, progress, fetch.Control, ct);
+                outcome = await engine.DownloadAsync(request, progress, fetch.Control, attempt.Token);
             }
             var size = new FileInfo(outcome.FilePath).Length;
             Finish(fetch, () =>
             {
                 d.Finish(outcome.FilePath, size);
+                ClearRecovery(d.Id);
                 d.Cookies = null; // only needed to fetch it
             });
         }
@@ -713,15 +773,19 @@ public sealed class DownloadScheduler(
             bool byUser;
             lock (fetch.Gate) byUser = fetch.PausedByUser;
             if (byUser)
-                Finish(fetch, d.Pause);
+                Finish(fetch, () => { ClearRecovery(d.Id); d.Pause(); });
             else // App stopping: leave the stored state as is (startup turns it into Paused).
                 lock (fetch.Gate) Drop(fetch);
         }
         catch (Exception e)
         {
-            if (e is not EngineException) log.LogError(e, "Download {Id} crashed", d.Id);
             Finish(fetch, () =>
             {
+                if (fetch.PausedByUser) { ClearRecovery(d.Id); d.Pause(); return; }
+                RecordProgress(d.Id, fetch.Control);
+                if (attempt.IsCancellationRequested && RetryPolicy.IsTransient(e)) { WaitForNetwork(d); return; }
+                if (TryRecover(d, e)) return;
+                if (e is not EngineException) log.LogError("Download {Id} failed ({Type})", d.Id, e.GetType().Name);
                 d.Fail(e.Message);
                 // A video's player cookies aren't kept for a Retry: the hosting site's link has usually expired, and a
                 // new click in the Extension sends fresh ones. (File Downloads keep theirs: Chrome handed them over.)
@@ -772,14 +836,21 @@ public sealed class DownloadScheduler(
                 DeletePartsDir(StreamEngine.PartsDir(d.OutputStem));
         }
         sweeper = new Timer(_ => Sweep(), null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
+        StartRecovery();
         return Task.CompletedTask;
     }
 
     public async Task StopAsync(CancellationToken ct)
     {
-        lock (gate) stopping.Cancel(); // no fetch can start after this
+        Task[] pending;
+        lock (gate)
+        {
+            stopping.Cancel();
+            StopRecovery();
+            pending = StopPreparations();
+        }
         sweeper?.Dispose();
-        try { await Task.WhenAll(downloading.Values.Select(r => r.Task)).WaitAsync(ct); }
+        try { await Task.WhenAll(downloading.Values.Select(r => r.Task).Concat(pending)).WaitAsync(ct); }
         catch (OperationCanceledException) { /* host gave up waiting */ }
     }
 

@@ -55,6 +55,30 @@ function saveFilter(f) {
 
 const EMPTY_VIEW = { running: [], items: [], next: null, total: 0 }
 
+function SitePause({ hold, onChanged }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  async function resume() {
+    setBusy(true)
+    try {
+      await api('/sites/resume', { method: 'POST', body: { site: hold.site } })
+    } catch (e) {
+      setError(e.message)
+    } finally {
+      setBusy(false)
+      onChanged()
+    }
+  }
+  return (
+    <div className="site-pause">
+      <strong>{hold.site}</strong> — {hold.reason}{' '}
+      {hold.until && <>Earliest retry {new Date(hold.until).toLocaleString()}. </>}
+      {hold.manual && <button type="button" disabled={busy} onClick={resume}>Resume site</button>}
+      {error && <span role="alert" className="error">{error}</span>}
+    </div>
+  )
+}
+
 /** The first row at least partly on screen, and where it is: kept in place when rows come or go above it. */
 function visibleRow(tbody) {
   const rows = tbody?.rows
@@ -133,7 +157,7 @@ export default function DownloadList() {
       if (gen !== generation.current) return
       version.current = v.version
       last.current = v.last
-      show({ running: v.running, items: v.items, next: v.next, total: v.total })
+      show({ running: v.running, items: v.items, next: v.next, total: v.total, holds: v.holds })
       setError(null)
     } catch (e) {
       if (gen === generation.current) failed(e)
@@ -162,7 +186,7 @@ export default function DownloadList() {
       if (v.last) last.current = v.last
       const old = viewRef.current ?? EMPTY_VIEW
       show({
-        running: keepUnchanged(old.running, v.running), items: keepUnchanged(old.items, v.items), next: v.next, total: v.total,
+        running: keepUnchanged(old.running, v.running), items: keepUnchanged(old.items, v.items), next: v.next, total: v.total, holds: v.holds,
       })
       setSelection((sel) => keepShown(sel, [...v.running, ...v.items].map((d) => d.id)))
       setError(null)
@@ -208,7 +232,7 @@ export default function DownloadList() {
             await refresh()
           } else {
             const old = viewRef.current
-            show({ ...old, running: keepUnchanged(old.running, v.running) })
+            show({ ...old, running: keepUnchanged(old.running, v.running), holds: v.holds })
             setError(null)
           }
         }
@@ -276,6 +300,7 @@ export default function DownloadList() {
         {embedded && <button type="button" className="link open-tab" onClick={openInTab} title="The full page in a tab">Open in a tab ↗</button>}
       </header>
       <Settings onLoaded={setSettings} />
+      {view?.holds?.map(hold => <SitePause key={hold.site} hold={hold} onChanged={onChanged} />)}
       <SearchBar key={clears} filter={filter} onChange={changeFilter} />
       {view && (
         <p className="count-line">

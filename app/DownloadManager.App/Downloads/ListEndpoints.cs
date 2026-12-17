@@ -1,4 +1,5 @@
 using System.Globalization;
+using DownloadManager.App.Engine;
 
 namespace DownloadManager.App.Downloads;
 
@@ -35,7 +36,7 @@ public static class ListEndpoints
         // running and total; a next page only items, next and last. last: cursor of the last item (for a later refresh).
         // A refresh answers at most MaxThrough rows; rest then says where its next part starts (through + after=rest).
         // sort: newest (default) or name; cursors belong to one order.
-        app.MapGet("/api/downloads/view", (HttpRequest request, DownloadScheduler scheduler, DownloadStore store) =>
+        app.MapGet("/api/downloads/view", (HttpRequest request, DownloadScheduler scheduler, DownloadStore store, SitePolicy sites) =>
         {
             if (Filter(request.Query["q"], request.Query["state"], request.Query["site"], request.Query["since"]) is not { } filter)
                 return BadFilter();
@@ -63,7 +64,7 @@ public static class ListEndpoints
                 return Results.Ok(new
                 {
                     version, running = scheduler.Running(filter), items = page.Items, next = page.Next?.Encode(), last = Last(page),
-                    rest, total = store.Count(filter),
+                    rest, total = store.Count(filter), holds = sites.Holds(),
                 });
             }
             var limit = DefaultLimit;
@@ -84,17 +85,17 @@ public static class ListEndpoints
             return Results.Ok(new
             {
                 version = v, running = scheduler.Running(filter), items = first.Items, next = first.Next?.Encode(), last = Last(first),
-                total = store.Count(filter),
+                total = store.Count(filter), holds = sites.Holds(),
             });
         });
 
         // The page's every-second poll: the Running block (live progress) and the List Version.
-        app.MapGet("/api/downloads/view/running", (HttpRequest request, DownloadScheduler scheduler) =>
+        app.MapGet("/api/downloads/view/running", (HttpRequest request, DownloadScheduler scheduler, SitePolicy sites) =>
         {
             if (Filter(request.Query["q"], request.Query["state"], request.Query["site"], request.Query["since"]) is not { } filter)
                 return BadFilter();
             var version = scheduler.ListVersion;
-            return Results.Ok(new { version, running = scheduler.Running(filter) });
+            return Results.Ok(new { version, running = scheduler.Running(filter), holds = sites.Holds() });
         });
 
         // Sites in the Download List, most Downloads first (the Site filter).

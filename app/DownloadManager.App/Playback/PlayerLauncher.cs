@@ -4,14 +4,14 @@ using DownloadManager.App.Settings;
 
 namespace DownloadManager.App.Playback;
 
-/// <summary>Starts a video player on a Playback Link. Seam: tests swap in a recorder so no player opens.</summary>
+/// <summary>Starts a video player on a file or Playback Link. Tests swap in a recorder.</summary>
 public interface IPlayerLauncher
 {
     /// <summary>Where the player is, or null when it can't be found.</summary>
     string? Find();
 
-    /// <summary>Starts the player on <paramref name="url"/>, with <paramref name="slaveUrl"/> as an extra (sound) input.</summary>
-    void Open(string player, string url, string? slaveUrl, string? title);
+    /// <summary>Opens a file path or URL, with <paramref name="slaveUrl"/> as an optional audio input.</summary>
+    void Open(string player, string source, string? slaveUrl, string? title);
 }
 
 /// <summary>VLC: the VlcPath setting, else the usual install folders, else vlc on the PATH.</summary>
@@ -60,12 +60,12 @@ public sealed class VlcLauncher(AppSettings settings, ILogger<VlcLauncher> log) 
         }
     }
 
-    public void Open(string player, string url, string? slaveUrl, string? title)
+    public void Open(string player, string source, string? slaveUrl, string? title)
     {
         var psi = new ProcessStartInfo(player) { UseShellExecute = false };
         if (slaveUrl is not null) psi.ArgumentList.Add($"--input-slave={slaveUrl}");
         if (!string.IsNullOrWhiteSpace(title)) psi.ArgumentList.Add($"--meta-title={title}");
-        psi.ArgumentList.Add(url);
+        psi.ArgumentList.Add(source);
         try
         {
             using var _ = Process.Start(psi); // the player lives on its own
