@@ -12,6 +12,8 @@ export function pairingToken() {
   return token
 }
 
+export let canClosePanel = false
+
 /** Resolves once the token is known: at once in a tab; in the side panel, when the panel sends it. */
 export function tokenReady() {
   if (!embedded) return Promise.resolve()
@@ -20,6 +22,7 @@ export function tokenReady() {
       // Only the frame's own parent (the side panel), and only the first token.
       if (event.source !== window.parent || event.data?.type !== 'dm-token' || typeof event.data.token !== 'string') return
       window.removeEventListener('message', onMessage)
+      canClosePanel = event.data.canClosePanel === true
       token = event.data.token
       resolve()
     }
@@ -28,9 +31,13 @@ export function tokenReady() {
   })
 }
 
+export function closePanel() {
+  if (canClosePanel) window.parent.postMessage({ type: 'dm-close-panel' }, '*')
+}
+
 /** Side panel: ask the panel to open the full page in a tab. */
-export function openInTab() {
-  window.parent.postMessage({ type: 'dm-open-tab' }, '*')
+export function openInTab(query) {
+  window.parent.postMessage({ type: 'dm-open-tab', query }, '*')
 }
 
 /** Side panel: tell the panel the App isn't answering, so it checks at once and says so. */
@@ -57,7 +64,11 @@ export async function api(path, { method = 'GET', body } = {}) {
     body: body !== undefined ? JSON.stringify(body) : undefined,
   })
   const data = res.status === 204 ? null : await res.json().catch(() => null)
-  if (!res.ok) throw new ApiError(res.status, data?.message ?? data?.error ?? res.statusText, data?.error ?? null)
+  if (!res.ok) {
+    const error = new ApiError(res.status, data?.message ?? data?.error ?? res.statusText, data?.error ?? null)
+    error.id = data?.id
+    throw error
+  }
   return data
 }
 

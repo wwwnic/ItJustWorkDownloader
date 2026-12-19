@@ -6,7 +6,7 @@ namespace DownloadManager.App.Downloads;
 /// <summary>Validate locally before queuing a paste. The scheduler alone contacts sites.</summary>
 internal static class BatchDownloads
 {
-    internal sealed record Request(string?[]? Urls, string Mode = "auto", bool Force = false);
+    internal sealed record Request(string?[]? Urls, string Mode = "auto", bool Force = false, long? CollectionId = null);
     internal sealed record Item(int Line, string Status, string? Message = null, long? Id = null);
     static readonly FileExtensionContentTypeProvider Types = new();
 
@@ -40,7 +40,7 @@ internal static class BatchDownloads
             var file = body.Mode == "file" || (body.Mode == "auto" && LooksLikeFile(uri));
             links.Add(new(line, text, uri.GetLeftPart(UriPartial.Path), file ? DownloadKind.File : DownloadKind.Video));
         }
-        results.AddRange(scheduler.Enqueue(links, body.Mode, body.Force));
+        results.AddRange(scheduler.Enqueue(links, body.Mode, body.Force, body.CollectionId));
         return Results.Ok(results.OrderBy(row => row.Line));
     }
 

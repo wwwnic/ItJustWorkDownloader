@@ -20,6 +20,7 @@ public sealed partial class Download
     [JsonIgnore] public bool NeedsCheck => BatchMode != null && OutputStem.Length == 0;
     public bool DuplicateWarning { get; set; }
     public long Id { get; set; }
+    public long[] CollectionIds { get; set; } = [];
     public DownloadKind Kind { get; set; } = DownloadKind.Video;
     public string? PageUrl { get; set; }
     // Top-level tab for an embedded video. Never used as a download or playback address.

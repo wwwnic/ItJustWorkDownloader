@@ -67,6 +67,17 @@ function fakeChrome(tabs) {
   };
 }
 const up = async () => ({ status: 200 });
+
+test('the Side Panel query follows both new and reused list tabs', async () => {
+  const query = 'location=5&state=Waiting&tag=music&tag=piano&sort=name';
+  const url = listUrl(PORT) + '?' + query;
+  const fresh = fakeChrome([]);
+  await openList({ chromeApi: fresh, port: PORT, fetchFn: up, query });
+  assert.deepEqual(fresh.calls, [['create', { url }]]);
+  const existing = fakeChrome([{ id: 1, windowId: 3, url }]);
+  await openList({ chromeApi: existing, port: PORT, fetchFn: up, query: '' });
+  assert.deepEqual(existing.calls[0], ['update', 1, { active: true, url: listUrl(PORT) }]);
+});
 const down = async () => { throw new TypeError('Failed to fetch'); };
 
 test('with no list tab open, a new tab opens on the list in the current window', async () => {

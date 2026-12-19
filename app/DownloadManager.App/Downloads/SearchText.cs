@@ -102,8 +102,10 @@ public static class SearchText
 /// <summary>Search and quick filters, shared by every Download List view query. Null / empty parts filter nothing.</summary>
 public sealed record ListFilter(
     string? Query = null, IReadOnlyList<DownloadState>? States = null, string? Site = null, DateTimeOffset? Since = null,
-    bool ByName = false)
+    bool ByName = false, long? Location = null)
 {
+    // Omitted means All downloads. SQLite assigns only positive Collection IDs.
+    public const long Uncategorized = 0;
     public static readonly ListFilter None = new();
 
     /// <summary>Downloading and Waiting: the Running block, always on top and never paged.</summary>

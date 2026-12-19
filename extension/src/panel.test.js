@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { panelView, frameMessage, openListView, panelUrl, appOrigin, latestWins, stuckText, OLD_APP_TEXT, NOT_BUILT_TEXT, OLD_PAGE_TEXT, NO_LIST_TEXT, STOPPED_TEXT } from './panel.js';
+import { panelView, frameMessage, closeListView, openListView, panelUrl, appOrigin, latestWins, stuckText, OLD_APP_TEXT, NOT_BUILT_TEXT, OLD_PAGE_TEXT, NO_LIST_TEXT, STOPPED_TEXT } from './panel.js';
 import { OFFLINE_TEXT } from './applist.js';
 import { HEALTH_TEXT } from './health.js';
 import { NOT_SET_UP_TEXT } from './launch.js';
@@ -35,6 +35,8 @@ test('frame messages: only from the frame, at the App origin, known types', () =
   const frameWindow = {};
   const ev = (data, source = frameWindow, origin = 'http://127.0.0.1:5179') => ({ data, source, origin });
   assert.equal(frameMessage(ev({ type: 'dm-panel-ready' }), frameWindow, 5179), 'ready');
+  assert.equal(frameMessage(ev({ type: 'dm-close-panel' }), frameWindow, 5179), 'close-panel');
+  assert.equal(frameMessage(ev({ type: 'dm-close-panel' }, {}), frameWindow, 5179), null);
   assert.equal(frameMessage(ev({ type: 'dm-open-tab' }), frameWindow, 5179), 'open-tab');
   assert.equal(frameMessage(ev({ type: 'dm-unreachable' }), frameWindow, 5179), 'unreachable');
   assert.equal(frameMessage(ev({ type: 'dm-panel-ready' }, {}), frameWindow, 5179), null, 'another window');
@@ -43,6 +45,12 @@ test('frame messages: only from the frame, at the App origin, known types', () =
   assert.equal(frameMessage(ev({ type: 'dm-token', token: 'x' }), frameWindow, 5179), null, 'unknown type');
   assert.equal(frameMessage(ev(null), frameWindow, 5179), null);
   assert.equal(frameMessage(ev({ type: 'dm-panel-ready' }, null), null, 5179), null, 'no frame yet');
+});
+
+test('close targets only the side panel in its own window', async () => {
+  const calls = [];
+  await closeListView({ windows: { getCurrent: async () => ({ id: 7 }) }, sidePanel: { close: options => calls.push(options) } });
+  assert.deepEqual(calls, [{ windowId: 7 }]);
 });
 
 test('open: the side panel for that window, called before anything is awaited', async () => {

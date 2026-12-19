@@ -269,14 +269,19 @@ public sealed partial class DownloadScheduler(
     const int DeleteRetries = 4; // waits 0.1 + 0.2 + 0.3 + 0.4 s
 
     /// <summary>One Download with live progress, or null.</summary>
-    public Download? Get(long id) =>
-        downloading.TryGetValue(id, out var r) ? Decorate(r.Snapshot(), r) : store.Get(id) is { } d ? Decorate(d, null) : null;
+    public Download? Get(long id) => store.Get(id) is { } d ? Live(d) : null;
 
     /// <summary>The whole Download List, newest first, with live progress.</summary>
     public IReadOnlyList<Download> List() => store.All().Select(Live).ToList();
 
     /// <summary>A stored row with its live progress (when Downloading) and play links.</summary>
-    Download Live(Download d) => downloading.TryGetValue(d.Id, out var r) ? Decorate(r.Snapshot(), r) : Decorate(d, null);
+    Download Live(Download d)
+    {
+        if (!downloading.TryGetValue(d.Id, out var r)) return Decorate(d, null);
+        var live = r.Snapshot();
+        live.CollectionIds = d.CollectionIds; // memberships can change while a transfer runs
+        return Decorate(live, r);
+    }
 
     // ---- Download List views (download-list-search): only the rows returned are decorated ----
 

@@ -1,13 +1,9 @@
-// Per-row actions for one Download. Rendered in the "Actions" column of the Download List.
-// The App says which actions a Download allows (`download.actions`, e.g. ["pause", "delete"]):
-// play / copy link / pause / resume / retry / open folder as buttons, delete with an "also delete file" checkbox.
-//
-// `onChanged` re-polls the list right away so the row updates without waiting a second.
-
-import { useState } from 'react'
+import { dialogDismiss } from './dialogDismiss.js'
+import { useLayoutEffect, useRef, useState } from 'react'
+import Connections from './Connections.jsx'
 import { api } from './api.js'
+import { menuPermissions, popupAvailable } from './rowRefresh.js'
 
-/** Button label per action (POST /downloads/{id}/{action}). Delete is rendered on its own. */
 const LABELS = {
   pause: 'Pause',
   resume: 'Resume',
@@ -15,15 +11,78 @@ const LABELS = {
   force: 'Download anyway',
   'open-folder': 'Open folder',
 }
+const PREFERRED = { Downloading: 'pause', Waiting: 'pause', Paused: 'resume', Failed: 'retry', Done: 'open-folder' }
 
-export default function RowActions({ download, pageUrl, onChanged }) {
+function DeleteDialog({ name, cancel, remove }) {
+  const dialog = useRef(null)
+  const [alsoFile, setAlsoFile] = useState(false)
+  useLayoutEffect(() => {
+    const node = dialog.current
+    node.showModal()
+    return () => node.close()
+  }, [])
+  return (
+    <dialog {...dialogDismiss} ref={dialog} className="url-dialog" aria-labelledby="delete-title" onCancel={cancel}>
+      <h2 id="delete-title">Delete download</h2>
+      <p>Remove “{name}” from All downloads and every Collection?</p>
+      <label><input type="checkbox" checked={alsoFile} onChange={e => setAlsoFile(e.target.checked)} /> Also delete file</label>
+      <div className="url-buttons">
+        <button onClick={cancel}>Cancel</button>
+        <button className="danger" onClick={() => remove(alsoFile)}>{alsoFile ? 'Remove and delete file' : 'Remove from list'}</button>
+      </div>
+    </dialog>
+  )
+}
+
+export default function RowActions({ download, name, pageUrl, onChanged, onCollections, settings }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
-  const [alsoFile, setAlsoFile] = useState(false)
+  const [note, setNote] = useState(null)
+  const [popup, setPopup] = useState(null)
+  const trigger = useRef(null)
+  const menu = useRef(null)
+  const actions = download.actions ?? []
+  const preferred = PREFERRED[download.state]
+  const available = popupAvailable(popup, download, pageUrl)
+  const open = available && popup.type === 'menu'
+
+  function dismiss() {
+    setPopup(null)
+    trigger.current.focus()
+  }
+
+  // Dismissing during click capture can unmount a button before its own click runs.
+  function command(action) {
+    return () => {
+      dismiss()
+      action()
+    }
+  }
+
+  useLayoutEffect(() => {
+    if (!popup) return
+    if (!available) return dismiss()
+    if (!open) return
+    const element = menu.current
+    const bounds = element.getBoundingClientRect()
+    if (bounds.bottom > window.innerHeight && bounds.top > window.innerHeight / 2)
+      element.classList.add('above')
+    element.querySelector('button').focus()
+    function outside(event) {
+      if (!element.contains(event.target) && event.target !== trigger.current) setPopup(null)
+    }
+    document.addEventListener('pointerdown', outside)
+    document.addEventListener('focusin', outside)
+    return () => {
+      document.removeEventListener('pointerdown', outside)
+      document.removeEventListener('focusin', outside)
+    }
+  }, [open, popup, available])
 
   async function call(path, method) {
     setBusy(true)
     setError(null)
+    setNote(null)
     try {
       return await api(path, { method })
     } catch (e) {
@@ -34,24 +93,9 @@ export default function RowActions({ download, pageUrl, onChanged }) {
     }
   }
 
-  const actions = download.actions ?? []
-  const run = (action) => call(`/downloads/${download.id}/${action}`, 'POST')
-  const [note, setNote] = useState(null)
-
-  // Play: the App starts VLC (and the Download, if it was paused). Without VLC it answers the link to copy.
-  async function play() {
-    setBusy(true)
-    setError(null)
-    setNote(null)
-    try {
-      await api(`/downloads/${download.id}/play`, { method: 'POST' })
-      setNote('Opening in VLC…')
-    } catch (e) {
-      setError(e.message)
-    } finally {
-      setBusy(false)
-      onChanged()
-    }
+  async function run(action) {
+    const result = await call(`/downloads/${download.id}/${action}`, 'POST')
+    if (action === 'play' && result) setNote('Opening in VLC…')
   }
 
   function copyPlayerLink() {
@@ -61,6 +105,7 @@ export default function RowActions({ download, pageUrl, onChanged }) {
   }
 
   async function copyLink(link, message) {
+    setError(null)
     try {
       await navigator.clipboard.writeText(link)
       setNote(message)
@@ -69,41 +114,44 @@ export default function RowActions({ download, pageUrl, onChanged }) {
     }
   }
 
-  async function remove() {
+  async function remove(alsoFile) {
+    dismiss()
     const result = await call(`/downloads/${download.id}?deleteFile=${alsoFile}`, 'DELETE')
-    // The row is gone from the list, so tell the user here if the file stayed (e.g. still locked).
     if (alsoFile && result && !result.fileDeleted)
-      window.alert(`"${download.title}" was removed from the list, but its file could not be deleted (in use?).`)
+      window.alert(`"${name}" was removed from the list, but its file could not be deleted (in use?).`)
   }
 
-  return (
-    <div className="row-actions">
-      {actions.includes('play') && (
-        <button type="button" className="play" disabled={busy} onClick={play} title="Watch in VLC while it downloads">▶ Play</button>
-      )}
-      {pageUrl && (
-        <button type="button" title={pageUrl.split(/[?#]/)[0]} onClick={() => copyLink(pageUrl, 'Page URL copied.')}>Copy page URL</button>
-      )}
-      {download.playUrl && (
-        <button type="button" disabled={busy} title="Local playback link for VLC or another player"
-          onClick={copyPlayerLink}>
-          Copy player link
-        </button>
-      )}
-      {actions.filter((a) => a in LABELS).map((action) => (
-        <button key={action} type="button" disabled={busy} onClick={() => run(action)}>{LABELS[action]}</button>
-      ))}
-      {actions.includes('delete') && (
-        <>
-          <button type="button" disabled={busy} onClick={remove}>Delete</button>
-          <label className="also-file">
-            <input type="checkbox" checked={alsoFile} disabled={busy} onChange={(e) => setAlsoFile(e.target.checked)} />
-            also delete file
-          </label>
-        </>
-      )}
-      {note && <div className="muted">{note}</div>}
-      {error && <div className="reason">{error}</div>}
+  return <>
+    <div className="row-actions" onKeyDown={e => { if (open && e.key === 'Escape') dismiss() }}>
+      {actions.includes(preferred) && <button key={preferred} aria-disabled={busy} onClick={() => !busy && run(preferred)}
+        title={preferred === 'open-folder' ? LABELS[preferred] : undefined} aria-label={LABELS[preferred]}>
+        {preferred === 'open-folder' ? <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" aria-hidden="true">
+          <path d="M3 19V5a1 1 0 0 1 1-1h6l2 3h8a1 1 0 0 1 1 1v3M3 19h16l3-8H6z" />
+        </svg> : LABELS[preferred]}
+      </button>}
+      {actions.includes('play') && <button aria-disabled={busy} onClick={() => !busy && run('play')} title="Play in VLC" aria-label="Play in VLC">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <path d="M6 4a1 1 0 0 1 1.5-.86l14 8a1 1 0 0 1 0 1.72l-14 8A1 1 0 0 1 6 20Z" />
+        </svg>
+      </button>}
+      <div className="row-more">
+        <button ref={trigger} aria-label="More actions" title="More actions" aria-expanded={open} aria-disabled={busy}
+          onClick={() => !busy && setPopup(open ? null : { type: 'menu', id: download.id, permissions: menuPermissions(download, pageUrl) })}>⋯</button>
+        {open && <div className="row-menu" ref={menu} role="group" aria-label="More actions">
+          <button onClick={command(() => onCollections(download))}>Collections…</button>
+          {pageUrl && <button title={pageUrl.split(/[?#]/)[0]} onClick={command(() => copyLink(pageUrl, 'Page URL copied.'))}>Copy page URL</button>}
+          {download.playUrl && <button onClick={command(copyPlayerLink)}>Copy player link</button>}
+          {actions.filter(a => a !== preferred && a in LABELS).map(action =>
+            <button key={action} onClick={command(() => run(action))}>{LABELS[action]}</button>)}
+          {download.state !== 'Done' && <div className="connection-control">
+            Connections <Connections download={download} settings={settings} onChanged={onChanged} />
+          </div>}
+          {actions.includes('delete') && <button className="delete-action" onClick={command(() => setPopup({ type: 'delete', id: download.id }))}>Delete download</button>}
+        </div>}
+      </div>
     </div>
-  )
+    {available && popup.type === 'delete' && <DeleteDialog name={name} cancel={dismiss} remove={remove} />}
+    {note && <div className="muted" role="status">{note}</div>}
+    {error && <div className="reason" role="alert">{error}</div>}
+  </>
 }

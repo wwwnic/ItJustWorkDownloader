@@ -439,7 +439,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
   }
   if (msg?.type === 'open-list-tab') {
     // Side panel's "Open in a tab": the full page in a tab (reuses one already showing it).
-    showList().catch((e) => console.error('could not open the download list', e));
+    showList(msg.query).catch((e) => console.error('could not open the download list', e));
     return false;
   }
   if (msg?.type === 'check-health') {
@@ -614,11 +614,11 @@ chrome.notifications.onClicked.addListener(async (id) => {
 // ---- download list: keyboard shortcut (manifest "commands"), and the full page in a tab ----
 
 /** Bring the App's page forward in a tab (or open it); a notification says so when the App isn't running. */
-async function showList() {
+async function showList(query) {
   const { start } = await ensureApp();
   const { port } = await getSettings();
   const win = await chrome.windows.getLastFocused().catch(() => null);
-  if ((await openList({ port, windowId: win?.id })) === 'offline')
+  if ((await openList({ port, windowId: win?.id, query })) === 'offline')
     notify(`list-offline-${Date.now()}`, 'Download list', offlineText(start, OFFLINE_TEXT));
 }
 

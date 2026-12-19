@@ -114,6 +114,13 @@ _Avoid_: Error, broken
 Every Download the App knows about, past and present.
 _Avoid_: Queue, history
 
+**Collection**:
+A named group of Downloads chosen by the user. A Download can belong to several Collections. Opening one filters the Download List and leaves files in place.
+_Avoid_: Folder, playlist
+
+**Uncategorized**:
+The view of Downloads that belong to no Collection.
+
 **Search**:
 Words typed above the Download List. A Download matches when its title, file name or site contains every word, ignoring case and accents ("great show s01" finds a whole season). Enter keeps the typed words as a **Search tag** (a round tag with an x); every tag must match.
 _Avoid_: Filter (the State and Date choices next to it are the quick filters), pill, chip (the State buttons are chips)

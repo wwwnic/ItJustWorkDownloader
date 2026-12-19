@@ -3,13 +3,23 @@
 
 import { getSettings } from './api.js';
 import { STARTING_TEXT } from './launch.js';
-import { panelView, panelUrl, appOrigin, frameMessage, latestWins, stuckText, PANEL_LOAD_MS } from './panel.js';
+import { panelView, panelUrl, appOrigin, closeListView, frameMessage, latestWins, stuckText, PANEL_LOAD_MS } from './panel.js';
 
 const frame = document.getElementById('frame');
 const message = document.getElementById('message');
 const text = document.getElementById('text');
 const retry = document.getElementById('retry');
 const settings = document.getElementById('settings');
+
+const canClosePanel = typeof chrome.sidePanel?.close === 'function';
+async function closePanel() {
+  if (!canClosePanel) return;
+  try {
+    await closeListView();
+  } catch {
+    window.alert('Could not close the side panel. Use Chrome’s side panel button to close it.');
+  }
+}
 
 let port = null;
 let loading = false;
@@ -84,11 +94,14 @@ window.addEventListener('message', async (event) => {
       clearTimeout(watch);
       // Only to the App's origin: if the frame went anywhere else, the token isn't delivered.
       const { token } = await getSettings();
-      frame.contentWindow?.postMessage({ type: 'dm-token', token }, appOrigin(port));
+      frame.contentWindow?.postMessage({ type: 'dm-token', token, canClosePanel }, appOrigin(port));
       break;
     }
+    case 'close-panel':
+      await closePanel();
+      break;
     case 'open-tab':
-      chrome.runtime.sendMessage({ type: 'open-list-tab' });
+      chrome.runtime.sendMessage({ type: 'open-list-tab', query: event.data.query });
       break;
     case 'unreachable':
       // The page can't reach the App: check Health now rather than at the next 30 s check (at most every 3 s).
@@ -108,6 +121,9 @@ chrome.storage.onChanged.addListener((changes, area) => {
   else if (health !== 'paired' && !frame.hidden) render(panelView(health, null, { stopped: true }));
 });
 
+const closeButton = document.getElementById('close-panel');
+closeButton.hidden = !canClosePanel;
+closeButton.addEventListener('click', closePanel);
 retry.addEventListener('click', load);
 settings.addEventListener('click', () => chrome.runtime.openOptionsPage());
 

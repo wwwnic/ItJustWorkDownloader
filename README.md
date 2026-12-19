@@ -34,6 +34,21 @@ winget install Gyan.FFmpeg
 
 Files go to `Downloads\DownloadManager` in your user folder.
 
+### Find a playlist again with Collections
+
+In **All downloads**, search for a course or playlist, tick the matching downloads and choose
+**Add to collection → + New collection**. Give it a name and choose **Create and add**.
+Use **Select all** to include matches beyond the rows already on screen. You can untick exceptions.
+
+Open the Collection in the sidebar or use **Collections ▾** in the Side Panel. The search box now
+searches just that Collection. Choose **Add URLs** here to file new links in the same place.
+Use the **•••** menu to pin a favorite, rename it or delete the Collection.
+
+One download can belong to several Collections without copying its file. **Remove from collection**
+keeps it in All downloads. **Move to** changes just the open membership and keeps the others.
+**Uncategorized** shows downloads with no memberships. Deleting a Collection leaves all downloads
+and files intact. **Delete download** removes the download from every Collection.
+
 ### Add several links at once
 
 Open the download list, choose **Add URLs**, paste one HTTP or HTTPS link per line, and click **Add to queue**.

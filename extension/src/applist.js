@@ -64,15 +64,18 @@ export const OFFLINE_TEXT = "The App isn't running, so the download list can't o
  * Opened through the tabs API, so the App sees a direct navigation and puts the token in the page.
  * @returns {Promise<'opened'|'focused'|'offline'>}
  */
-export async function openList({ chromeApi = chrome, port, windowId, fetchFn } = {}) {
+export async function openList({ chromeApi = chrome, port, windowId, fetchFn, query } = {}) {
   if (!(await appRunning(port, { fetchFn }))) return 'offline';
   const tab = pickListTab(await chromeApi.tabs.query({}), port, windowId);
+  const target = new URL(listUrl(port));
+  if (typeof query === 'string') target.search = query;
   if (!tab) {
-    await chromeApi.tabs.create({ url: listUrl(port), ...(windowId != null ? { windowId } : {}) });
+    await chromeApi.tabs.create({ url: target.href, ...(windowId != null ? { windowId } : {}) });
     return 'opened';
   }
-  await chromeApi.tabs.update(tab.id, { active: true });
-  if (needsReload(tab)) await chromeApi.tabs.reload(tab.id);
+  const navigate = typeof query === 'string' && target.href !== (tab.pendingUrl || tab.url);
+  await chromeApi.tabs.update(tab.id, { active: true, ...(navigate ? { url: target.href } : {}) });
+  if (!navigate && needsReload(tab)) await chromeApi.tabs.reload(tab.id);
   await chromeApi.windows.update(tab.windowId, { focused: true });
   return 'focused';
 }

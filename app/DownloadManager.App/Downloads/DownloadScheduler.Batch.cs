@@ -18,10 +18,9 @@ public sealed partial class DownloadScheduler
         public Task Task { get; set; } = Task.CompletedTask;
     }
 
-    internal List<BatchDownloads.Item> Enqueue(List<BatchDownloads.Link> links, string mode, bool force)
+    internal List<BatchDownloads.Item> Enqueue(List<BatchDownloads.Link> links, string mode, bool force, long? collectionId)
     {
         var results = new List<BatchDownloads.Item>();
-        if (links.Count == 0) return results;
         lock (gate)
         {
             var order = store.NextWaitingOrder();
@@ -51,7 +50,8 @@ public sealed partial class DownloadScheduler
                 lines.Add(link.Line);
             }
             // Commit all reservations together before any check can start.
-            store.InsertBatch(rows);
+            store.InsertBatch(rows, collectionId);
+            if (rows.Count == 0) return results;
             for (var i = 0; i < rows.Count; i++)
                 results.Add(new(lines[i], "added", Id: rows[i].Row.Id));
             StartWaiting();
@@ -78,6 +78,14 @@ public sealed partial class DownloadScheduler
         }, null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
         var delay = wakeDue.Value - now;
         wake.Change(delay < TimeSpan.FromMilliseconds(1) ? TimeSpan.FromMilliseconds(1) : delay, Timeout.InfiniteTimeSpan);
+        // Change takes a relative delay. The absolute deadline can pass between
+        // reading the clock and arming the timer, including during a system suspend.
+        if (wakeDue <= clock.GetUtcNow())
+        {
+            wake.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+            wakeDue = null;
+            ThreadPool.QueueUserWorkItem(_ => StartWaiting());
+        }
     }
 
     // Count checks at dispatch, not completion. An in-flight check reserves the host even if cancelled,

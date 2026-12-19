@@ -1,10 +1,12 @@
 // Actions on the Selection: Pause, Resume, Retry, Open folder and Delete (with "also delete their files") for every
 // selected Download in one request (POST /downloads/bulk). Delete always asks first, with the number.
 
-import { useState } from 'react'
+import { dialogDismiss } from './dialogDismiss.js'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { api } from './api.js'
-import { bulkFilter } from './listQuery.js'
-import { bulkTarget, countFor, selectedCount } from './selection.js'
+import Dropdown from './Dropdown.jsx'
+import { bulkFilter, statesFor } from './listQuery.js'
+import { countFor, selectedCount, selectionTarget, staleTarget } from './selection.js'
 
 const ACTIONS = [
   { action: 'pause', label: 'Pause', states: ['Downloading', 'Waiting'], done: 'Paused' },
@@ -15,38 +17,72 @@ const ACTIONS = [
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`
 
-export default function SelectionBar({ selection, total, rows, filter, onCleared, onChanged }) {
+function DeleteDialog({ target, stale, cancel, remove }) {
+  const dialog = useRef(null)
+  const [alsoFiles, setAlsoFiles] = useState(false)
+  useLayoutEffect(() => {
+    const el = dialog.current
+    el.showModal()
+    return () => el.close()
+  }, [])
+
+  return (
+    <dialog {...dialogDismiss} ref={dialog} className="url-dialog dialog" aria-labelledby="delete-title" onCancel={cancel}>
+      <div>
+        <p id="delete-title"><strong>Delete {plural(target.expect, 'Download')} from the list?</strong></p>
+        <p className="muted">This removes them from All downloads and every collection.</p>
+        {stale ? <p role="alert">The selection changed. Review it before deleting.</p> :
+          <label className="also-file">
+            <input type="checkbox" checked={alsoFiles} onChange={e => setAlsoFiles(e.target.checked)} />
+            also delete their files
+          </label>}
+        <div className="dialog-buttons">
+          <button type="button" autoFocus onClick={cancel}>{stale ? 'Review selection' : 'Cancel'}</button>
+          {!stale && <button type="button" className="danger" onClick={() => remove(alsoFiles)}>Delete</button>}
+        </div>
+      </div>
+    </dialog>
+  )
+}
+
+export default function SelectionBar({ version, selection, total, rows, filter, onCleared, onChanged, source, onFile, counts, onSelectAll }) {
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState(null)
   const [error, setError] = useState(null)
-  const [asking, setAsking] = useState(false)
-  const [alsoFiles, setAlsoFiles] = useState(false)
+  const [pending, setPending] = useState(null)
 
   const count = selectedCount(selection, total)
-  if (count === 0 && !note && !error) return null
+  if (count === 0 && !note && !error && !pending) return null
 
-  async function run(action, extra = {}) {
+  const states = statesFor(filter.state)
+  const applicable = ACTIONS.map(action => ({
+    ...action, n: countFor(selection, rows, action.states, counts, states),
+  })).filter(a => a.n !== 0).sort((a, b) => b.n - a.n)
+
+  function actionButton(a) {
+    return <button key={a.action} type="button" disabled={busy} onClick={() => act(a)}>
+      {a.label}{a.n != null && a.n !== count ? ' (' + a.n + ')' : ''}
+    </button>
+  }
+
+  async function run(body) {
     setBusy(true)
     setError(null)
     setNote(null)
     try {
-      // expect: the number the person saw; with "all results" the App refuses if the matches changed meanwhile.
-      const body = { action, ...bulkTarget(selection, bulkFilter(filter)), expect: count, ...extra }
       let result
       try {
         result = await api('/downloads/bulk', { method: 'POST', body })
       } catch (e) {
         // More than a few folders: the App asks first.
-        if (e.code === 'confirm' && action === 'open-folder' && window.confirm(`${e.message}. Open them all?`))
+        if (e.code === 'confirm' && body.action === 'open-folder' && window.confirm(`${e.message}. Open them all?`))
           result = await api('/downloads/bulk', { method: 'POST', body: { ...body, confirm: true } })
         else if (e.code === 'confirm') return null
-        else {
-          if (e.code === 'changed') onChanged() // show the list as it is now
-          throw e
-        }
+        else throw e
       }
       return result
     } catch (e) {
+      if (e.code === 'changed') onChanged()
       setError(e.message)
       return null
     } finally {
@@ -55,7 +91,7 @@ export default function SelectionBar({ selection, total, rows, filter, onCleared
   }
 
   async function act({ action, done }) {
-    const result = await run(action)
+    const result = await run({ action, ...selectionTarget(selection, bulkFilter(filter), total, version) })
     if (!result) return
     const n = action === 'open-folder' ? result.foldersOpened : result.done
     const what = action === 'open-folder' ? plural(n, 'folder') : plural(n, 'Download')
@@ -63,10 +99,10 @@ export default function SelectionBar({ selection, total, rows, filter, onCleared
     onChanged()
   }
 
-  async function remove() {
-    setAsking(false)
-    const result = await run('delete', { deleteFile: alsoFiles })
-    setAlsoFiles(false)
+  async function remove(alsoFiles) {
+    if (staleTarget(pending, selection, total, version)) return
+    setPending(null)
+    const result = await run({ action: 'delete', ...pending, deleteFile: alsoFiles })
     if (!result) return
     const left = result.filesNotDeleted ?? []
     setNote(`Deleted ${plural(result.done, 'Download')} from the list.`
@@ -80,38 +116,26 @@ export default function SelectionBar({ selection, total, rows, filter, onCleared
       {count > 0 && (
         <>
           <strong>{count} selected</strong>
-          {ACTIONS.map((a) => {
-            const n = countFor(selection, rows, a.states)
-            if (n === 0) return null
-            return (
-              <button key={a.action} type="button" disabled={busy} onClick={() => act(a)}>
-                {a.label}{n != null ? ` (${n})` : ''}
-              </button>
-            )
-          })}
-          <button type="button" className="danger" disabled={busy} onClick={() => setAsking(true)}>Delete ({count})</button>
-          <button type="button" className="link" disabled={busy} onClick={() => { setNote(null); setError(null); onCleared() }}>Clear selection</button>
+          {applicable.length > 0 && actionButton(applicable[0])}
+          <Dropdown label="Collections ▾" disabled={busy}>
+            <button type="button" onClick={() => onFile('add-to')}>Add to collection</button>
+            {source && <>
+              <button type="button" onClick={() => onFile('move-to')}>Move to…</button>
+              <button type="button" onClick={() => onFile('remove-from')}>Remove from collection</button>
+            </>}
+          </Dropdown>
+          <Dropdown label="⋯" title="More selection actions" disabled={busy}>
+            {count < total && <button type="button" onClick={onSelectAll}>Select all {total} results</button>}
+            {applicable.slice(1).map(actionButton)}
+            <button type="button" className="delete-action" onClick={() => setPending(selectionTarget(selection, bulkFilter(filter), total, version))}>Delete downloads ({count})</button>
+          </Dropdown>
+          <button type="button" className="link" disabled={busy} onClick={() => { setNote(null); setError(null); onCleared() }}>Cancel</button>
         </>
       )}
       {note && <div className="muted note">{note} <button type="button" className="link" onClick={() => setNote(null)}>OK</button></div>}
       {error && <div className="reason">{error}</div>}
-      {asking && (
-        <div className="dialog-backdrop" onClick={() => setAsking(false)}>
-          <div className="dialog" role="dialog" aria-modal="true" aria-labelledby="delete-title" onClick={(e) => e.stopPropagation()}
-            onKeyDown={(e) => { if (e.key === 'Escape') setAsking(false) }}>
-            <p id="delete-title"><strong>Delete {plural(count, 'Download')} from the list?</strong></p>
-            <p className="muted">They stay remembered as downloaded.</p>
-            <label className="also-file">
-              <input type="checkbox" checked={alsoFiles} onChange={(e) => setAlsoFiles(e.target.checked)} />
-              also delete their files
-            </label>
-            <div className="dialog-buttons">
-              <button type="button" className="danger" autoFocus onClick={remove}>Delete</button>
-              <button type="button" onClick={() => setAsking(false)}>Cancel</button>
-            </div>
-          </div>
-        </div>
-      )}
+      {pending && <DeleteDialog target={pending} stale={staleTarget(pending, selection, total, version)}
+        cancel={() => setPending(null)} remove={remove} />}
     </div>
   )
 }

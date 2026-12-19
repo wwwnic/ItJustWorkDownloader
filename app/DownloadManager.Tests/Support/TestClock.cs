@@ -6,6 +6,7 @@ internal sealed class TestClock : TimeProvider
     readonly Lock gate = new();
     readonly HashSet<Alarm> alarms = [];
     DateTimeOffset now = DateTimeOffset.UtcNow;
+    public Action<TimeSpan>? BeforeTimerChange { get; set; }
 
     public override DateTimeOffset GetUtcNow() { lock (gate) return now; }
     public override long TimestampFrequency => TimeSpan.TicksPerSecond;
@@ -44,6 +45,7 @@ internal sealed class TestClock : TimeProvider
 
         public bool Change(TimeSpan dueTime, TimeSpan period)
         {
+            owner.BeforeTimerChange?.Invoke(dueTime);
             lock (owner.gate)
             {
                 if (disposed) return false;

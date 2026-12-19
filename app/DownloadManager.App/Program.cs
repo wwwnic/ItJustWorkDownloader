@@ -79,8 +79,10 @@ app.MapFormatsEndpoint();
 app.MapGet("/api/sites/holds", (SitePolicy sites) => Results.Ok(sites.Holds()));
 app.MapPost("/api/sites/resume", (ResumeSiteBody body, SitePolicy sites) =>
     sites.Resume(body.Site) ? Results.NoContent() : Results.Conflict(new { message = "This site is not paused manually." }));
-app.MapDownloadEndpoints();
-app.MapListEndpoints();
+var downloads = app.MapGroup("").AddEndpointFilter(CollectionEndpoints.Errors);
+downloads.MapDownloadEndpoints();
+downloads.MapListEndpoints();
+downloads.MapCollectionEndpoints();
 app.MapSettingsEndpoints();
 app.MapPlaybackEndpoints();
 app.MapAppEndpoints();

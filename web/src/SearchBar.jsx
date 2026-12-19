@@ -4,13 +4,25 @@
 // removes the tags. "/" focuses the box when no field has the focus. A site is found by typing its name.
 
 import { useEffect, useRef, useState } from 'react'
-import { DATES, MAX_WORDS, SORTS, STATES, addTag, removeTag, tooLong } from './listQuery.js'
+import { DATES, MAX_WORDS, SORTS, addTag, removeTag, tooLong } from './listQuery.js'
+
+export function DateSort({ filter, onChange }) {
+  return (
+    <div className="selects">
+      <select value={filter.date} aria-label="Date" onChange={(e) => onChange({ ...filter, date: e.target.value })}>
+        {DATES.map((d) => <option key={d.value} value={d.value}>{d.label}</option>)}
+      </select>
+      <select value={filter.sort} aria-label="Order" onChange={(e) => onChange({ ...filter, sort: e.target.value })}>
+        {SORTS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+      </select>
+    </div>
+  )
+}
 
 const TYPING_MS = 250
 
-export default function SearchBar({ filter, onChange }) {
+export default function SearchBar({ filter, onChange, scope, box, compact }) {
   const [text, setText] = useState(filter.q)
-  const box = useRef(null)
   const timer = useRef(null)
   const latest = useRef(filter) // the filter when the timer fires, not when the key was pressed
   latest.current = filter
@@ -73,7 +85,7 @@ export default function SearchBar({ filter, onChange }) {
           </span>
         ))}
         <input ref={box} type="search" className="search-box" value={text} maxLength={500}
-          placeholder={filter.tags.length ? 'Add a word' : 'Search title, file or site'}
+          placeholder={filter.tags.length ? 'Add a word' : scope ? 'Search in ' + scope : 'Search title, file or site'}
           aria-label="Search the Download List"
           title="Every word must match. Enter keeps it as a tag; Backspace removes the last tag. Press / to search."
           onChange={(e) => type(e.target.value)} onKeyDown={onKeyDown} />
@@ -81,21 +93,7 @@ export default function SearchBar({ filter, onChange }) {
       {tooLong({ ...filter, q: text }) && (
         <p className="search-limit muted" role="status">Only the first {MAX_WORDS} words count. Remove a tag to add another.</p>
       )}
-      <div className="chips" role="radiogroup" aria-label="State">
-        {STATES.map((s) => (
-          <button key={s.value} type="button" role="radio" aria-checked={filter.state === s.value}
-            className={filter.state === s.value ? 'chip on' : 'chip'}
-            onClick={() => onChange({ ...filter, state: s.value })}>{s.label}</button>
-        ))}
-      </div>
-      <div className="selects">
-        <select value={filter.date} aria-label="Date" onChange={(e) => onChange({ ...filter, date: e.target.value })}>
-          {DATES.map((d) => <option key={d.value} value={d.value}>{d.label}</option>)}
-        </select>
-        <select value={filter.sort} aria-label="Order" onChange={(e) => onChange({ ...filter, sort: e.target.value })}>
-          {SORTS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-        </select>
-      </div>
+      {!compact && <DateSort filter={filter} onChange={onChange} />}
     </div>
   )
 }

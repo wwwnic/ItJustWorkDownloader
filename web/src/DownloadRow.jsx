@@ -1,44 +1,62 @@
-// One Download in the list (a table row; a card on narrow screens). Memoised: the every-second update keeps the
-// same object for rows that didn't change (listQuery.keepUnchanged), so only running rows redraw.
-
 import { memo } from 'react'
-import { percent, size, speed } from './units.js'
+import { percent, size, sourceDomain, speed, timeLeft } from './units.js'
 import RowActions from './RowActions.jsx'
-import Connections from './Connections.jsx'
 import BufferBar from './BufferBar.jsx'
 
-function DownloadRow({ download: d, settings, selected, onSelect, onChanged }) {
+function Transfer({ download: d }) {
+  const active = d.state === 'Downloading'
+  const progress = active || d.state === 'Paused' || (d.state !== 'Done' && d.buffered?.length > 0)
+  const showRate = active && d.speedBytesPerSecond != null
+  return (
+    <td className={active || d.state === 'Paused' ? 'transfer with-progress' : 'transfer'}>
+      <div className="transfer-info">
+        <div className="transfer-state">
+          <span className={`state state-${d.state.toLowerCase()}`}>{d.state}</span>
+          {progress && d.progressPercent != null && <span className="transfer-percent">{percent(d.progressPercent)}</span>}
+        </div>
+        {progress && <BufferBar download={d} />}
+        {showRate && (
+          <div className="transfer-rate muted">{[speed(d.speedBytesPerSecond), timeLeft(d)].filter(Boolean).join(' · ')}</div>
+        )}
+      </div>
+      {d.state === 'Waiting' && <>
+        {d.heldSite && <div>Site paused</div>}
+        {d.waitReason && <div className="muted">{d.waitReason}</div>}
+        {d.retryAt && <div className="muted">Next attempt after {new Date(d.retryAt).toLocaleTimeString()}</div>}
+      </>}
+      {d.state === 'Failed' && d.errorMessage && <div className="reason" title={d.errorMessage}>{d.errorMessage}</div>}
+    </td>
+  )
+}
+
+function DownloadRow({ download: d, settings, selected, onSelect, onChanged, onCollections }) {
   const name = d.title || d.pageUrl || d.mediaUrl
   const format = d.formatLabel || d.formatId
-  const count = d.kind === 'File' && /^(\d+) connections?$/.exec(format)
+  const connectionLabel = d.kind === 'File' && /^\d+ connections?$/.test(format)
+  const domain = sourceDomain(d)
+  const metadata = [!connectionLabel && format, size(d)].filter(Boolean).join(' · ')
   const pageUrl = d.kind === 'File' ? null : d.watchPageUrl || d.pageUrl
+  const className = selected ? 'selected' : undefined
   return (
-    <tr className={selected ? 'selected' : undefined} data-id={d.id}>
+    <tr className={className} data-id={d.id}>
       <td className="pick">
-        <input type="checkbox" checked={selected} aria-label={`Select ${d.title}`}
+        <input type="checkbox" checked={selected} aria-label={`Select ${name}`}
           onChange={() => {}} onClick={(e) => onSelect(d.id, e.shiftKey)} />
       </td>
-      <td className="title" title={name}>
-        <span className="kind" title={(pageUrl || d.mediaUrl || d.pageUrl)?.split(/[?#]/)[0]} aria-label={d.kind === 'File' ? 'File' : 'Video'}>{d.kind === 'File' ? '📄' : '🎬'}</span>
-        {name}
+      <td className="title">
+        <div className="filename" title={name}>
+          <span className="kind" title={(pageUrl || d.mediaUrl || d.pageUrl)?.split(/[?#]/)[0]} aria-label={d.kind === 'File' ? 'File' : 'Video'}>{d.kind === 'File' ? '📄' : '🎬'}</span>
+          {name}
+        </div>
+        {(domain || metadata) && <div className="metadata muted">
+          {domain && <span className="source-domain" title={domain}>{domain}</span>}
+          {domain && metadata && <span aria-hidden="true">·</span>}
+          {metadata && <span>{metadata}</span>}
+        </div>}
       </td>
-      <td data-label="Format">
-        {count ? <span className="connection-count" title={format} aria-label={format}>{count[1]} conn.</span> : format}
-      </td>
-      <td className="state-cell">
-        <span className={`state state-${d.state.toLowerCase()}`}>{d.heldSite ? 'Site paused' : d.waitReason || d.state}</span>
-        {d.heldSite && <div className="muted">{d.waitReason}</div>}
-        {d.retryAt && <div className="muted">Next attempt after {new Date(d.retryAt).toLocaleTimeString()}</div>}
-        {d.state === 'Failed' && d.errorMessage && <div className="reason">{d.errorMessage}</div>}
-      </td>
-      <td className="progress">
-        <BufferBar download={d} />
-        <span>{percent(d.progressPercent)}</span>
-      </td>
-      <td data-label="Speed">{speed(d.speedBytesPerSecond)}</td>
-      <td data-label="Connections"><Connections download={d} settings={settings} onChanged={onChanged} /></td>
-      <td data-label="Size">{size(d)}</td>
-      <td className="actions"><RowActions download={d} pageUrl={pageUrl} onChanged={onChanged} /></td>
+      <Transfer download={d} />
+      <td className="actions"><RowActions download={d} name={name} pageUrl={pageUrl} onChanged={onChanged}
+        onCollections={onCollections} settings={settings} /></td>
     </tr>
   )
 }

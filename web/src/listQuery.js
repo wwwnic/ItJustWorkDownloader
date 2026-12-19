@@ -3,7 +3,7 @@
 // A filter is { tags, q, state, date, sort }:
 //   tags  Search tags: words kept with Enter, shown as round tags with an x (every one must match)
 //   q     the text still being typed ('' = none); it searches too, live
-//   state 'all' | 'running' | 'Paused' | 'Done' | 'Failed'   (Running = Downloading + Waiting)
+//   state 'all' | 'running' | a Download state   (Running = Downloading + Waiting)
 //   date  'any' | 'today' | '7d' | '30d' | 'year'
 // A site is found by typing its name (the search text holds title, file name and site).
 //   sort  'newest' | 'name'   (the order of the rows below the Running block; not a filter: Clear keeps it)
@@ -11,6 +11,8 @@
 export const STATES = [
   { value: 'all', label: 'All' },
   { value: 'running', label: 'Running' },
+  { value: 'Downloading', label: 'Downloading' },
+  { value: 'Waiting', label: 'Waiting' },
   { value: 'Paused', label: 'Paused' },
   { value: 'Done', label: 'Done' },
   { value: 'Failed', label: 'Failed' },
@@ -71,11 +73,44 @@ export function removeTag(f, index = f.tags.length - 1) {
 }
 
 const stateValues = new Set(STATES.map((s) => s.value))
+
+export function summaryScope(filter) {
+  return viewQuery({ ...filter, state: 'all', sort: 'newest' })
+}
 const dateValues = new Set(DATES.map((d) => d.value))
 
 /** No search and no filter, in the same order as `f` (what Clear shows). */
 export function cleared(f) {
-  return { ...EMPTY_FILTER, sort: f.sort }
+  return { ...EMPTY_FILTER, sort: f.sort, ...locationFilter(f) }
+}
+
+function locationFilter(f) {
+  return f.location ? { location: f.location } : {}
+}
+
+export function atLocation(f, location, state = 'all') {
+  return { ...EMPTY_FILTER, sort: f.sort, state: location ? 'all' : state, ...locationFilter({ location }) }
+}
+
+export function navigationEntry({ location }) {
+  return location || 'all'
+}
+
+export function stateTotals(counts) {
+  if (!counts) return {}
+  const running = statesFor('running').reduce((sum, state) => sum + counts[state], 0)
+  const all = Object.values(counts).reduce((sum, count) => sum + count, 0)
+  return { ...counts, running, all }
+}
+
+const fold = text => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+
+export function matchingCollections(collections, query) {
+  const words = fold(query.trim()).split(/\s+/)
+  return collections.filter(c => {
+    const name = fold(c.name)
+    return words.every(word => name.includes(word))
+  }).sort((a, b) => Number(b.pinned) - Number(a.pinned) || a.name.localeCompare(b.name))
 }
 
 /** True when the filter shows the whole list (no search, no filter). */
@@ -86,12 +121,20 @@ export function isEmptyFilter(f) {
 /** The filter kept in the page's address (?tag=&tag=&q=&state=&date=&sort=); unknown values fall back to the defaults. */
 export function filterFromParams(params) {
   const p = params instanceof URLSearchParams ? params : new URLSearchParams(params ?? '')
+  // Only omission means All downloads. Preserve invalid scopes through Clear and reload.
+  const locations = p.getAll('location')
+  // Collection IDs are positive Int64 values. Compare equal-length strings to avoid rounding.
+  const [value] = locations
+  const validId = /^[1-9][0-9]{0,18}$/.test(value) && (value.length < 19 || value <= '9223372036854775807')
+  const location = locations.length === 0 ? undefined
+    : locations.length === 1 && (value === 'uncategorized' || validId) ? value : 'invalid'
   const state = p.get('state') ?? 'all'
   const date = p.get('date') ?? 'any'
   let f = { ...EMPTY_FILTER }
   for (const t of p.getAll('tag')) f = addTag(f, t)
   return {
     tags: f.tags,
+    ...locationFilter({ location }),
     q: (p.get('q') ?? '').slice(0, 500),
     state: stateValues.has(state) ? state : 'all',
     date: dateValues.has(date) ? date : 'any',
@@ -102,6 +145,7 @@ export function filterFromParams(params) {
 /** The address form of a filter: only what differs from the defaults, so an empty filter is ''. */
 export function filterToParams(f) {
   const p = new URLSearchParams()
+  if (f.location) p.set('location', f.location)
   for (const t of f.tags) p.append('tag', t)
   if (f.q.trim()) p.set('q', f.q)
   if (f.state !== 'all') p.set('state', f.state)
@@ -122,6 +166,12 @@ export function sinceFor(date, now = new Date()) {
   }
 }
 
+/** Pin the date boundary for the lifetime of a view, including paging and bulk actions. */
+export function resolveDate(filter, now = new Date()) {
+  const since = sinceFor(filter.date, now)
+  return since === filter.since ? filter : { ...filter, since }
+}
+
 /** The App's state names for a state choice ([] = all states). */
 export function statesFor(state) {
   if (state === 'running') return ['Downloading', 'Waiting']
@@ -131,10 +181,11 @@ export function statesFor(state) {
 /** Query string for the App's view endpoints (q, state, since, sort), plus extra parameters. */
 export function viewQuery(f, extra = {}, now = new Date()) {
   const p = new URLSearchParams()
+  if (f.location) p.set('location', f.location)
   const q = searchText(f)
   if (q) p.set('q', q)
   for (const s of statesFor(f.state)) p.append('state', s)
-  const since = sinceFor(f.date, now)
+  const since = f.since ?? sinceFor(f.date, now)
   if (since) p.set('since', since)
   if (f.sort === 'name') p.set('sort', 'name')
   for (const [k, v] of Object.entries(extra)) if (v != null) p.set(k, String(v))
@@ -144,7 +195,7 @@ export function viewQuery(f, extra = {}, now = new Date()) {
 
 /** The filter as a bulk body's "filter" (same meaning as the view's parameters). */
 export function bulkFilter(f, now = new Date()) {
-  return { q: searchText(f) || null, state: statesFor(f.state), site: null, since: sinceFor(f.date, now) }
+  return { ...locationFilter(f), q: searchText(f) || null, state: statesFor(f.state), site: null, since: f.since ?? sinceFor(f.date, now) }
 }
 
 /** Should the page refresh the rows it shows? Yes when the App's List Version moved since the page last read it. */

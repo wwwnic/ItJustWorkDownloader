@@ -45,6 +45,39 @@ public class DownloadListSearchTests
 
     static string Q(string s) => Uri.EscapeDataString(s);
 
+    [Fact]
+    public async Task Summary_covers_all_matching_states_and_refreshes_speed_without_invalidating_counts()
+    {
+        using var app = new AppFactory();
+        using var client = app.CreateAuthedClient();
+        Add(app, "other", DownloadState.Failed);
+        Add(app, "lesson 1", DownloadState.Failed);
+        Add(app, "lesson 2", DownloadState.Failed);
+        var downloading = Add(app, "lesson 3", DownloadState.Downloading);
+        Add(app, "lesson 4", DownloadState.Downloading);
+        var store = Store(app);
+        var scope = new ListFilter("lesson");
+        var counts = store.StateCounts(scope);
+        var view = await Get(client, "/api/downloads/view?q=lesson&state=Failed&limit=1");
+        Assert.Equal(2, (int)view["total"]!);
+        Assert.Single(view["items"]!.AsArray());
+        Assert.Equal(3, (int)view["summary"]!["global"]!["Failed"]!);
+        Assert.Equal(2, (int)view["summary"]!["counts"]!["Failed"]!);
+        Assert.Equal(0, (int)view["summary"]!["counts"]!["Waiting"]!);
+        downloading.SpeedBytesPerSecond = 1024;
+        store.Update(downloading);
+        var poll = await Get(client, "/api/downloads/view/running?q=lesson&state=Failed");
+        Assert.Empty(poll["running"]!.AsArray());
+        Assert.Equal(1024, (double)poll["summary"]!["bytesPerSecond"]!);
+        Assert.Equal(1, (int)poll["summary"]!["reporting"]!);
+        Assert.Same(counts, store.StateCounts(scope with { States = [DownloadState.Failed], ByName = true }));
+        downloading.State = DownloadState.Paused;
+        store.Update(downloading);
+        var refresh = await Get(client, $"/api/downloads/view?q=lesson&state=Failed&through={view["last"]}");
+        Assert.Equal(1, (int)refresh["summary"]!["counts"]!["Downloading"]!);
+        Assert.Equal(0, (int)refresh["summary"]!["reporting"]!);
+    }
+
     // ---------- normalising and the search rule ----------
 
     [Theory]

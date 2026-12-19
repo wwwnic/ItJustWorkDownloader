@@ -140,14 +140,24 @@ public class RecoveryTests
         Assert.Single(server.Requests("/second.bin"));
     }
 
-    [Fact]
-    public async Task A_site_delay_blocks_an_earlier_batch_retry_then_both_files_finish()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_site_delay_blocks_an_earlier_batch_retry_then_both_files_finish(bool advanceDuringArm)
     {
         await using var server = new FileServer();
         var first = new ServedFile { Content = [1], Status = 503 };
         var second = new ServedFile { Content = [2], Status = 429, RetryAfter = "30" };
         var urls = new[] { server.Serve("/one.bin", first), server.Serve("/two.bin", second) };
         var clock = new TestClock();
+        var spacing = TimeSpan.FromSeconds(2);
+        if (advanceDuringArm)
+            clock.BeforeTimerChange = delay =>
+            {
+                if (delay != spacing) return;
+                clock.BeforeTimerChange = null;
+                clock.Advance(spacing);
+            };
         using var app = new AppFactory(s => s["MaxDownloads"] = 1) { Clock = clock };
         using var client = app.CreateAuthedClient();
         var response = await client.PostAsJsonAsync("/api/downloads/batch", new { urls, mode = "file" });
@@ -155,9 +165,12 @@ public class RecoveryTests
         var rows = (await response.Content.ReadFromJsonAsync<JsonObject[]>())!;
         var one = Id(rows[0]);
         var two = Id(rows[1]);
-        await Retry(client, one);
-        Assert.Empty(server.Requests("/two.bin"));
-        clock.Advance(TimeSpan.FromSeconds(2));
+        if (!advanceDuringArm)
+        {
+            await Retry(client, one);
+            Assert.Empty(server.Requests("/two.bin"));
+            clock.Advance(spacing);
+        }
         await WaitFor(client, two, d => d["heldSite"] != null, "site delay");
         first.Status = second.Status = null;
         second.RetryAfter = null;

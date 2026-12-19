@@ -2,8 +2,86 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   EMPTY_FILTER, MAX_WORDS, addTag, tooLong, wordCount, appendPage, bulkFilter, cleared, removeTag, searchText, filterFromParams, filterToParams, isEmptyFilter, keepUnchanged, needsRefresh,
-  rowsToShow, sinceFor, viewQuery,
+  atLocation, matchingCollections, navigationEntry, rowsToShow, resolveDate, sinceFor, stateTotals, summaryScope, viewQuery,
 } from './listQuery.js'
+
+test('Downloads navigation resets the scope and keeps the sort, while local filters keep the location highlighted', () => {
+  const filter = { location: '12', q: 'scales', tags: ['lesson'], state: 'Failed', date: 'today', sort: 'name' }
+  assert.equal(navigationEntry(filter), '12')
+  assert.equal(navigationEntry({ ...filter, location: 'uncategorized' }), 'uncategorized')
+  for (const state of ['all', 'Downloading', 'Waiting', 'Paused', 'Done', 'Failed']) {
+    const global = atLocation(filter, '', state)
+    assert.deepEqual(global, { ...EMPTY_FILTER, state, sort: 'name' })
+    assert.equal(navigationEntry(global), 'all')
+    assert.equal(atLocation(global, '12').state, 'all')
+  }
+  assert.equal(navigationEntry({ state: 'running' }), 'all')
+})
+
+test('library and scoped totals each count every download once', () => {
+  const counts = { Downloading: 3, Waiting: 2, Paused: 1, Done: 240, Failed: 2 }
+  assert.deepEqual(stateTotals(counts), { ...counts, all: 248, running: 5 })
+  const scoped = { Downloading: 2, Waiting: 1, Paused: 1, Done: 13, Failed: 1 }
+  assert.deepEqual(stateTotals(scoped), { ...scoped, all: 18, running: 3 })
+  assert.deepEqual(stateTotals(null), {})
+})
+
+test('date rollover changes the summary scope and keeps bulk actions aligned with loaded pages', () => {
+  const before = new Date(2026, 1, 4, 23, 59)
+  const after = new Date(2026, 1, 5, 0, 1)
+  const view = resolveDate({ ...EMPTY_FILTER, date: 'today' }, before)
+  assert.equal(resolveDate(view, before), view)
+  assert.equal(bulkFilter(view, after).since, sinceFor('today', before))
+  assert.equal(new URLSearchParams(viewQuery(view, {}, after)).get('since'), bulkFilter(view, after).since)
+  const next = resolveDate(view, after)
+  assert.notEqual(summaryScope(view), summaryScope(next))
+  assert.equal(bulkFilter(next).since, sinceFor('today', after))
+  assert.equal(resolveDate({ ...next, date: 'any' }).since, null)
+})
+
+test('individual running states survive reload and target the same rows in Select all', () => {
+  const scope = { ...EMPTY_FILTER, q: 'piano', tags: ['lesson'], location: '7', date: 'today' }
+  for (const state of ['Downloading', 'Waiting']) {
+    const chosen = { ...scope, state, sort: 'name' }
+    assert.deepEqual(filterFromParams(filterToParams(chosen)), chosen)
+    assert.deepEqual(new URLSearchParams(viewQuery(chosen)).getAll('state'), [state])
+    assert.deepEqual(bulkFilter(chosen).state, [state])
+    assert.equal(summaryScope(chosen), summaryScope(scope))
+    for (const change of [{ q: '' }, { tags: [] }, { location: '' }, { date: 'any' }])
+      assert.notEqual(summaryScope(chosen), summaryScope({ ...chosen, ...change }))
+  }
+})
+
+test('location scopes pages, running and bulk equally and survives Clear and reload', () => {
+  for (const location of ['42', '9223372036854775807', 'uncategorized']) {
+    const f = { ...EMPTY_FILTER, location, sort: 'name', tags: ['piano'], state: 'Done', date: 'today' }
+    assert.deepEqual(filterFromParams(filterToParams(f)), f)
+    for (const extra of [{}, { after: 'next' }, { through: 'last' }])
+      assert.equal(new URLSearchParams(viewQuery(f, extra)).get('location'), location)
+    assert.equal(bulkFilter(f).location, location)
+    assert.deepEqual(cleared(f), { ...EMPTY_FILTER, location, sort: 'name' })
+    assert.deepEqual(atLocation(f, ''), { ...EMPTY_FILTER, sort: 'name' })
+    assert.deepEqual(atLocation(f, '7'), { ...EMPTY_FILTER, location: '7', sort: 'name' })
+  }
+})
+
+test('empty, repeated and malformed locations never become a broader scope', () => {
+  for (const address of ['location', 'location=', 'location=&location=2', 'location=2&location=3', 'location=0', 'location=%20',
+    'location=9223372036854775808', 'location=10000000000000000000']) {
+    const filter = filterFromParams(address)
+    assert.equal(filter.location, 'invalid')
+    assert.equal(viewQuery(cleared(filter)), '?location=invalid')
+    assert.equal(bulkFilter(filter).location, 'invalid')
+    assert.equal(filterToParams(filter), 'location=invalid')
+  }
+})
+
+test('collection finder matches words ignoring accents and puts pins first', () => {
+  const names = [{ name: 'Café lessons', pinned: false }, { name: 'My cafe', pinned: true }, { name: 'Art', pinned: false }]
+  assert.deepEqual(matchingCollections(names, 'CAFE'), [names[1], names[0]])
+  assert.deepEqual(matchingCollections(names, 'less café'), [names[0]])
+  assert.deepEqual(matchingCollections(names, ''), [names[1], names[2], names[0]])
+})
 
 test('filter round trip through the address', () => {
   const f = { tags: ['great show', 's01'], q: 'e0', state: 'Done', date: '7d', sort: 'name' }

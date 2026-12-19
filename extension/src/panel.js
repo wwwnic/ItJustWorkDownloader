@@ -23,15 +23,21 @@ export function panelView(health, start, { stopped = false } = {}) {
   return { kind: 'message', text: offlineText(start, OFFLINE_TEXT), action: 'retry' };
 }
 
-const FRAME_MESSAGES = { 'dm-panel-ready': 'ready', 'dm-open-tab': 'open-tab', 'dm-unreachable': 'unreachable' };
+const FRAME_MESSAGES = { 'dm-panel-ready': 'ready', 'dm-open-tab': 'open-tab', 'dm-close-panel': 'close-panel', 'dm-unreachable': 'unreachable' };
 
 /**
  * A message from the App's page in the panel's frame, or null for anything else (another frame, another
- * origin, an unknown message): 'ready' (send the token), 'open-tab', 'unreachable'.
+ * origin, an unknown message): 'ready' (send the token), 'open-tab', 'close-panel', 'unreachable'.
  */
 export function frameMessage(event, frameWindow, port) {
   if (!frameWindow || event?.source !== frameWindow || event.origin !== appOrigin(port)) return null;
   return FRAME_MESSAGES[event.data?.type] ?? null;
+}
+
+// Match the window-scoped panel opened by openListView.
+export async function closeListView(chromeApi = globalThis.chrome) {
+  const { id } = await chromeApi.windows.getCurrent();
+  await chromeApi.sidePanel.close({ windowId: id });
 }
 
 /** How long the App's page in the frame has to ask for the token before the panel says the list didn't load. */

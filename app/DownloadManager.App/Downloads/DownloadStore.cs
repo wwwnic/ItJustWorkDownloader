@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 using DownloadManager.App.Settings;
 using Microsoft.Data.Sqlite;
 
@@ -9,7 +10,7 @@ namespace DownloadManager.App.Downloads;
 /// "already downloaded" check only sees what is still in the list). The database file sits next to the settings file.
 /// Thread-safe; every call opens its own short-lived connection (no pooling, so the file is released).
 /// </summary>
-public sealed class DownloadStore
+public sealed partial class DownloadStore
 {
     public const string FileName = "downloads.db";
 
@@ -21,7 +22,7 @@ public sealed class DownloadStore
     public DownloadStore(SettingsStore settings)
     {
         var path = Path.Combine(Path.GetDirectoryName(settings.FilePath)!, FileName);
-        connectionString = new SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ToString();
+        connectionString = new SqliteConnectionStringBuilder { DataSource = path, Pooling = false, ForeignKeys = true }.ToString();
         Execute("""
             CREATE TABLE IF NOT EXISTS downloads (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -75,6 +76,14 @@ public sealed class DownloadStore
             CREATE INDEX IF NOT EXISTS downloads_video_bytes ON downloads ({VideoBytes}) WHERE kind = 'Video';
             CREATE INDEX IF NOT EXISTS downloads_duplicate ON downloads (duplicate_key);
             """);
+        Execute(CollectionSchema);
+        foreach (var (column, type) in new[] {
+            ("is_folder", "INTEGER NOT NULL DEFAULT 0"),
+            ("parent_id", "INTEGER REFERENCES collections(id) ON DELETE SET NULL"),
+            ("sort_order", "INTEGER")
+        })
+            if (!HasColumn(column, "collections")) Execute($"ALTER TABLE collections ADD COLUMN {column} {type}");
+        Execute("CREATE INDEX IF NOT EXISTS collection_parent ON collections(parent_id)");
         FillSearchText();
         Execute($"CREATE INDEX IF NOT EXISTS downloads_name_key ON downloads ({NameKeySql}, id);");
         // Older databases kept the keys in a Download History table, deleted rows included: keep the keys of the rows
@@ -109,8 +118,8 @@ public sealed class DownloadStore
         }
     }
 
-    bool HasColumn(string name) =>
-        Query<long>($"SELECT COUNT(*) FROM pragma_table_info('downloads') WHERE name = '{name}'") > 0;
+    bool HasColumn(string name, string table = "downloads") =>
+        Query<long>($"SELECT COUNT(*) FROM pragma_table_info('{table}') WHERE name = '{name}'") > 0;
 
     const string Columns =
         "page_url, media_url, title, format_id, format_label, state, progress_percent, downloaded_bytes, " +
@@ -123,13 +132,15 @@ public sealed class DownloadStore
     /// <summary>Inserts <paramref name="d"/> and sets its Id. DuplicateKey: what the "already downloaded" check finds it by.</summary>
     public void Insert(Download d, string? duplicateKey = null) => InsertBatch([(d, duplicateKey)]);
 
-    internal void InsertBatch(IReadOnlyList<(Download Row, string? Key)> rows)
+    internal void InsertBatch(IReadOnlyList<(Download Row, string? Key)> rows, long? collectionId = null)
     {
-        if (rows.Count == 0) return;
+        if (rows.Count == 0 && collectionId is null) return;
         lock (gate)
         {
             using var c = Open();
             using var tx = c.BeginTransaction();
+            if (collectionId is long destination) RequireCollection(c, tx, destination);
+            if (rows.Count == 0) return;
             using var cmd = c.CreateCommand();
             cmd.Transaction = tx;
             cmd.CommandText = $"INSERT INTO downloads ({Columns}, duplicate_key) VALUES ({Params}, $duplicate_key); SELECT last_insert_rowid();";
@@ -139,6 +150,14 @@ public sealed class DownloadStore
                 Bind(cmd, d);
                 cmd.Parameters.AddWithValue("$duplicate_key", (object?)duplicateKey ?? DBNull.Value);
                 d.Id = (long)cmd.ExecuteScalar()!;
+            }
+            if (collectionId is long id)
+            {
+                cmd.Parameters.Clear();
+                cmd.CommandText = "INSERT INTO memberships (collection_id, download_id) SELECT $id, value FROM json_each($ids)";
+                cmd.Parameters.AddWithValue("$id", id);
+                cmd.Parameters.AddWithValue("$ids", JsonSerializer.Serialize(rows.Select(row => row.Row.Id)));
+                cmd.ExecuteNonQuery();
             }
             tx.Commit();
             Interlocked.Increment(ref version);
@@ -186,10 +205,39 @@ public sealed class DownloadStore
     long version = Random.Shared.NextInt64(1, 1L << 48);
 
     /// <summary>
-    /// List Version: raised when a row is added or deleted, or its state, title, file or Connections change
-    /// (progress saves don't raise it). The page refreshes the rows it shows when it changes. Memory only.
+    /// List Version: raised on Collection and membership changes, row additions and deletions,
+    /// or changes to state, title, file or Connections. Progress saves don't raise it. Memory only.
     /// </summary>
     public long Version => Interlocked.Read(ref version);
+
+    long countsVersion;
+    readonly Dictionary<ListFilter, IReadOnlyDictionary<DownloadState, long>> counts = [];
+
+    // Keep a bounded set of scopes for open tabs. Progress updates don't change the List Version.
+    internal IReadOnlyDictionary<DownloadState, long> StateCounts(ListFilter filter)
+    {
+        var scope = filter with { States = null, ByName = false };
+        lock (gate)
+        {
+            if (countsVersion != Version)
+            {
+                counts.Clear();
+                countsVersion = Version;
+            }
+            if (counts.TryGetValue(scope, out var cached)) return cached;
+            var states = Enum.GetValues<DownloadState>();
+            var (where, args) = Where(scope, states);
+            using var c = Open();
+            using var cmd = c.CreateCommand();
+            cmd.CommandText = $"SELECT state, COUNT(*) FROM downloads WHERE {where} GROUP BY state";
+            foreach (var (name, value) in args) cmd.Parameters.AddWithValue(name, value);
+            using var r = cmd.ExecuteReader();
+            var result = states.ToDictionary(state => state, _ => 0L);
+            while (r.Read()) result[Enum.Parse<DownloadState>(r.GetString(0))] = r.GetInt64(1);
+            if (counts.Count >= 32) counts.Clear();
+            return counts[scope] = result;
+        }
+    }
 
     /// <summary>The Running block matching <paramref name="filter"/>: Downloading, then Waiting in Waiting order.</summary>
     public IReadOnlyList<Download> Running(ListFilter filter)
@@ -272,9 +320,14 @@ public sealed class DownloadStore
     }
 
     /// <summary>Ids of every Download matching <paramref name="filter"/>, in list order (a Selection of "all results").</summary>
-    public IReadOnlyList<long> Ids(ListFilter filter)
+    public IReadOnlyList<long> Ids(ListFilter filter, long[]? restrictTo = null)
     {
         var (where, args) = Where(filter, filter.StatesAmong(Enum.GetValues<DownloadState>()));
+        if (restrictTo is not null)
+        {
+            where += " AND id IN (SELECT value FROM json_each($ids))";
+            args.Add(("$ids", JsonSerializer.Serialize(restrictTo)));
+        }
         lock (gate)
         {
             using var c = Open();
@@ -355,6 +408,13 @@ public sealed class DownloadStore
     {
         var parts = new List<string>();
         var args = new List<(string, object)>();
+        if (filter.Location == ListFilter.Uncategorized)
+            parts.Add("NOT EXISTS (SELECT 1 FROM memberships WHERE download_id = downloads.id)");
+        else if (filter.Location is long collectionId)
+        {
+            parts.Add("id IN (SELECT download_id FROM memberships WHERE collection_id = $collection OR collection_id IN (SELECT id FROM collections WHERE parent_id = $collection))");
+            args.Add(("$collection", collectionId));
+        }
         parts.Add((inListOrder ? "+state" : "state") + " IN (" + string.Join(", ", states.Select((s, i) => "$state" + i)) + ")");
         args.AddRange(states.Select((s, i) => ("$state" + i, (object)s.ToString())));
         var words = SearchText.Words(filter.Query);
@@ -496,12 +556,17 @@ public sealed class DownloadStore
         {
             using var c = Open();
             using var cmd = c.CreateCommand();
-            cmd.CommandText = $"SELECT id, {Columns}, duplicate_key FROM downloads {tail}";
+            cmd.CommandText = $"""
+                SELECT id, {Columns}, duplicate_key,
+                       (SELECT json_group_array(collection_id) FROM memberships WHERE download_id = downloads.id)
+                FROM downloads {tail}
+                """;
             foreach (var (name, value) in args) cmd.Parameters.AddWithValue(name, value);
             using var r = cmd.ExecuteReader();
             var list = new List<Download>();
             while (r.Read())
             {
+                var memberships = r.GetString(32);
                 list.Add(new Download
                 {
                     Id = r.GetInt64(0),
@@ -534,6 +599,7 @@ public sealed class DownloadStore
                     ForceDuplicate = r.GetBoolean(29),
                     DuplicateWarning = r.GetBoolean(30),
                     LinkUrl = r.GetString(16) == "File" && !r.IsDBNull(31) ? r.GetString(31) : null,
+                    CollectionIds = memberships == "[]" ? [] : JsonSerializer.Deserialize<long[]>(memberships)!,
                 });
             }
             return list;
