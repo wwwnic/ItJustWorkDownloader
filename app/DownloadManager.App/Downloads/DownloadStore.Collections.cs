@@ -5,8 +5,8 @@ using Microsoft.Data.Sqlite;
 
 namespace DownloadManager.App.Downloads;
 
-internal sealed record Collection(long Id, string Name, bool Pinned, long Count, bool IsFolder = false, long? ParentId = null);
-internal sealed record CollectionList(long Version, long Total, long Uncategorized, List<Collection> Collections);
+internal sealed record Collection(long Id, string Name, bool Pinned, long Count, bool IsFolder = false, long? ParentId = null, long UnwatchedCount = 0);
+internal sealed record CollectionList(long Version, long Total, long Uncategorized, List<Collection> Collections, long UnwatchedCount = 0, long InProgressCount = 0);
 internal sealed record MembershipChange(int Done, int AlreadyPresent, long? DestinationId);
 internal sealed record Selection(ListFilter Filter, long[]? Ids, long[]? Except, long? Expect, long? ExpectVersion)
 {
@@ -67,28 +67,29 @@ public sealed partial class DownloadStore
 
     static Collection ReadCollection(SqliteDataReader reader) =>
         new(reader.GetInt64(0), reader.GetString(1), reader.GetBoolean(2), reader.GetInt64(3),
-            reader.GetBoolean(4), reader.IsDBNull(5) ? null : reader.GetInt64(5));
+            reader.GetBoolean(4), reader.IsDBNull(5) ? null : reader.GetInt64(5), reader.GetInt64(6));
 
     internal CollectionList Collections()
     {
         lock (gate)
         {
             using var c = Open();
-            using var cmd = Command(c, null, """
+            using var cmd = Command(c, null, $"""
                 SELECT COUNT(*), COUNT(*) FILTER (WHERE NOT EXISTS
-                    (SELECT 1 FROM memberships WHERE download_id = downloads.id))
+                    (SELECT 1 FROM memberships WHERE download_id = downloads.id)), COUNT(*) FILTER (WHERE {Unwatched}), COUNT(*) FILTER (WHERE resume_seconds > 0)
                 FROM downloads;
                 SELECT c.id, c.name, c.pinned,
-                    CASE WHEN c.is_folder THEN
-                        (SELECT COUNT(DISTINCT m.download_id) FROM collections child
-                         JOIN memberships m ON m.collection_id = child.id WHERE child.parent_id = c.id)
-                    ELSE (SELECT COUNT(*) FROM memberships WHERE collection_id = c.id) END,
-                    c.is_folder, c.parent_id
-                FROM collections c ORDER BY c.pinned DESC, c.sort_order NULLS LAST, c.normalized_name
+                    COUNT(DISTINCT m.download_id), c.is_folder, c.parent_id,
+                    COUNT(DISTINCT m.download_id) FILTER (WHERE {Unwatched})
+                FROM collections c
+                LEFT JOIN collections child ON child.parent_id = c.id
+                LEFT JOIN memberships m ON m.collection_id = COALESCE(child.id, c.id)
+                LEFT JOIN downloads d ON d.id = m.download_id
+                GROUP BY c.id ORDER BY c.pinned DESC, c.sort_order NULLS LAST, c.normalized_name
                 """);
             using var r = cmd.ExecuteReader();
             r.Read();
-            var result = new CollectionList(Version, r.GetInt64(0), r.GetInt64(1), []);
+            var result = new CollectionList(Version, r.GetInt64(0), r.GetInt64(1), [], r.GetInt64(2), r.GetInt64(3));
             r.NextResult();
             while (r.Read()) result.Collections.Add(ReadCollection(r));
             return result;
@@ -151,15 +152,18 @@ public sealed partial class DownloadStore
             ? """
               INSERT INTO collections (name, normalized_name, pinned, is_folder, parent_id)
               VALUES ($name, $key, COALESCE($pin, 0), $folder, $parent)
-              RETURNING id, name, pinned, 0, is_folder, parent_id
+              RETURNING id, name, pinned, 0, is_folder, parent_id, 0
               """
-            : """
+            : $"""
               UPDATE collections SET name = COALESCE($name, name), normalized_name = COALESCE($key, normalized_name),
                   pinned = COALESCE($pin, pinned) WHERE id = $id
               RETURNING id, name, pinned,
                   (SELECT COUNT(DISTINCT download_id) FROM memberships WHERE collection_id = $id
                       OR collection_id IN (SELECT id FROM collections WHERE parent_id = $id)),
-                  is_folder, parent_id
+                  is_folder, parent_id,
+                  (SELECT COUNT(DISTINCT download_id) FROM memberships JOIN downloads ON downloads.id = download_id
+                   WHERE (collection_id = $id OR collection_id IN (SELECT id FROM collections WHERE parent_id = $id))
+                     AND {Unwatched})
               """, ("$name", name), ("$key", normalized), ("$pin", pinned), ("$id", id), ("$folder", folder), ("$parent", parentId));
         using var reader = save.ExecuteReader();
         reader.Read();

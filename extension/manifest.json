@@ -15,6 +15,6 @@
   },
   "side_panel": { "default_path": "src/sidepanel.html" },
   "options_ui": { "page": "src/options.html", "open_in_tab": true },
-  "permissions": ["webRequest", "webNavigation", "tabs", "storage", "alarms", "downloads", "cookies", "notifications", "nativeMessaging", "sidePanel"],
+  "permissions": ["webRequest", "webNavigation", "tabs", "storage", "alarms", "downloads", "cookies", "notifications", "nativeMessaging", "sidePanel", "scripting"],
   "host_permissions": ["<all_urls>"]
 }

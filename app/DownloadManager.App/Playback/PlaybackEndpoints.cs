@@ -21,6 +21,7 @@ public static class PlaybackEndpoints
     public static IServiceCollection AddPlayback(this IServiceCollection services)
     {
         services.AddSingleton<IPlayerLauncher, VlcLauncher>();
+        services.AddSingleton<PlaybackTracker>();
         return services;
     }
 
@@ -29,9 +30,21 @@ public static class PlaybackEndpoints
         app.MapMethods("/play/{key}/{id:long}/{**rest}", ["GET", "HEAD"],
             (string key, long id, string? rest, HttpContext ctx, DownloadScheduler s) => ServeAsync(key, id, rest ?? "", ctx, s));
 
+        app.MapPut("/api/downloads/{id:long}/watched", (long id, bool watched, DateTimeOffset? expected,
+            DownloadScheduler s, PlaybackTracker tracker) =>
+        {
+            if (s.Get(id) is not { } d) return Results.NotFound(new { error = "not_found", message = $"No Download {id}" });
+            if (watched && !d.CanPlay)
+                return Results.Conflict(new { error = "not_playable", message = "Choose a playable download." });
+            if (!tracker.Mark(id, watched ? DateTimeOffset.UtcNow : null, expected) && expected.HasValue)
+                return Results.Conflict(new { error = "changed", message = "Watched status already changed. Undo skipped." });
+            return Results.NoContent();
+        });
+
         // Play opens a finished file directly. Otherwise start/resume it and use its Playback Link.
         // 200 {playUrl}; VLC missing → 422 vlc_not_found (with playUrl); can't be played before it is done → 409.
-        app.MapPost("/api/downloads/{id:long}/play", async (long id, HttpContext ctx, DownloadScheduler s, IPlayerLauncher player) =>
+        app.MapPost("/api/downloads/{id:long}/play", async (long id, HttpContext ctx, DownloadScheduler s,
+            IPlayerLauncher player, PlaybackTracker tracker, bool restart = false) =>
         {
             if (s.Get(id) is not { } d) return Results.NotFound(new { error = "not_found", message = $"No Download {id}" });
             if (!d.CanPlay)
@@ -59,17 +72,19 @@ public static class PlaybackEndpoints
                     message = "VLC was not found. Install it, or set where it is in Settings. You can also copy the link into another player.",
                     playUrl = url,
                 });
+            DateTimeOffset? markedWatchedAt;
             try
             {
-                if (finished) player.Open(exe, ready.FilePath!, null, null);
-                else player.Open(exe, url, slave, ready.Title);
+                markedWatchedAt = tracker.Launch(player, exe, ready, finished ? ready.FilePath! : url,
+                    slave, finished ? null : ready.Title, restart);
             }
             catch (Exception e)
             {
                 return Results.Json(new { error = "play_failed", message = $"Could not start VLC: {e.Message}", playUrl = url },
                     statusCode: StatusCodes.Status500InternalServerError);
             }
-            return Results.Ok(new { playUrl = url, slaveUrl = slave, download = s.Get(id) });
+            // Return the exact mark this Play wrote, even if another tab has changed it since.
+            return Results.Ok(new { playUrl = url, slaveUrl = slave, markedWatchedAt, download = s.Get(id) });
         });
         return app;
     }

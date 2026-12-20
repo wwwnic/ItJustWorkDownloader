@@ -77,7 +77,10 @@ chrome.commands
 
 // "Prepare video info in advance" (Prepared Formats), saved at once.
 const prepareBox = document.getElementById('prepare');
-const { prepareEnabled = PREPARE_DEFAULT } = await chrome.storage.local.get('prepareEnabled');
+const { prepareEnabled = PREPARE_DEFAULT, captureNotice = true } = await chrome.storage.local.get(['prepareEnabled', 'captureNotice']);
+const noticeBox = document.getElementById('capture-notice');
+noticeBox.checked = captureNotice;
+noticeBox.addEventListener('change', () => chrome.storage.local.set({ captureNotice: noticeBox.checked }));
 prepareBox.checked = prepareEnabled;
 prepareBox.addEventListener('change', () => chrome.storage.local.set({ prepareEnabled: prepareBox.checked }));
 

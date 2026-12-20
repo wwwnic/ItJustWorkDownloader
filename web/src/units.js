@@ -46,3 +46,9 @@ export function timeLeft({ state, totalBytes, downloadedBytes, speedBytesPerSeco
   const seconds = (totalBytes - downloadedBytes) / speedBytesPerSecond
   return seconds < 60 ? `~${Math.max(1, Math.round(seconds))}s left` : `~${Math.round(seconds / 60)}m left`
 }
+
+export function playbackTime(seconds) {
+  const minutes = Math.floor(seconds / 60)
+  const pad = n => String(n).padStart(2, '0')
+  return (minutes >= 60 ? Math.floor(minutes / 60) + ':' + pad(minutes % 60) : minutes) + ':' + pad(seconds % 60)
+}

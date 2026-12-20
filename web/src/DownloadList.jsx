@@ -459,6 +459,18 @@ export default function DownloadList() {
   }, [])
 
   const onChanged = useCallback(() => { refresh() }, [refresh])
+  const onMarked = useCallback((id, name, stamp) => {
+    setNotice({ message: name + ' marked as watched.', undo: { id, stamp } })
+  }, [])
+  async function undoWatch({ id, stamp }) {
+    setNotice(null)
+    try {
+      await api(`/downloads/${id}/watched?${new URLSearchParams({ watched: false, expected: stamp })}`, { method: 'PUT' })
+      onChanged()
+    } catch (e) {
+      setNotice({ message: e.message })
+    }
+  }
   const filtered = !isEmptyFilter(displayedFilter)
   // Clear: a fresh search bar too, so typing still waiting to run can't bring the search back.
   const clearSearch = () => { setClears((n) => n + 1); changeFilter(cleared(filter)) }
@@ -542,6 +554,7 @@ export default function DownloadList() {
       </header>
       {libraryError && <p role="alert" className="error">Cannot load collections. {libraryError}</p>}
       {notice && !selection.review && <div role="status" className="filing-note">{notice.message}
+        {notice.undo && <button className="link" onClick={() => undoWatch(notice.undo)}>Undo</button>}
         {notice.destination && <button className="link" onClick={() => open(notice.destination)}>Open collection</button>}
         <button className="link" onClick={() => setNotice(null)}>Dismiss</button>
       </div>}
@@ -604,7 +617,7 @@ export default function DownloadList() {
             {skeleton && <SkeletonRows count={Math.max(1, Math.min(expected ?? 12, 12))} />}
             {displayedRows.map((d) => (
               <DownloadRow key={d.id} download={d} settings={settings} selected={isSelected(selection, d.id)}
-                onSelect={onSelect} onChanged={onChanged} onCollections={showRow} />
+                onSelect={onSelect} onMarked={filter.watched === false ? onMarked : null} onChanged={onChanged} onCollections={showRow} />
             ))}
           </tbody>
         </table>

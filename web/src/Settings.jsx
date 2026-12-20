@@ -22,10 +22,12 @@ export default function Settings({ header, onLoaded, sidebar, wrapNames, onWrap 
   }, [onLoaded])
 
   const range = draft && Array.from({ length: draft.maxConnections - draft.minConnections + 1 }, (_, i) => draft.minConnections + i)
+  const autoMarkChanged = saved && draft.markWatchedOnPlay !== saved.markWatchedOnPlay
   const serverChanged = saved && (draft.maxDownloads !== saved.maxDownloads
     || draft.fileConnections !== saved.fileConnections
     || draft.streamConnections !== saved.streamConnections || draft.vlcPath !== saved.vlcPath
-    || draft.startAtLogin !== saved.startAtLogin)
+    || draft.resumeRewindSeconds !== saved.resumeRewindSeconds
+    || draft.trackPlayback !== saved.trackPlayback || autoMarkChanged || draft.startAtLogin !== saved.startAtLogin)
 
   const changed = serverChanged || theme !== document.documentElement.style.colorScheme || wrap !== wrapNames
 
@@ -43,6 +45,9 @@ export default function Settings({ header, onLoaded, sidebar, wrapNames, onWrap 
             fileConnections: draft.fileConnections,
             streamConnections: draft.streamConnections,
             vlcPath: draft.vlcPath,
+            ...(draft.resumeRewindSeconds !== saved.resumeRewindSeconds && { resumeRewindSeconds: draft.resumeRewindSeconds }),
+            ...(draft.trackPlayback !== saved.trackPlayback && { trackPlayback: draft.trackPlayback }),
+            ...(autoMarkChanged && { markWatchedOnPlay: draft.markWatchedOnPlay }),
             // Only when changed: saving other settings leaves start at login (and Task Manager's choice) alone.
             ...(draft.startAtLogin !== saved.startAtLogin && { startAtLogin: draft.startAtLogin }),
           },
@@ -136,6 +141,30 @@ export default function Settings({ header, onLoaded, sidebar, wrapNames, onWrap 
                     disabled={!draft.startAtLoginAvailable} onChange={e => setDraft({ ...draft, startAtLogin: e.target.checked })} />
                 </label>
               )}
+              <h3>Playback</h3>
+              <label className="setting">
+                <span>Resume playback in VLC
+                  <small>Save the latest position while the app is running. Each video opens in its own VLC window.</small>
+                </span>
+                <input type="checkbox" role="switch" checked={draft.trackPlayback}
+                  onChange={e => setDraft({ ...draft, trackPlayback: e.target.checked })} />
+              </label>
+              {draft.trackPlayback && draft.rewindChoices && <label className="setting">
+                <span>Rewind when resuming
+                  <small>Start a little before your saved position for context.</small>
+                </span>
+                <select className="rewind" aria-label="Rewind when resuming" value={draft.resumeRewindSeconds}
+                  onChange={e => setDraft({ ...draft, resumeRewindSeconds: Number(e.target.value) })}>
+                  {draft.rewindChoices.map(n => <option key={n} value={n}>{n === 0 ? 'Off' : n + ' seconds'}</option>)}
+                </select>
+              </label>}
+              <label className="setting">
+                <span>{draft.trackPlayback ? 'Mark as watched at 95%' : 'Mark as watched on Play'}
+                  <small>{draft.trackPlayback ? 'Skipping to the last 5% counts as watched.' : 'Mark a download when VLC opens.'} You can undo this in More actions.</small>
+                </span>
+                <input type="checkbox" role="switch" checked={draft.markWatchedOnPlay}
+                  onChange={e => setDraft({ ...draft, markWatchedOnPlay: e.target.checked })} />
+              </label>
               <label className="vlc-path">
                 VLC path
                 <input type="text" value={draft.vlcPath} placeholder="Found automatically" onChange={e => setDraft({ ...draft, vlcPath: e.target.value })} />

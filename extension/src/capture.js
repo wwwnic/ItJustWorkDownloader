@@ -89,8 +89,3 @@ export function captureOutcome(r) {
   if (r.error) return { kind: 'chrome-keeps', reason: 'The App did not answer' };
   return { kind: 'chrome-keeps', reason: `The App answered ${r.status}` };
 }
-
-/** Notification text once the App has it. */
-export function capturedMessage(download) {
-  return `${download?.title || 'The file'} is downloading in the App.`;
-}

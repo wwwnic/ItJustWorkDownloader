@@ -1,9 +1,10 @@
 import { HEALTH_TEXT } from './health.js';
-import { listFormats, createDownload, playDownload, getSettings } from './api.js';
+import { savedVideos, openFolder, listFormats, createDownload, playDownload, getSettings } from './api.js';
 import { openList, OFFLINE_TEXT } from './applist.js';
 import { openListView } from './panel.js';
-import { formatsOutcome, createOutcome, playOutcome, createBody, listText, sizeText, duplicateText } from './picker.js';
+import { savedSource, savedDetails, formatsOutcome, createOutcome, playOutcome, createBody, listText, sizeText, duplicateText } from './picker.js';
 import { CAPTURE_DEFAULT, cookieHeader } from './capture.js';
+import { showPickerNotice } from './captureNotice.js';
 import { playerHeaders } from './player.js';
 import { entryKey, isFresh, preparedText } from './prepare.js';
 import { offlineText, STARTING_TEXT } from './launch.js';
@@ -112,10 +113,10 @@ async function send(body, buttons, result, seq, andWatch) {
   for (const b of buttons) b.disabled = true;
   result.replaceChildren(spinner('Sending to the App…'));
   const out = createOutcome(await createDownload(body));
+  const notice = showPickerNotice(out, tab).catch(() => false);
   if (seq !== pickSeq) return;
   if (out.kind === 'created') {
-    if (andWatch) return play(out.download, seq);
-    showAdded(out.download);
+    return finishDownload(out.download, seq, andWatch, notice);
   } else if (out.kind === 'duplicate') {
     const again = el('button', { type: 'button', textContent: 'Download anyway' });
     again.addEventListener('click', () => {
@@ -125,7 +126,7 @@ async function send(body, buttons, result, seq, andWatch) {
     const actions = [again];
     if (out.download?.id != null) { // still in the list
       const watchIt = el('button', { type: 'button', className: andWatch ? 'primary' : '', textContent: 'Watch it' });
-      watchIt.addEventListener('click', () => play(out.download, seq));
+      watchIt.addEventListener('click', () => finishDownload(out.download, seq, true, false));
       actions.unshift(watchIt);
     }
     result.replaceChildren(
@@ -149,13 +150,19 @@ function showAdded(download) {
   );
 }
 
-/** Play the Download in VLC (it keeps downloading); shows the link to copy when VLC can't be started. */
-async function play(download, seq) {
-  showPanel(spinner(`Starting "${download.title}" in VLC…`));
-  const out = playOutcome(await playDownload(download.id));
+/** Start VLC without waiting for the card. Keep the popup open for playback problems. */
+async function finishDownload(download, seq, andWatch, notice) {
+  if (andWatch) showPanel(spinner(`Starting "${download.title}" in VLC…`));
+  const [shown, response] = await Promise.all([notice, andWatch ? playDownload(download.id) : null]);
   if (seq !== pickSeq) return;
-  if (out.kind === 'playing') showMessage(`${out.message} You can close this popup.`, 'note ok');
-  else if (out.kind === 'link') {
+  const finished = download.state === 'Done';
+  const out = andWatch ? playOutcome(response, shown || finished) : null;
+  if (shown && (!out || out.kind === 'playing')) return window.close();
+  if (!out) return showAdded(download);
+  if (out.kind === 'playing') {
+    showMessage(finished ? 'VLC is starting.' : `${out.message} You can close this popup.`, 'note ok');
+    return response.body?.download;
+  } else if (out.kind === 'link') {
     const link = el('input', { type: 'text', readOnly: true, value: out.url, className: 'play-link' });
     const copy = el('button', { type: 'button', textContent: 'Copy player link' });
     copy.addEventListener('click', async () => {
@@ -165,11 +172,11 @@ async function play(download, seq) {
     });
     showPanel(
       el('p', { className: 'note warn', textContent: out.message }),
-      el('p', { className: 'muted', textContent: 'The Download is going. Open this link in a player while it downloads:' }),
+      el('p', { className: 'muted', textContent: shown || finished ? 'Open this link in a player.' : 'The download is running. Open this link in a player.' }),
       link,
       copy,
     );
-  } else if (out.kind === 'not-yet') showMessage(`Download accepted. ${out.message}.`, 'note warn');
+  } else if (out.kind === 'not-yet') showMessage(shown ? out.message : `Download accepted. ${out.message}.`, 'note warn');
   else showMessage(out.message, 'note error');
 }
 
@@ -202,9 +209,38 @@ function startApp() {
   }));
 }
 
-function renderVideos(videos) {
+function savedCard(download, video) {
+  const details = el('div', { textContent: savedDetails(download) });
+  const formats = el('button', { type: 'button', textContent: 'Choose another format' });
+  formats.addEventListener('click', () => onDetectedVideoClick(video));
+  const play = el('button', { type: 'button', className: 'primary', textContent: download.resumeSeconds > 0 && download.trackPlayback ? 'Resume' : 'Play' });
+  const folder = el('button', { type: 'button', textContent: 'Show in folder' });
+  const card = el('div', { className: 'note ok saved' },
+    el('strong', { textContent: 'Already downloaded' }),
+    el('div', { className: 'name', textContent: download.title }),
+    details,
+    el('div', { className: 'actions' }, play, folder, formats));
+  card.addEventListener('click', e => e.stopPropagation());
+  play.addEventListener('click', async () => {
+    play.disabled = true;
+    const updated = await finishDownload({ ...download, state: 'Done' }, ++pickSeq, true, false);
+    if (updated) details.textContent = savedDetails(updated);
+    play.disabled = false;
+  });
+  folder.addEventListener('click', async () => {
+    folder.disabled = true;
+    const result = await openFolder(download.id);
+    folder.disabled = false;
+    if (result.status !== 204) showMessage(result.body?.message || 'Could not show the saved file.', 'note error');
+  });
+  return card;
+}
+
+function renderVideos(videos, health) {
   const list = document.getElementById('videos');
   list.replaceChildren();
+  detailLines.clear();
+  const targets = [];
   document.getElementById('empty').hidden = videos.length > 0;
   for (const video of videos) {
     const { name, detail } = listText(video);
@@ -217,10 +253,19 @@ function renderVideos(videos) {
     detailLines.set(entryKey(video), { node: detailNode, base: detail });
     const text = el('div', { className: 'video-text' }, el('div', { className: 'name', textContent: name }), detailNode);
     li.append(kind, text);
+    targets.push(text);
     li.addEventListener('click', () => onDetectedVideoClick(video));
     list.append(li);
   }
   renderPrepared();
+  if (health === 'paired' && videos.length) {
+    savedVideos(videos.map(savedSource)).then(({ status, body }) => {
+      if (status !== 200 || !Array.isArray(body)) return;
+      body.forEach((download, i) => {
+        if (download?.id && targets[i]?.isConnected) targets[i].append(savedCard(download, videos[i]));
+      });
+    });
+  }
 }
 
 /** Each entry's detail line with what's known of its Formats: "Stream · master.m3u8 · up to 720p". */
@@ -288,11 +333,11 @@ tabId = tab?.id;
 prepared = prepared[tabId] ?? {};
 const opened = await chrome.runtime.sendMessage({ type: 'popup-opened', tabId });
 renderStatus(opened.health);
-renderVideos(opened.videos);
+renderVideos(opened.videos, opened.health);
 if (opened.health !== 'paired') {
   // Pair and start on demand: Chrome pairs and starts the App; the list shows what the tab found meanwhile.
   renderStarting(opened.health === 'offline' ? STARTING_TEXT : PAIRING_TEXT);
   const { health, start, pair, videos } = await startApp();
   renderStatus(health, start, pair);
-  renderVideos(videos ?? opened.videos);
+  renderVideos(videos ?? opened.videos, health);
 }

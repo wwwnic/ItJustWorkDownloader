@@ -8,7 +8,7 @@ export function popupAvailable(popup, download, pageUrl) {
 }
 
 export function menuPermissions(download, pageUrl) {
-  return JSON.stringify([download.actions, pageUrl, download.playUrl])
+  return JSON.stringify([download.actions, pageUrl, download.playUrl, download.watchedAt, download.resumeSeconds > 0])
 }
 
 // Only called when a refresh actually removed the focused control.

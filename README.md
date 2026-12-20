@@ -4,6 +4,15 @@ A small personal tool for Chrome. The Extension spots videos playing on a page, 
 with yt-dlp, so saving a video takes a few clicks. It can also take over Chrome's own downloads and keeps a
 list of everything you downloaded.
 
+When the App accepts a video from the extension, a confirmation appears for five seconds at the bottom
+right of the video's webpage. Chrome downloads taken over by the App show the same card on the active
+page, with the filename only when the referrer matches the site's origin. Hover to keep the card open
+or choose **View downloads**. Chrome blocks the card on protected pages.
+The picker closes after a successful confirmation and any requested playback launch. If the card is
+blocked or you turn off **Show download confirmations on webpages** in the Extension settings,
+the picker shows its own confirmation and Chrome takeovers use a green check on the extension icon.
+Successful downloads do not trigger a Windows notification.
+
 Windows is the main target. Linux works too (see below).
 
 ## You need
@@ -48,6 +57,43 @@ One download can belong to several Collections without copying its file. **Remov
 keeps it in All downloads. **Move to** changes just the open membership and keeps the others.
 **Uncategorized** shows downloads with no memberships. Deleting a Collection leaves all downloads
 and files intact. **Delete download** removes the download from every Collection.
+
+### Resume in VLC
+
+Choose **Play** in the app or extension. With **Settings > Playback > Resume playback in VLC**
+on, each launch opens its own VLC window. The app checks VLC roughly every five seconds through
+a password-protected interface on 127.0.0.1. It stores the latest position locally, including
+backward seeks. Keep the app running. Opening a file outside the app or copying a player link
+doesn't start tracking.
+
+Choose **Continue watching** in the sidebar, or **In progress** in a collection's watch
+filter. **Resume** starts 15 seconds before the saved time by default, never earlier than zero.
+Choose **Settings > Playback > Rewind when resuming** to turn this off or select 5, 10, 15, 30
+or 60 seconds. The list shows the saved time. Hover over **Resume** to see where VLC will start.
+**More actions > Start over** starts at zero.
+**Reset progress** clears the bookmark and stops tracking that session. Closing VLC immediately
+after a seek may leave the previous sample saved. Seeking depends on the media and the
+available parts of a download.
+
+At 95% the app marks the video **Watched** and clears its bookmark. Skipping ahead counts.
+Seeking back before 95% in the same session resumes tracking. Replaying an already watched
+video keeps its mark unless you choose **Start over** or **Mark as unwatched**.
+If VLC reports no duration, mark it watched manually. Turning off automatic marking clears
+the bookmark at 95% without marking it watched. Turning off resume returns control to VLC,
+with an optional **Mark as watched on Play** switch.
+
+**Unwatched** shows media with neither a bookmark nor a watched mark. Collection counts show
+unwatched media / total downloads. A video in two collections inside one folder counts once
+in that folder. Search, date and download state work alongside watch status.
+
+### Find a saved video in Chrome
+
+Open the extension on a video page. **Already downloaded** shows the saved title, format,
+size when known, date and watch status. Choose **Play** or **Show in folder**, or click
+the detected video to pick another format. Only completed media files still on disk qualify.
+The lookup uses the detected page or stream address, ignoring fragments. Standard YouTube
+watch links can also match an existing www.youtube.com/watch?v= link by video ID even
+if the timestamp or playlist changed. A changed stream address may not match.
 
 ### Add several links at once
 

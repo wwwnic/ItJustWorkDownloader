@@ -13,6 +13,54 @@ namespace DownloadManager.Tests;
 /// <summary>Search, quick filters, Running block, keyset pages, List Version and bulk actions (download-list-search).</summary>
 public class DownloadListSearchTests
 {
+    [Fact]
+    public async Task Watch_filter_scopes_the_view_counts_and_bulk_selection()
+    {
+        using var app = new AppFactory();
+        using var client = app.CreateAuthedClient();
+        var seen = Add(app, "seen");
+        Add(app, "next", filePath: "movie.mp4", kind: DownloadKind.File);
+        Add(app, "document", filePath: "notes.pdf", kind: DownloadKind.File);
+        Store(app).SetWatched(seen.Id, T0);
+        var view = await Get(client, "/api/downloads/view?watched=false");
+        Assert.Equal(["next"], Titles(view["items"]));
+        Assert.Equal(1, (int)view["total"]!);
+        Assert.Equal(1, (int)(await Get(client, "/api/collections"))["unwatchedCount"]!);
+        Assert.Equal(["seen"], Titles((await Get(client, "/api/downloads/view?watched=true"))["items"]));
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync("/api/downloads/view?watched=no")).StatusCode);
+        var result = await client.PostAsJsonAsync("/api/downloads/bulk",
+            new { action = "delete", filter = new { watched = false }, expect = 1, deleteFile = false });
+        result.EnsureSuccessStatusCode();
+        Assert.Equal(["document", "seen"], Titles((await Get(client, "/api/downloads/view"))["items"]));
+    }
+
+    [Fact]
+    public async Task Popup_finds_only_available_copies_and_never_creates_a_download()
+    {
+        using var app = new AppFactory();
+        using var client = app.CreateAuthedClient();
+        const string url = "https://www.youtube.com/watch?v=abcdefghijk";
+        var path = Path.Combine(app.DownloadFolder, "movie.mp4");
+        Directory.CreateDirectory(app.DownloadFolder);
+        File.WriteAllText(path, "movie");
+        var d = new Download { PageUrl = url, Title = "movie", State = DownloadState.Done, FilePath = path, OutputStem = path, CreatedAt = T0 };
+        Store(app).Insert(d, url + "&list=example");
+        Store(app).SetWatched(d.Id, T0);
+        async Task<JsonArray> Lookup()
+        {
+            var response = await client.PostAsJsonAsync("/api/downloads/saved", new[] { url + "&t=5", url + "&list=example#fragment", url + "x" });
+            response.EnsureSuccessStatusCode();
+            return (await response.Content.ReadFromJsonAsync<JsonArray>())!;
+        }
+        var matches = await Lookup();
+        Assert.Equal(d.Id, (long)matches[0]!["id"]!);
+        Assert.NotNull(matches[1]!["watchedAt"]);
+        Assert.Null(matches[2]);
+        File.Delete(path);
+        Assert.All(await Lookup(), match => Assert.Null(match));
+        Assert.Single((await Get(client, "/api/downloads/view"))["items"]!.AsArray());
+    }
+
     // ---------- helpers ----------
 
     static DownloadStore Store(AppFactory app) => app.Services.GetRequiredService<DownloadStore>();

@@ -15,6 +15,7 @@ test('a new playback link or a state change preserves delete confirmation for th
 test('More actions stays open for speed updates and closes for stale commands', () => {
   const menu = { type: 'menu', id: video.id, permissions: menuPermissions(video) }
   assert.ok(popupAvailable(menu, { ...video, speedBytesPerSecond: 100 }))
+  assert.equal(popupAvailable(menu, { ...video, watchedAt: '2026-12-19T16:00:00Z' }), false)
   assert.equal(popupAvailable(menu, { ...video, playUrl: '/play' }), false)
   assert.equal(popupAvailable(menu, { ...video, actions: ['resume', 'delete'] }), false)
 })

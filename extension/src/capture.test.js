@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  shouldCapture, cookieHeader, baseName, fileBody, captureOutcome, capturedMessage, CAPTURE_DEFAULT,
+  shouldCapture, cookieHeader, baseName, fileBody, captureOutcome, CAPTURE_DEFAULT,
   notePost, wasPosted, POST_MEMORY_MS,
 } from './capture.js';
 
@@ -101,7 +101,6 @@ test('body falls back to url, fileSize and nulls', () => {
 test('201: the App has it', () => {
   const out = captureOutcome({ status: 201, body: { id: 3, title: 'setup.exe' } });
   assert.deepEqual(out, { kind: 'created', download: { id: 3, title: 'setup.exe' } });
-  assert.equal(capturedMessage(out.download), 'setup.exe is downloading in the App.');
 });
 
 test('422, other errors and no answer: Chrome keeps its download', () => {

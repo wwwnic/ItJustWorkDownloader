@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createBody, formatsOutcome, createOutcome, listText, sizeText, playOutcome, duplicateText } from './picker.js';
+import { savedSource, savedDetails, createBody, formatsOutcome, createOutcome, listText, sizeText, playOutcome, duplicateText } from './picker.js';
 
 test('the list names a media entry by its page title, with the file name as detail', () => {
   const video = { mediaUrl: 'https://cdn.example/master.m3u8', kind: 'hls', label: 'master.m3u8', pageTitle: ' My film ' };
@@ -223,4 +223,18 @@ test('Play: other failures as for Create', () => {
   assert.equal(playOutcome({ status: 401 }).kind, 'error');
   const timedOut = playOutcome({ error: Object.assign(new Error('x'), { name: 'AbortError' }) });
   assert.match(timedOut.message, /keeps downloading/);
+  const confirmed = playOutcome({ error: { name: 'AbortError' } }, true);
+  assert.match(confirmed.message, /Try Watch again/);
+  assert.doesNotMatch(confirmed.message, /keeps downloading/);
+});
+
+test('saved copies use the specific detected address and show the stored watch status', () => {
+  const pageUrl = 'https://example.org/videos';
+  const mediaUrl = 'https://example.org/video.mp4';
+  assert.equal(savedSource({ pageUrl }), pageUrl);
+  assert.equal(savedSource({ pageUrl, mediaUrl }), mediaUrl);
+  const d = { createdAt: '2026-01-02T12:00:00Z', formatLabel: '1080p', totalBytes: 1024 };
+  assert.match(savedDetails(d), /^1080p · 1 KB · .+ · Unwatched$/);
+  assert.match(savedDetails({ ...d, resumeSeconds: 125 }), /In progress · 2:05$/);
+  assert.match(savedDetails({ ...d, watchedAt: d.createdAt }), / · Watched$/);
 });

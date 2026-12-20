@@ -21,6 +21,9 @@ public sealed partial class Download
     public bool DuplicateWarning { get; set; }
     public long Id { get; set; }
     public long[] CollectionIds { get; set; } = [];
+    public DateTimeOffset? WatchedAt { get; set; }
+    public int ResumeSeconds { get; set; }
+    public int PlaybackLength { get; set; }
     public DownloadKind Kind { get; set; } = DownloadKind.Video;
     public string? PageUrl { get; set; }
     // Top-level tab for an embedded video. Never used as a download or playback address.

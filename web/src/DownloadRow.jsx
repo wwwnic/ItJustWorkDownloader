@@ -1,5 +1,5 @@
 import { memo } from 'react'
-import { percent, size, sourceDomain, speed, timeLeft } from './units.js'
+import { playbackTime, percent, size, sourceDomain, speed, timeLeft } from './units.js'
 import RowActions from './RowActions.jsx'
 import BufferBar from './BufferBar.jsx'
 
@@ -29,7 +29,7 @@ function Transfer({ download: d }) {
   )
 }
 
-function DownloadRow({ download: d, settings, selected, onSelect, onChanged, onCollections }) {
+function DownloadRow({ download: d, settings, selected, onSelect, onMarked, onChanged, onCollections }) {
   const name = d.title || d.pageUrl || d.mediaUrl
   const format = d.formatLabel || d.formatId
   const connectionLabel = d.kind === 'File' && /^\d+ connections?$/.test(format)
@@ -48,14 +48,21 @@ function DownloadRow({ download: d, settings, selected, onSelect, onChanged, onC
           <span className="kind" title={(pageUrl || d.mediaUrl || d.pageUrl)?.split(/[?#]/)[0]} aria-label={d.kind === 'File' ? 'File' : 'Video'}>{d.kind === 'File' ? '📄' : '🎬'}</span>
           {name}
         </div>
-        {(domain || metadata) && <div className="metadata muted">
+        {d.resumeSeconds > 0 && <div className="playback-progress">
+          <span>In progress · {playbackTime(d.resumeSeconds)}{d.playbackLength > 0 && ' / ' + playbackTime(d.playbackLength)}</span>
+          {d.playbackLength > 0 && <progress aria-label="Playback position" max={d.playbackLength} value={d.resumeSeconds} />}
+        </div>}
+        {(d.watchedAt || domain || metadata) && <div className="metadata muted">
+          {d.watchedAt && <span className="watched" title={'Marked as watched ' + new Date(d.watchedAt).toLocaleString()}>
+            <span aria-hidden="true">&#10003; </span>Watched
+          </span>}
           {domain && <span className="source-domain" title={domain}>{domain}</span>}
           {domain && metadata && <span aria-hidden="true">·</span>}
           {metadata && <span>{metadata}</span>}
         </div>}
       </td>
       <Transfer download={d} />
-      <td className="actions"><RowActions download={d} name={name} pageUrl={pageUrl} onChanged={onChanged}
+      <td className="actions"><RowActions download={d} name={name} onMarked={onMarked} pageUrl={pageUrl} onChanged={onChanged}
         onCollections={onCollections} settings={settings} /></td>
     </tr>
   )

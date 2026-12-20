@@ -41,6 +41,15 @@ public static class DownloadEndpoints
         app.MapGet("/api/downloads", (DownloadScheduler scheduler) => Results.Ok(scheduler.List()));
         app.MapPost("/api/downloads/batch", BatchDownloads.Add);
 
+        // One entry per detected video, in popup order. Never return source URLs or playback links.
+        app.MapPost("/api/downloads/saved", (string[] urls, DownloadStore store, Settings.AppSettings settings) =>
+        {
+            if (urls.Length > 50 || urls.Any(string.IsNullOrWhiteSpace)) return Results.BadRequest();
+            return Results.Ok(urls.Select(url => store.SavedVideo(url) is { } d
+                ? new { d.Id, d.Title, d.FormatLabel, d.TotalBytes, d.CreatedAt, d.WatchedAt, d.ResumeSeconds, d.PlaybackLength, settings.TrackPlayback }
+                : null).ToArray());
+        });
+
         // Create Download → 201 + the new Download.
         app.MapPost("/api/downloads", (CreateDownloadBody body, DownloadScheduler scheduler) =>
         {

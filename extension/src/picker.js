@@ -94,13 +94,15 @@ export function duplicateText(previous, download, now, locale) {
  * { kind: 'playing', message } | { kind: 'link', message, url } (VLC missing or failed: the link to copy)
  * | { kind: 'not-yet', message } | { kind: 'error', message }.
  */
-export function playOutcome(r) {
+export function playOutcome(r, alreadyConfirmed = false) {
   if (r.status === 200) return { kind: 'playing', message: 'VLC is starting. The video keeps downloading while you watch.' };
   if (r.body?.playUrl && (r.status === 422 || r.status === 500))
     return { kind: 'link', message: r.body.message ?? 'VLC could not be started.', url: r.body.playUrl };
   if (r.status === 409 && r.body?.error === 'not_playable_yet') return { kind: 'not-yet', message: r.body.message };
   if (r.error?.name === 'AbortError')
-    return { kind: 'error', message: 'The video did not start in time. It keeps downloading: try Watch again in a moment.' };
+    return { kind: 'error', message: alreadyConfirmed
+      ? 'The video did not start in time. Try Watch again in a moment.'
+      : 'The video did not start in time. It keeps downloading: try Watch again in a moment.' };
   return failure(r);
 }
 
@@ -138,4 +140,17 @@ export function createBody(listed, format, force, headers = {}) {
     force,
     ...(listed.source === 'media' ? headers : {}),
   };
+}
+
+/** A page can contain several different streams. Match each by its own source. */
+export function savedSource(video) {
+  return video.mediaUrl || video.pageUrl;
+}
+
+export function savedDetails(download, locale) {
+  return [download.formatLabel, sizeText(download.totalBytes, false),
+    new Date(download.createdAt).toLocaleDateString(locale), download.watchedAt ? 'Watched' : download.resumeSeconds > 0
+      ? 'In progress · ' + Math.floor(download.resumeSeconds / 60) + ':' + String(download.resumeSeconds % 60).padStart(2, '0')
+      : 'Unwatched']
+    .filter(Boolean).join(' · ');
 }

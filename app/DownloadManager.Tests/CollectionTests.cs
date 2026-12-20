@@ -70,6 +70,7 @@ public class CollectionTests
         using var http = restart.CreateAuthedClient();
         var list = Store(restart).Collections().Collections;
         Assert.Equal(1, list.Single(c => c.IsFolder).Count);
+        Assert.All(list, c => Assert.Equal(1, c.UnwatchedCount));
         Assert.Equal([two, one], list.Where(c => c.ParentId == show).Select(c => c.Id));
         (await http.PostAsJsonAsync($"{Library}/{one}/move", new { parentId = show, beforeId = two })).EnsureSuccessStatusCode();
         Assert.Equal([one, two], Store(restart).Collections().Collections.Where(c => c.ParentId == show).Select(c => c.Id));
@@ -116,10 +117,11 @@ public class CollectionTests
         using var after = restart.CreateAuthedClient();
         var library = (await after.GetFromJsonAsync<CollectionList>(Library))!;
         Assert.Equal(1, library.Total);
+        Assert.Equal(1, library.UnwatchedCount);
         Assert.Equal(0, library.Uncategorized);
-        Assert.Equal([new Collection(practice, "Practice", true, 1), new Collection(piano, "Piano", false, 1)], library.Collections);
+        Assert.Equal([new Collection(practice, "Practice", true, 1, UnwatchedCount: 1), new Collection(piano, "Piano", false, 1, UnwatchedCount: 1)], library.Collections);
         var edit = await after.PatchAsJsonAsync($"{Library}/{practice}", new { name = "  Theory ", pinned = false });
-        Assert.Equal(new Collection(practice, "Theory", false, 1), await edit.Content.ReadFromJsonAsync<Collection>());
+        Assert.Equal(new Collection(practice, "Theory", false, 1, UnwatchedCount: 1), await edit.Content.ReadFromJsonAsync<Collection>());
         Assert.True(Store(restart).Version > library.Version);
         (await after.DeleteAsync($"{Library}/{piano}")).EnsureSuccessStatusCode();
         var d = Store(restart).Get(row.Id)!;

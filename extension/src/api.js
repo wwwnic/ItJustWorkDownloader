@@ -80,6 +80,14 @@ export function createDownload(body) {
   return postJson('/downloads', body, CREATE_TIMEOUT_MS);
 }
 
+export function savedVideos(urls) {
+  return postJson('/downloads/saved', urls, CREATE_TIMEOUT_MS);
+}
+
+export function openFolder(id) {
+  return postJson(`/downloads/${encodeURIComponent(id)}/open-folder`, {}, CREATE_TIMEOUT_MS);
+}
+
 // The App waits up to 30 s for the first bytes before it starts VLC.
 const PLAY_TIMEOUT_MS = 40_000;
 

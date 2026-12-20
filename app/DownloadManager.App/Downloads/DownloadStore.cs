@@ -16,6 +16,8 @@ public sealed partial class DownloadStore
 
     // Older videos have no format metadata. Their final size is already in SQLite.
     const string VideoBytes = "COALESCE(source_bytes, CASE WHEN state = 'Done' THEN total_bytes END)";
+    const string Media = "(kind = 'Video' OR is_media(COALESCE(file_path, output_stem)))";
+    const string Unwatched = Media + " AND watched_at IS NULL AND resume_seconds = 0";
     readonly string connectionString;
     readonly Lock gate = new();
 
@@ -61,6 +63,9 @@ public sealed partial class DownloadStore
                      // "Already downloaded" check (only-what-i-have): filled below for rows from before.
                      ("duplicate_key", "TEXT NULL"),
                      ("watch_page_url", "TEXT NULL"),
+                     ("watched_at", "TEXT NULL"),
+                     ("resume_seconds", "INTEGER NOT NULL DEFAULT 0"),
+                     ("playback_length", "INTEGER NOT NULL DEFAULT 0"),
                      ("source_bytes", "INTEGER NULL"), ("size_exact", "INTEGER NOT NULL DEFAULT 0"),
                      ("duration_seconds", "REAL NULL"),
                      ("batch_mode", "TEXT NULL"), ("force_duplicate", "INTEGER NOT NULL DEFAULT 0"),
@@ -100,6 +105,26 @@ public sealed partial class DownloadStore
     /// <summary>Rows in the list asked for at <paramref name="key"/> (<see cref="DuplicateKey"/>), newest first.</summary>
     public IReadOnlyList<Download> WithDuplicateKey(string key) =>
         Query("WHERE duplicate_key = $key ORDER BY created_at DESC, id DESC", ("$key", key));
+
+    // Keep popup lookups separate from Create's duplicate rules. Only offer a finished file we still have.
+    internal Download? SavedVideo(string url)
+    {
+        const string finished = "state = 'Done' ORDER BY created_at DESC, id DESC";
+        static bool Available(Download d) =>
+            (d.Kind == DownloadKind.Video || Playback.PlaybackLinks.IsMediaFile(d.FilePath)) && File.Exists(d.FilePath);
+        var exact = Query("WHERE duplicate_key = $key AND " + finished, ("$key", DuplicateKey.For(url)!));
+        if (exact.FirstOrDefault(Available) is { } found) return found;
+
+        // A timestamp or playlist changes the URL but not the YouTube video. Keep the index prefix literal.
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
+            uri.Host is not ("www.youtube.com" or "youtube.com" or "m.youtube.com") || uri.AbsolutePath != "/watch")
+            return null;
+        var id = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(uri.Query)["v"].ToString();
+        if (id.Length != 11 || !id.All(ch => char.IsAsciiLetterOrDigit(ch) || ch is '-' or '_')) return null;
+        var key = "https://www.youtube.com/watch?v=" + id;
+        return Query("WHERE (duplicate_key = $key OR duplicate_key GLOB $more) AND " + finished,
+            ("$key", key), ("$more", key + "&*")).FirstOrDefault(Available);
+    }
 
     // Bound the work even for large collections of same-length clips. A match must
     // have either compatible durations or matching sizes when duration is missing.
@@ -408,6 +433,9 @@ public sealed partial class DownloadStore
     {
         var parts = new List<string>();
         var args = new List<(string, object)>();
+        if (filter.InProgress) parts.Add("resume_seconds > 0");
+        else if (filter.Watched is bool watched)
+            parts.Add(watched ? "watched_at IS NOT NULL" : Unwatched);
         if (filter.Location == ListFilter.Uncategorized)
             parts.Add("NOT EXISTS (SELECT 1 FROM memberships WHERE download_id = downloads.id)");
         else if (filter.Location is long collectionId)
@@ -517,6 +545,42 @@ public sealed partial class DownloadStore
     static string Stamp(DateTimeOffset at) =>
         at.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss.fffffffZ", CultureInfo.InvariantCulture);
 
+    // Playback data is independent of transfer snapshots. Paused samples do not invalidate the list.
+    internal bool SavePosition(long id, int seconds, int length)
+    {
+        lock (gate)
+        {
+            using var c = Open();
+            using var cmd = Command(c, null, """
+                UPDATE downloads SET resume_seconds = $seconds, playback_length = $length
+                WHERE id = $id AND watched_at IS NULL
+                    AND (resume_seconds <> $seconds OR playback_length <> $length)
+                """, ("$seconds", seconds), ("$length", length), ("$id", id));
+            if (cmd.ExecuteNonQuery() == 0) return false;
+            Interlocked.Increment(ref version);
+            return true;
+        }
+    }
+
+    // Keep watched_at outside Columns so a transfer saving an older snapshot cannot overwrite it.
+    internal bool SetWatched(long id, DateTimeOffset? watchedAt, DateTimeOffset? expected = null)
+    {
+        lock (gate)
+        {
+            using var c = Open();
+            using var cmd = Command(c, null, """
+                UPDATE downloads SET watched_at = $at, resume_seconds = 0, playback_length = 0
+                WHERE id = $id AND ((watched_at IS NULL) = $watched OR resume_seconds > 0)
+                  AND ($expected IS NULL OR watched_at = $expected)
+                """, ("$id", id), ("$watched", watchedAt.HasValue),
+                ("$at", watchedAt is { } at ? Stamp(at) : null),
+                ("$expected", expected is { } previous ? Stamp(previous) : null));
+            if (cmd.ExecuteNonQuery() == 0) return false;
+            Interlocked.Increment(ref version);
+            return true;
+        }
+    }
+
     static readonly string Params = string.Join(", ", Columns.Split(", ").Select(col => "$" + col));
 
     static void Bind(SqliteCommand cmd, Download d)
@@ -562,7 +626,7 @@ public sealed partial class DownloadStore
             using var cmd = c.CreateCommand();
             cmd.CommandText = $"""
                 SELECT id, {Columns}, duplicate_key,
-                       (SELECT json_group_array(collection_id) FROM memberships WHERE download_id = downloads.id)
+                       (SELECT json_group_array(collection_id) FROM memberships WHERE download_id = downloads.id), watched_at, resume_seconds, playback_length
                 FROM downloads {tail}
                 """;
             foreach (var (name, value) in args) cmd.Parameters.AddWithValue(name, value);
@@ -603,6 +667,9 @@ public sealed partial class DownloadStore
                     ForceDuplicate = r.GetBoolean(29),
                     DuplicateWarning = r.GetBoolean(30),
                     LinkUrl = r.GetString(16) == "File" && !r.IsDBNull(31) ? r.GetString(31) : null,
+                    WatchedAt = r.IsDBNull(33) ? null : DateTimeOffset.Parse(r.GetString(33), CultureInfo.InvariantCulture),
+                    ResumeSeconds = r.GetInt32(34),
+                    PlaybackLength = r.GetInt32(35),
                     CollectionIds = memberships == "[]" ? [] : JsonSerializer.Deserialize<long[]>(memberships)!,
                 });
             }
@@ -648,6 +715,7 @@ public sealed partial class DownloadStore
     {
         var c = new SqliteConnection(connectionString);
         c.Open();
+        c.CreateFunction<string?, bool>("is_media", Playback.PlaybackLinks.IsMediaFile, isDeterministic: true);
         // Cleared or deleted values (cookies) are overwritten on disk, not left in free pages.
         using (var cmd = c.CreateCommand())
         {

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { size, sourceDomain, summarySpeed, timeLeft } from './units.js'
+import { playbackTime, size, sourceDomain, summarySpeed, timeLeft } from './units.js'
 
 test('source domain shows the watch site for videos and the download host for files', () => {
   const urls = { watchPageUrl: 'https://www.example.org/watch?v=1', pageUrl: 'https://player.example.org/embed',
@@ -45,4 +45,10 @@ test('ETA is hidden outside Downloading or when remaining time cannot be estimat
   for (const change of [{ speedBytesPerSecond: 0 }, { speedBytesPerSecond: null }, { totalBytes: null },
     { downloadedBytes: null }, { downloadedBytes: 1000 }, { downloadedBytes: 1001 }])
     assert.equal(timeLeft({ ...transfer, ...change }), '')
+})
+
+test('playback timestamps include hours on long videos', () => {
+  assert.equal(playbackTime(8), '0:08')
+  assert.equal(playbackTime(1448), '24:08')
+  assert.equal(playbackTime(3601), '1:00:01')
 })

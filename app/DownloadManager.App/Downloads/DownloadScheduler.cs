@@ -291,6 +291,9 @@ public sealed partial class DownloadScheduler(
     {
         if (!downloading.TryGetValue(d.Id, out var r)) return Decorate(d, null);
         var live = r.Snapshot();
+        live.WatchedAt = d.WatchedAt;
+        live.ResumeSeconds = d.ResumeSeconds;
+        live.PlaybackLength = d.PlaybackLength;
         live.CollectionIds = d.CollectionIds; // memberships can change while a transfer runs
         return Decorate(live, r);
     }

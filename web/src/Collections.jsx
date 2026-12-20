@@ -82,7 +82,9 @@ export function CollectionList({ library, currentEntry, globalCounts, open, mana
           </button>}
           <button type="button" className="entry-name" aria-current={id === currentEntry ? 'page' : undefined} onClick={select}>
             <span title={name}>{item?.parentId && item.pinned ? '★ ' : ''}{name}</span>
-            <small>{count?.toLocaleString() ?? '…'}</small>
+            <small title={item && item.unwatchedCount != null ? item.unwatchedCount + ' unwatched / ' + count + ' total' : undefined}>
+              {item?.unwatchedCount != null && <span className="watched">{item.unwatchedCount.toLocaleString()} / </span>}
+              {count?.toLocaleString() ?? '…'}</small>
           </button>
           {item && <button type="button" className="entry-menu" aria-label={'Manage ' + name} onClick={() => manage(item)}>⋯</button>}
         </div>
@@ -103,6 +105,8 @@ export function CollectionList({ library, currentEntry, globalCounts, open, mana
           <button type="button" aria-label={dismissLabel} title={dismissLabel} onClick={dismiss}>{docked ? '«' : '×'}</button>
         </div>
         {entry('all', 'All downloads', totals.all, () => open(''))}
+        {entry('progress', 'Continue watching', library.inProgressCount, () => open('', null, 'progress'))}
+        {entry('unwatched', 'Unwatched', library.unwatchedCount, () => open('', null, 'unwatched'))}
         {STATES.filter(({ value }) => value !== 'all' && value !== 'running').map(({ value, label }) =>
           entry(value, label, totals[value], () => open('', null, value)))}
         {entry('uncategorized', 'Uncategorized', library.uncategorized, () => open('uncategorized'))}

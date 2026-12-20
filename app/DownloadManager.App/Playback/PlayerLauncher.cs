@@ -11,7 +11,7 @@ public interface IPlayerLauncher
     string? Find();
 
     /// <summary>Opens a file path or URL, with <paramref name="slaveUrl"/> as an optional audio input.</summary>
-    void Open(string player, string source, string? slaveUrl, string? title);
+    Process? Open(string player, string source, string? slaveUrl, string? title, IReadOnlyList<string> options);
 }
 
 /// <summary>VLC: the VlcPath setting, else the usual install folders, else vlc on the PATH.</summary>
@@ -60,15 +60,16 @@ public sealed class VlcLauncher(AppSettings settings, ILogger<VlcLauncher> log) 
         }
     }
 
-    public void Open(string player, string source, string? slaveUrl, string? title)
+    public Process? Open(string player, string source, string? slaveUrl, string? title, IReadOnlyList<string> options)
     {
         var psi = new ProcessStartInfo(player) { UseShellExecute = false };
+        foreach (var option in options) psi.ArgumentList.Add(option);
         if (slaveUrl is not null) psi.ArgumentList.Add($"--input-slave={slaveUrl}");
         if (!string.IsNullOrWhiteSpace(title)) psi.ArgumentList.Add($"--meta-title={title}");
         psi.ArgumentList.Add(source);
         try
         {
-            using var _ = Process.Start(psi); // the player lives on its own
+            return Process.Start(psi) ?? throw new InvalidOperationException("VLC failed to start.");
         }
         catch (Exception e)
         {

@@ -89,10 +89,14 @@ function locationFilter(f) {
 }
 
 export function atLocation(f, location, state = 'all') {
+  if (state === 'progress') return { ...EMPTY_FILTER, sort: f.sort, watched: 'progress' }
+  if (state === 'unwatched') return { ...EMPTY_FILTER, sort: f.sort, watched: false }
   return { ...EMPTY_FILTER, sort: f.sort, state: location ? 'all' : state, ...locationFilter({ location }) }
 }
 
-export function navigationEntry({ location, state }) {
+export function navigationEntry({ location, state, watched }) {
+  if (!location && watched === 'progress') return 'progress'
+  if (!location && watched === false) return 'unwatched'
   return location || (state === 'running' ? 'all' : state ?? 'all')
 }
 
@@ -115,7 +119,7 @@ export function matchingCollections(collections, query) {
 
 /** True when the filter shows the whole list (no search, no filter). */
 export function isEmptyFilter(f) {
-  return !searchText(f) && f.state === 'all' && f.date === 'any'
+  return f.watched == null && !searchText(f) && f.state === 'all' && f.date === 'any'
 }
 
 /** The filter kept in the page's address (?tag=&tag=&q=&state=&date=&sort=); unknown values fall back to the defaults. */
@@ -134,6 +138,8 @@ export function filterFromParams(params) {
   for (const t of p.getAll('tag')) f = addTag(f, t)
   return {
     tags: f.tags,
+    ...(p.get('watched') === 'progress' ? { watched: 'progress' } : {}),
+    ...(['true', 'false'].includes(p.get('watched')) ? { watched: p.get('watched') === 'true' } : {}),
     ...locationFilter({ location }),
     q: (p.get('q') ?? '').slice(0, 500),
     state: stateValues.has(state) ? state : 'all',
@@ -146,6 +152,7 @@ export function filterFromParams(params) {
 export function filterToParams(f) {
   const p = new URLSearchParams()
   if (f.location) p.set('location', f.location)
+  if (f.watched != null) p.set('watched', f.watched)
   for (const t of f.tags) p.append('tag', t)
   if (f.q.trim()) p.set('q', f.q)
   if (f.state !== 'all') p.set('state', f.state)
@@ -182,6 +189,7 @@ export function statesFor(state) {
 export function viewQuery(f, extra = {}, now = new Date()) {
   const p = new URLSearchParams()
   if (f.location) p.set('location', f.location)
+  if (f.watched != null) p.set('watched', f.watched)
   const q = searchText(f)
   if (q) p.set('q', q)
   for (const s of statesFor(f.state)) p.append('state', s)
@@ -195,7 +203,7 @@ export function viewQuery(f, extra = {}, now = new Date()) {
 
 /** The filter as a bulk body's "filter" (same meaning as the view's parameters). */
 export function bulkFilter(f, now = new Date()) {
-  return { ...locationFilter(f), q: searchText(f) || null, state: statesFor(f.state), site: null, since: f.since ?? sinceFor(f.date, now) }
+  return { ...locationFilter(f), ...(f.watched === 'progress' ? { inProgress: true } : f.watched == null ? {} : { watched: f.watched }), q: searchText(f) || null, state: statesFor(f.state), site: null, since: f.since ?? sinceFor(f.date, now) }
 }
 
 /** Should the page refresh the rows it shows? Yes when the App's List Version moved since the page last read it. */

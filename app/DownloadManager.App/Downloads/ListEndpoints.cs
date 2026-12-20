@@ -4,7 +4,7 @@ using DownloadManager.App.Engine;
 namespace DownloadManager.App.Downloads;
 
 /// <summary>Search and quick filters in a bulk body (same meaning as the view's query parameters).</summary>
-public sealed record BulkFilter(string? Q, string[]? State, string? Site, string? Since, string? Location = null);
+public sealed record BulkFilter(string? Q, string[]? State, string? Site, string? Since, string? Location = null, bool? Watched = null, bool InProgress = false);
 
 /// <summary>
 /// Bulk action on a Selection: either <c>Ids</c>, or <c>Filter</c> (every matching Download, resolved now) minus
@@ -32,7 +32,7 @@ public static class ListEndpoints
     static readonly string[] BulkActions = ["pause", "resume", "retry", "open-folder", "delete"];
 
     static ListFilter? ViewFilter(IQueryCollection q) =>
-        Filter(q["q"], q["state"], q["site"], q["since"], q["location"]);
+        Filter(q["q"], q["state"], q["site"], q["since"], q["location"], q["watched"]);
 
     static (IReadOnlyList<Download> Running, object Summary, long Total) LiveView(
         DownloadScheduler scheduler, DownloadStore store, ListFilter filter)
@@ -142,7 +142,7 @@ public static class ListEndpoints
                 return Bad($"at most {MaxIds} ids");
             // Scope can only restrict explicit IDs. It must never turn them into "all results".
             if (body.Scope is not null && body.Ids is null) return Bad("Scope requires explicit ids.");
-            var filter = (body.Filter ?? body.Scope) is { } f ? Filter(f.Q, f.State ?? [], f.Site, f.Since, f.Location) : ListFilter.None;
+            var filter = (body.Filter ?? body.Scope) is { } f ? Filter(f.Q, f.State ?? [], f.Site, f.Since, f.Location, f.InProgress ? "progress" : f.Watched?.ToString()) : ListFilter.None;
             if (filter is null) return BadFilter();
             var selection = new Selection(filter, body.Ids, body.Except,
                 body.Expect ?? body.Ids?.Distinct().Count(), body.ExpectVersion);
@@ -274,8 +274,14 @@ public static class ListEndpoints
     }
 
     /// <summary>Parses the filter parameters; null when one is bad.</summary>
-    static ListFilter? Filter(string? q, IEnumerable<string?> states, string? site, string? since, string? location)
+    static ListFilter? Filter(string? q, IEnumerable<string?> states, string? site, string? since, string? location, string? watched)
     {
+        bool? watch = null;
+        if (watched is not (null or "progress"))
+        {
+            if (!bool.TryParse(watched, out var value)) return null;
+            watch = value;
+        }
         long? scope = null;
         if (location == "uncategorized") scope = ListFilter.Uncategorized;
         else if (location is not null)
@@ -305,13 +311,13 @@ public static class ListEndpoints
         }
         if (q is { Length: > 500 } || site is { Length: > 300 }) return null;
         return new ListFilter(string.IsNullOrWhiteSpace(q) ? null : q, parsed, string.IsNullOrWhiteSpace(site) ? null : site, from,
-            Location: scope);
+            Location: scope, Watched: watch, InProgress: watched == "progress");
     }
 
     static string? Last(ListPage page) => page.Last?.Encode();
 
     static IResult BadFilter() =>
-        Bad("bad filter: check state, date, search, site and location (uncategorized or a collection ID)");
+        Bad("bad filter: check state, watched, date, search, site and location (uncategorized or a collection ID)");
 
     static IResult Bad(string message) => Results.BadRequest(new { error = "bad_request", message });
 }

@@ -102,7 +102,7 @@ public static class SearchText
 /// <summary>Search and quick filters, shared by every Download List view query. Null / empty parts filter nothing.</summary>
 public sealed record ListFilter(
     string? Query = null, IReadOnlyList<DownloadState>? States = null, string? Site = null, DateTimeOffset? Since = null,
-    bool ByName = false, long? Location = null)
+    bool ByName = false, long? Location = null, bool? Watched = null, bool InProgress = false)
 {
     // Omitted means All downloads. SQLite assigns only positive Collection IDs.
     public const long Uncategorized = 0;

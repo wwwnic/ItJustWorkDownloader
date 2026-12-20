@@ -144,9 +144,12 @@ public sealed class AppFactory : WebApplicationFactory<Program>
         /// <summary>False: VLC "not installed".</summary>
         public bool Installed { get; set; } = true;
         public string? Find() => Installed ? "/fake/vlc" : null;
-        public void Open(string player, string url, string? slaveUrl, string? title)
+        public IReadOnlyList<string> Options { get; private set; } = [];
+        public System.Diagnostics.Process? Open(string player, string url, string? slaveUrl, string? title, IReadOnlyList<string> options)
         {
             lock (opened) opened.Add((url, slaveUrl, title));
+            Options = options;
+            return null;
         }
     }
 

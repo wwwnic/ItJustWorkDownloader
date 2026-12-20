@@ -33,3 +33,6 @@ button.primary { font-weight: 600; }
 .open-list { display: block; width: 100%; margin: 0 0 8px; padding: 7px 12px; font-weight: 600; color: light-dark(#fff, #10141c); background: light-dark(#1a73e8, #8cbaff); border: 0; border-radius: 4px; }
 .open-list:hover { background: light-dark(#1765cc, #abcfff); }
 .open-list:disabled { background: light-dark(#8ab4f8, #587298); cursor: default; }
+
+.saved { cursor: default; }
+.saved .name { font-weight: 400; }

@@ -172,3 +172,26 @@ test('Search tags: Enter keeps the text as a tag, x or Backspace removes one', (
   assert.ok(searchText({ ...EMPTY_FILTER, q: 'y'.repeat(900) }).length <= 500)
   assert.deepEqual(filterFromParams('tag=a&tag=A&tag=b&site=youtube.com').tags, ['a', 'b'])
 })
+
+test('watch status survives navigation, counts and bulk actions until cleared', () => {
+  const unwatched = atLocation(EMPTY_FILTER, '', 'unwatched')
+  assert.equal(navigationEntry(unwatched), 'unwatched')
+  for (const watched of [false, true]) {
+    const f = { ...EMPTY_FILTER, location: '4', watched }
+    assert.equal(isEmptyFilter(f), false)
+    assert.deepEqual(filterFromParams(filterToParams(f)), f)
+    assert.equal(viewQuery(f), '?location=4&watched=' + watched)
+    assert.equal(summaryScope(f), viewQuery(f))
+    assert.equal(bulkFilter(f).watched, watched)
+    assert.equal(cleared(f).watched, undefined)
+  }
+})
+
+test('continue watching scopes both the page and bulk actions', () => {
+  const f = atLocation(EMPTY_FILTER, '', 'progress')
+  assert.equal(navigationEntry(f), 'progress')
+  assert.deepEqual(filterFromParams(filterToParams(f)), f)
+  assert.equal(viewQuery(f), '?watched=progress')
+  assert.equal(bulkFilter(f).inProgress, true)
+  assert.equal(bulkFilter(f).watched, undefined)
+})

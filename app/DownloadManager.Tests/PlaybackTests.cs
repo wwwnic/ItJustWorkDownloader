@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json.Nodes;
 using DownloadManager.App.Playback;
+using Microsoft.Extensions.DependencyInjection;
 using DownloadManager.Tests.Support;
 using static DownloadManager.Tests.FileDownloadTests;
 using static DownloadManager.Tests.SegmentTests;
@@ -12,6 +13,48 @@ namespace DownloadManager.Tests;
 /// <summary>Watching a File Download while it downloads (watch-while-downloading 02).</summary>
 public class PlaybackTests
 {
+    [Fact]
+    public async Task Latest_seek_wins_resume_is_optional_and_manual_marks_reset_the_position()
+    {
+        await using var server = new FileServer();
+        var url = server.Serve("/clip.mp4", new ServedFile { Content = FileServer.RandomBytes(1000) });
+        using var app = new AppFactory();
+        using var client = app.CreateAuthedClient();
+        var id = Id(await CreateFile(client, url, fileName: "clip.mp4"));
+        await WaitSettled(client, id);
+        var path = $"/api/downloads/{id}";
+        var tracker = app.Services.GetRequiredService<PlaybackTracker>();
+        Assert.False(tracker.Sample(id, 64, 100));
+        Assert.False(tracker.Sample(id, 17, 100));
+        var view = await client.GetFromJsonAsync<JsonObject>("/api/downloads/view?watched=progress");
+        Assert.Equal(17, (int)view!["items"]![0]!["resumeSeconds"]!);
+        Assert.Equal(0, (int)(await client.GetFromJsonAsync<JsonObject>("/api/downloads/view?watched=false"))!["total"]!);
+        (await client.PostAsync(path + "/play", null)).EnsureSuccessStatusCode();
+        Assert.Contains("--start-time=2", app.Player.Options);
+        Assert.Equal(17, (int)(await Get(client, id))["resumeSeconds"]!);
+        foreach (var rewind in new[] { 0, 5, 10, 15, 30, 60 })
+        {
+            (await client.PutAsJsonAsync("/api/settings", new { resumeRewindSeconds = rewind })).EnsureSuccessStatusCode();
+            (await client.PostAsync(path + "/play", null)).EnsureSuccessStatusCode();
+            Assert.Contains($"--start-time={Math.Max(0, 17 - rewind)}", app.Player.Options);
+        }
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PutAsJsonAsync("/api/settings", new { resumeRewindSeconds = -5 })).StatusCode);
+        (await client.PutAsJsonAsync("/api/settings", new { resumeRewindSeconds = 0 })).EnsureSuccessStatusCode();
+        Assert.Contains("--http-host=127.0.0.1", app.Player.Options);
+        (await client.PostAsync(path + "/play?restart=true", null)).EnsureSuccessStatusCode();
+        Assert.Contains("--start-time=0", app.Player.Options);
+        Assert.Equal(0, (int)(await Get(client, id))["resumeSeconds"]!);
+        Assert.False(tracker.Sample(id, 94, 100));
+        Assert.True(tracker.Sample(id, 95, 100));
+        var done = await Get(client, id);
+        Assert.NotNull(done["watchedAt"]);
+        Assert.Equal(0, (int)done["resumeSeconds"]!);
+        (await client.PutAsync(path + "/watched?watched=false", null)).EnsureSuccessStatusCode();
+        tracker.Sample(id, 20, 0);
+        (await client.PutAsync(path + "/watched?watched=false", null)).EnsureSuccessStatusCode();
+        Assert.Equal(0, (int)(await Get(client, id))["resumeSeconds"]!);
+    }
+
     const int MiB = 1024 * 1024;
 
     static async Task<byte[]> GetRange(HttpClient client, string url, long from, long? to, HttpStatusCode expect = HttpStatusCode.PartialContent,
@@ -149,6 +192,68 @@ public class PlaybackTests
     }
 
     [Fact]
+    public async Task Watched_is_reversible_and_replaying_does_not_offer_to_undo_an_earlier_mark()
+    {
+        await using var server = new FileServer();
+        var url = server.Serve("/clip.mp4", new ServedFile { Content = FileServer.RandomBytes(1000) });
+        using var app = new AppFactory();
+        using var client = app.CreateAuthedClient();
+        var id = Id(await CreateFile(client, url, fileName: "clip.mp4"));
+        var path = $"/api/downloads/{id}";
+        Assert.Null((await WaitSettled(client, id))["watchedAt"]);
+        (await client.PutAsJsonAsync("/api/settings", new { trackPlayback = false })).EnsureSuccessStatusCode();
+        var version = (await client.GetFromJsonAsync<JsonObject>("/api/downloads/view"))!["version"]!.GetValue<long>();
+        var play = await client.PostAsync(path + "/play", null);
+        var result = (await play.Content.ReadFromJsonAsync<JsonObject>())!;
+        var view = (await client.GetFromJsonAsync<JsonObject>("/api/downloads/view"))!;
+        Assert.True((long)view["version"]! > version);
+        var stamp = (string)view["items"]![0]!["watchedAt"]!;
+        Assert.NotNull(stamp);
+        Assert.Equal(stamp, (string?)result["markedWatchedAt"]);
+        var replay = await client.PostAsync(path + "/play", null);
+        Assert.Null((await replay.Content.ReadFromJsonAsync<JsonObject>())!["markedWatchedAt"]);
+        Assert.Equal(stamp, (string?)(await Get(client, id))["watchedAt"]);
+        var undo = path + "/watched?watched=false&expected=" + Uri.EscapeDataString(stamp);
+        (await client.PutAsync(undo, null)).EnsureSuccessStatusCode();
+        Assert.Null((await Get(client, id))["watchedAt"]);
+        (await client.PutAsync(path + "/watched?watched=true", null)).EnsureSuccessStatusCode();
+        var newer = (string)(await Get(client, id))["watchedAt"]!;
+        Assert.NotEqual(stamp, newer);
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PutAsync(undo, null)).StatusCode);
+        Assert.Equal(newer, (string?)(await Get(client, id))["watchedAt"]);
+        (await client.PutAsync(path + "/watched?watched=false", null)).EnsureSuccessStatusCode();
+        Assert.Null((await Get(client, id))["watchedAt"]);
+    }
+
+    [Fact]
+    public async Task Manual_watch_marks_and_the_auto_mark_preference_survive_restart()
+    {
+        using var folder = new AppFactory();
+        long id;
+        using (var app = new AppFactory(writeSettings: false, rootDir: folder.RootDir))
+        using (var client = app.CreateAuthedClient())
+        {
+            await using var server = new FileServer();
+            var url = server.Serve("/clip.mp4", new ServedFile { Content = FileServer.RandomBytes(1000) });
+            id = Id(await CreateFile(client, url, fileName: "clip.mp4"));
+            await WaitSettled(client, id);
+            var path = $"/api/downloads/{id}";
+            (await client.PutAsJsonAsync("/api/settings", new { markWatchedOnPlay = false, resumeRewindSeconds = 30 })).EnsureSuccessStatusCode();
+            (await client.PostAsync(path + "/play", null)).EnsureSuccessStatusCode();
+            Assert.Null((await Get(client, id))["watchedAt"]);
+            (await client.PutAsync(path + "/watched?watched=true", null)).EnsureSuccessStatusCode();
+            Assert.NotNull((await Get(client, id))["watchedAt"]);
+        }
+
+        using var restart = new AppFactory(writeSettings: false, rootDir: folder.RootDir);
+        using var second = restart.CreateAuthedClient();
+        Assert.NotNull((await Get(second, id))["watchedAt"]);
+        var prefs = await second.GetFromJsonAsync<JsonObject>("/api/settings");
+        Assert.False((bool)prefs!["markWatchedOnPlay"]!);
+        Assert.Equal(30, (int)prefs["resumeRewindSeconds"]!);
+    }
+
+    [Fact]
     public async Task Play_starts_vlc_on_the_link()
     {
         await using var server = new FileServer();
@@ -163,6 +268,8 @@ public class PlaybackTests
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var body = (await response.Content.ReadFromJsonAsync<JsonObject>())!;
         var opened = Assert.Single(app.Player.Opened);
+        Assert.Null(body["download"]!["watchedAt"]);
+        Assert.Null((await WaitSettled(client, Id(created)))["watchedAt"]);
         Assert.Equal((string)body["playUrl"]!, opened.Url);
         Assert.Matches(@"^http://127\.0\.0\.1(:\d+)?/play/[0-9a-f]{32}/\d+/file/clip\.webm$", opened.Url);
         Assert.Null(opened.Slave);
@@ -208,6 +315,7 @@ public class PlaybackTests
 
         Assert.Equal(HttpStatusCode.UnprocessableEntity, response.StatusCode);
         var body = (await response.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.Null((await Get(client, Id(done)))["watchedAt"]);
         Assert.Equal("vlc_not_found", (string)body["error"]!);
         Assert.EndsWith((string)done["playUrl"]!, (string)body["playUrl"]!);
         Assert.Empty(app.Player.Opened);
@@ -222,6 +330,7 @@ public class PlaybackTests
         using var client = app.CreateAuthedClient();
         var done = await WaitSettled(client, Id(await CreateFile(client, url, fileName: "a.zip")));
 
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PutAsync($"/api/downloads/{Id(done)}/watched?watched=true", null)).StatusCode);
         Assert.False((bool)done["playable"]!);
         Assert.DoesNotContain("play", done["actions"]!.AsArray().Select(a => (string)a!));
         Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsync($"/api/downloads/{Id(done)}/play", null)).StatusCode);

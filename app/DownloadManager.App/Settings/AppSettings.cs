@@ -25,6 +25,11 @@ public sealed class AppSettings
     public int FileConnections { get; set; } = DefaultFileConnections;
     /// <summary>Connections of an HLS / DASH stream: Fragments fetched at once.</summary>
     public int StreamConnections { get; set; } = DefaultStreamConnections;
+    public const int DefaultRewindSeconds = 15;
+    public static readonly IReadOnlyList<int> RewindChoices = [0, 5, 10, 15, 30, 60];
+    public int ResumeRewindSeconds { get; set; } = DefaultRewindSeconds;
+    public bool TrackPlayback { get; set; } = true;
+    public bool MarkWatchedOnPlay { get; set; } = true;
     /// <summary>VLC executable for Play: a path, or "" to look in the usual places.</summary>
     public string VlcPath { get; set; } = "";
     /// <summary>Ids of the Extensions that paired with the App: Chrome lets them start it (Native Host).</summary>
@@ -79,6 +84,8 @@ public sealed class SettingsStore
                 Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "DownloadManager");
         if (string.IsNullOrWhiteSpace(settings.YtDlpPath)) settings.YtDlpPath = "yt-dlp";
         if (string.IsNullOrWhiteSpace(settings.FfmpegPath)) settings.FfmpegPath = "ffmpeg";
+        if (!AppSettings.RewindChoices.Contains(settings.ResumeRewindSeconds))
+            settings.ResumeRewindSeconds = AppSettings.DefaultRewindSeconds;
         if (settings.MaxDownloads is < 1 or > AppSettings.DownloadLimit) settings.MaxDownloads = AppSettings.DefaultMaxDownloads;
         settings.FileConnections = settings.FileConnections == 0 ? AppSettings.DefaultFileConnections : AppSettings.ClampConnections(settings.FileConnections);
         settings.StreamConnections = settings.StreamConnections == 0 ? AppSettings.DefaultStreamConnections : AppSettings.ClampConnections(settings.StreamConnections);

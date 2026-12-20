@@ -1,3 +1,4 @@
+import { playbackTime } from './units.js'
 import { dialogDismiss } from './dialogDismiss.js'
 import { useLayoutEffect, useRef, useState } from 'react'
 import Connections from './Connections.jsx'
@@ -34,10 +35,11 @@ function DeleteDialog({ name, cancel, remove }) {
   )
 }
 
-export default function RowActions({ download, name, pageUrl, onChanged, onCollections, settings }) {
+export default function RowActions({ download, name, pageUrl, onMarked, onChanged, onCollections, settings }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
   const [note, setNote] = useState(null)
+  const [undoStamp, setUndoStamp] = useState(null)
   const [popup, setPopup] = useState(null)
   const trigger = useRef(null)
   const menu = useRef(null)
@@ -83,6 +85,7 @@ export default function RowActions({ download, name, pageUrl, onChanged, onColle
     setBusy(true)
     setError(null)
     setNote(null)
+    setUndoStamp(null)
     try {
       return await api(path, { method })
     } catch (e) {
@@ -93,9 +96,23 @@ export default function RowActions({ download, name, pageUrl, onChanged, onColle
     }
   }
 
-  async function run(action) {
-    const result = await call(`/downloads/${download.id}/${action}`, 'POST')
-    if (action === 'play' && result) setNote('Opening in VLC…')
+  const resume = download.resumeSeconds > 0 && settings?.trackPlayback !== false
+  const start = Math.max(0, download.resumeSeconds - (settings?.resumeRewindSeconds ?? 0))
+  const playLabel = resume ? 'Resume at ' + playbackTime(start) : 'Play in VLC'
+
+  async function run(action, restart = false) {
+    const result = await call(`/downloads/${download.id}/${action}${restart ? '?restart=true' : ''}`, 'POST')
+    if (action === 'play' && result) {
+      if (result.markedWatchedAt && onMarked) onMarked(download.id, name, result.markedWatchedAt)
+      else if (result.markedWatchedAt) setUndoStamp(result.markedWatchedAt)
+      else setNote('Opening in VLC…')
+    }
+  }
+
+  function markWatched(watched, expected) {
+    const query = new URLSearchParams({ watched })
+    if (expected) query.set('expected', expected)
+    return call(`/downloads/${download.id}/watched?${query}`, 'PUT')
   }
 
   function copyPlayerLink() {
@@ -129,16 +146,25 @@ export default function RowActions({ download, name, pageUrl, onChanged, onColle
           <path d="M3 19V5a1 1 0 0 1 1-1h6l2 3h8a1 1 0 0 1 1 1v3M3 19h16l3-8H6z" />
         </svg> : LABELS[preferred]}
       </button>}
-      {actions.includes('play') && <button aria-disabled={busy} onClick={() => !busy && run('play')} title="Play in VLC" aria-label="Play in VLC">
+      {actions.includes('play') && <button aria-disabled={busy} onClick={() => !busy && run('play')} title={playLabel} aria-label={playLabel}>
         <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
           <path d="M6 4a1 1 0 0 1 1.5-.86l14 8a1 1 0 0 1 0 1.72l-14 8A1 1 0 0 1 6 20Z" />
         </svg>
+        {resume && ' Resume'}
       </button>}
       <div className="row-more">
         <button ref={trigger} aria-label="More actions" title="More actions" aria-expanded={open} aria-disabled={busy}
           onClick={() => !busy && setPopup(open ? null : { type: 'menu', id: download.id, permissions: menuPermissions(download, pageUrl) })}>⋯</button>
         {open && <div className="row-menu" ref={menu} role="group" aria-label="More actions">
           <button onClick={command(() => onCollections(download))}>Collections…</button>
+          {actions.includes('play') && (resume || download.watchedAt) &&
+            <button onClick={command(() => run('play', true))}>Start over</button>}
+          {download.resumeSeconds > 0 &&
+            <button onClick={command(() => markWatched(false))}>Reset progress</button>}
+          {(download.watchedAt || actions.includes('play')) &&
+            <button onClick={command(() => markWatched(!download.watchedAt))}>
+              {download.watchedAt ? 'Mark as unwatched' : 'Mark as watched'}
+            </button>}
           {pageUrl && <button title={pageUrl.split(/[?#]/)[0]} onClick={command(() => copyLink(pageUrl, 'Page URL copied.'))}>Copy page URL</button>}
           {download.playUrl && <button onClick={command(copyPlayerLink)}>Copy player link</button>}
           {actions.filter(a => a !== preferred && a in LABELS).map(action =>
@@ -151,6 +177,9 @@ export default function RowActions({ download, name, pageUrl, onChanged, onColle
       </div>
     </div>
     {available && popup.type === 'delete' && <DeleteDialog name={name} cancel={dismiss} remove={remove} />}
+    {undoStamp && undoStamp === download.watchedAt && <div className="muted" role="status">
+      Marked as watched. <button className="link" disabled={busy} onClick={() => markWatched(false, undoStamp)}>Undo</button>
+    </div>}
     {note && <div className="muted" role="status">{note}</div>}
     {error && <div className="reason" role="alert">{error}</div>}
   </>

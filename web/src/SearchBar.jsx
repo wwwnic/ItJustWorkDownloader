@@ -9,6 +9,13 @@ import { DATES, MAX_WORDS, SORTS, addTag, removeTag, tooLong } from './listQuery
 export function DateSort({ filter, onChange }) {
   return (
     <div className="selects">
+      <select aria-label="Watch status" value={String(filter.watched ?? '')}
+        onChange={e => onChange({ ...filter, watched: e.target.value === 'progress' ? 'progress' : e.target.value === '' ? undefined : e.target.value === 'true' })}>
+        <option value="">Any watch status</option>
+        <option value="false">Unwatched</option>
+        <option value="progress">In progress</option>
+        <option value="true">Watched</option>
+      </select>
       <select value={filter.date} aria-label="Date" onChange={(e) => onChange({ ...filter, date: e.target.value })}>
         {DATES.map((d) => <option key={d.value} value={d.value}>{d.label}</option>)}
       </select>

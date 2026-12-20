@@ -5,7 +5,7 @@ import { summarySpeed } from './units.js'
 
 export default function LiveSummary({ filter, heading, summary, stale, onChange, total, allSelected, selectAll, compact }) {
   const totals = stateTotals(summary?.counts)
-  const restrictions = [searchText(filter) && 'search', filter.date !== 'any' && 'date'].filter(Boolean)
+  const restrictions = [searchText(filter) && 'search', filter.date !== 'any' && 'date', filter.watched != null && (filter.watched === 'progress' ? 'in progress' : filter.watched ? 'watched' : 'unwatched')].filter(Boolean)
   const scope = `In ${heading}` + (restrictions.length ? ` · Matching ${restrictions.join(' and ')}` : '')
 
   function choice({ value, label }) {
@@ -31,7 +31,7 @@ export default function LiveSummary({ filter, heading, summary, stale, onChange,
             <option key={value} value={value}>{label} ({totals[value] ?? '…'})</option>
           ))}
         </select>
-        {compact && <Dropdown label={filter.date !== 'any' || filter.sort !== 'newest' ? 'Filters •' : 'Filters ▾'} title="Filters and sorting">
+        {compact && <Dropdown label={filter.date !== 'any' || filter.sort !== 'newest' || filter.watched != null ? 'Filters •' : 'Filters ▾'} title="Filters and sorting">
           <DateSort filter={filter} onChange={onChange} />
         </Dropdown>}
         <strong className="summary-speed" title={scope}><span aria-hidden="true">↓ </span>{summarySpeed(summary)}</strong>

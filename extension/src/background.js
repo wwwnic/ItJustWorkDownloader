@@ -10,8 +10,9 @@ import { noteSentHeaders, sentHeadersFor, playerHeaders } from './player.js';
 import { checkHealth, createFileDownload, getSettings, listFormats } from './api.js';
 import { openList, OFFLINE_TEXT } from './applist.js';
 import { openListView } from './panel.js';
-import { shouldCapture, fileBody, captureOutcome, capturedMessage, notePost, wasPosted, cookieHeader, CAPTURE_DEFAULT } from './capture.js';
+import { shouldCapture, fileBody, captureOutcome, notePost, wasPosted, cookieHeader, CAPTURE_DEFAULT } from './capture.js';
 import { duplicateText } from './picker.js';
+import { showCaptureNotice } from './captureNotice.js';
 import { startApp, oneAtATime, offlineText, recentlyFailed, startFailed, downloadStartText } from './launch.js';
 import { autoPair, makeEnsureApp, newPort } from './pairing.js';
 import {
@@ -516,7 +517,7 @@ chrome.downloads.onDeterminingFilename.addListener((item, suggest) => {
       console.warn('could not remove Chrome\'s copy of a download the App has', e);
     }
     try { suggest(); } catch { /* the item is gone */ }
-    if (out.kind === 'created') told(out.download);
+    if (out.kind === 'created') told(out.download, item.referrer);
     else await warnAlready(body, out);
   })().catch((e) => {
     console.error('capture failed, Chrome keeps the download', e);
@@ -533,10 +534,9 @@ async function offerToApp(item) {
   return { body, out: captureOutcome(await createFileDownload(body)) };
 }
 
-/** The clear sign it started: a notification, and a green ✓ on the icon for a moment. */
-function told(download) {
-  notify(`${NOTIFICATION_PREFIX}${download?.id ?? Date.now()}`, 'Taken over by the App', capturedMessage(download));
-  flashBadge('✓', '#188038');
+async function told(download, referrer) {
+  const shown = await showCaptureNotice(download, referrer).catch(() => false);
+  if (!shown) await flashBadge('✓', '#188038');
 }
 
 const ALREADY_PREFIX = 'already-';
@@ -568,7 +568,7 @@ chrome.notifications.onButtonClicked.addListener(async (id) => {
   chrome.notifications.clear(id);
   if (!body) return; // the browser was restarted since
   const out = captureOutcome(await createFileDownload({ ...body, force: true }));
-  if (out.kind === 'created') return told(out.download);
+  if (out.kind === 'created') return told(out.download, body.referrer);
   // The App can't fetch it any more (an expired signed address, the App closed...): Chrome downloads it
   // fresh from the link. Started by this Extension, so it isn't taken over again.
   console.warn('App could not take it again, Chrome downloads it from the link:', out.reason);
