@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { api, embedded, pairingToken } from './api.js'
 
-export default function Settings({ onLoaded, sidebar, wrapNames, onWrap }) {
+export default function Settings({ header, onLoaded, sidebar, wrapNames, onWrap }) {
   const [theme, setTheme] = useState('')
   const [wrap, setWrap] = useState(false)
   const dialog = useRef(null)
@@ -98,6 +98,7 @@ export default function Settings({ onLoaded, sidebar, wrapNames, onWrap }) {
 
   return (
     <>
+      {header && trigger}
       {sidebar && createPortal(trigger, sidebar)}
       <dialog {...dialogDismiss} className="settings" ref={dialog} aria-labelledby="settings-title"
         onCancel={e => { e.preventDefault(); dismiss() }}

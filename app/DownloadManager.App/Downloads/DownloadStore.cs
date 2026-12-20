@@ -244,7 +244,7 @@ public sealed partial class DownloadStore
     {
         var states = filter.StatesAmong(ListFilter.RunningStates);
         if (states.Count == 0) return [];
-        var (where, args) = Where(filter, states);
+        var (where, args) = Where(filter, states, runningOnly: true);
         return Query($"WHERE {where} ORDER BY CASE state WHEN 'Downloading' THEN 0 ELSE 1 END, waiting_order, id", [.. args]);
     }
 
@@ -404,7 +404,7 @@ public sealed partial class DownloadStore
     /// and a sort of every match: what keeps a page fast with thousands of Done rows.
     /// </param>
     static (string Where, List<(string Name, object Value)> Args) Where(ListFilter filter, IReadOnlyList<DownloadState> states,
-        bool inListOrder = false)
+        bool inListOrder = false, bool runningOnly = false)
     {
         var parts = new List<string>();
         var args = new List<(string, object)>();
@@ -412,7 +412,11 @@ public sealed partial class DownloadStore
             parts.Add("NOT EXISTS (SELECT 1 FROM memberships WHERE download_id = downloads.id)");
         else if (filter.Location is long collectionId)
         {
-            parts.Add("id IN (SELECT download_id FROM memberships WHERE collection_id = $collection OR collection_id IN (SELECT id FROM collections WHERE parent_id = $collection))");
+            // Polls probe membership for active rows only. Pages and counts can start from the collection.
+            const string member = "collection_id = $collection OR collection_id IN (SELECT id FROM collections WHERE parent_id = $collection)";
+            parts.Add(runningOnly
+                ? $"EXISTS (SELECT 1 FROM memberships WHERE download_id = downloads.id AND ({member}))"
+                : $"id IN (SELECT download_id FROM memberships WHERE {member})");
             args.Add(("$collection", collectionId));
         }
         parts.Add((inListOrder ? "+state" : "state") + " IN (" + string.Join(", ", states.Select((s, i) => "$state" + i)) + ")");

@@ -1,7 +1,7 @@
 import { dialogDismiss } from './dialogDismiss.js'
 import { useEffect, useRef, useState } from 'react'
 import { api } from './api.js'
-import { stateTotals } from './listQuery.js'
+import { STATES, stateTotals } from './listQuery.js'
 
 import Dropdown from './Dropdown.jsx'
 import { collectionTree, siblings } from './collectionOrder.js'
@@ -103,6 +103,8 @@ export function CollectionList({ library, currentEntry, globalCounts, open, mana
           <button type="button" aria-label={dismissLabel} title={dismissLabel} onClick={dismiss}>{docked ? '«' : '×'}</button>
         </div>
         {entry('all', 'All downloads', totals.all, () => open(''))}
+        {STATES.filter(({ value }) => value !== 'all' && value !== 'running').map(({ value, label }) =>
+          entry(value, label, totals[value], () => open('', null, value)))}
         {entry('uncategorized', 'Uncategorized', library.uncategorized, () => open('uncategorized'))}
       </section>
       <div className="collection-heading">
@@ -173,7 +175,7 @@ export function CollectionDialog({ request, liveRow, library, location,
   const conflict = error?.code === 'collection_exists' && library.collections.find(c => !c.isFolder && !folder && c.id === error.id)
   const picking = ['add-to', 'move-to', 'choose'].includes(mode)
   const [creating, setCreating] = useState(false)
-  const review = stale || error?.code === 'changed'
+  const review = request.previewError || stale || error?.code === 'changed'
 
   function dismiss() {
     if (review && creating && request.fromSelection) saveDraft(name)
@@ -249,11 +251,12 @@ export function CollectionDialog({ request, liveRow, library, location,
         <h2>{title}</h2>
         <button type="button" disabled={busy} aria-label="Close" onClick={dismiss}>×</button>
       </div>
+      {request.previewing && <p role="status">Checking selection...</p>}
       {review && !busy && <>
-        <p role="alert">{error?.code === 'changed' ? error.message : 'The selection changed. Review it before continuing.'}</p>
+        <p role="alert">{request.previewError || (error?.code === 'changed' ? error.message : 'The selection changed. Review it before continuing.')}</p>
         <button onClick={dismiss}>Review selection</button>
       </>}
-      <fieldset disabled={busy || review}>
+      <fieldset disabled={busy || request.previewing || !!review}>
         {mode === 'row' && <>
           <strong>{row.title}</strong>
           {memberships.length === 0 && <small>Uncategorized</small>}

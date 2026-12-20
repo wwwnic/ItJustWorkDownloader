@@ -470,10 +470,23 @@ export default function DownloadList() {
     changeFilter(atLocation(filter, location, state), location !== filter.location && !!(location || filter.location))
   }
 
-  function fileSelection(mode) {
-    setRequest({ mode, source, suggestedId, fromSelection: true, draft: filingDraft.current,
-      target: selectionTarget(selection, bulkFilter(filter), total, view.version) })
+  async function fileSelection(mode) {
+    const target = selectionTarget(selection, bulkFilter(filter), total, view.version)
+    const pending = { mode, source, suggestedId, fromSelection: true, draft: filingDraft.current,
+      target, previewing: selection.all }
     filingDraft.current = ''
+    setRequest(pending)
+    if (!selection.all) return
+
+    // Pin the matching IDs while the destination picker is open. Ignore replies after dismissal.
+    try {
+      const { expectHash } = await api('/downloads/bulk', { method: 'POST', body: { ...target, action: 'preview-filing' } })
+      setRequest(current => current === pending
+        ? { ...pending, previewing: false, target: { ...target, expectHash } } : current)
+    } catch (e) {
+      setRequest(current => current === pending
+        ? { ...pending, previewing: false, previewError: e.message } : current)
+    }
   }
 
   function changed() {
@@ -523,7 +536,7 @@ export default function DownloadList() {
         <AddUrls onChanged={onChanged} source={source} library={library} pick={choose => setRequest({ mode: 'choose', choose })}
           fileExisting={(id, complete) => setRequest({ mode: 'add-to', target: { ids: [id], expect: 1 }, complete })}
           disabled={collectionPending} />
-        <Settings onLoaded={setSettings} sidebar={settingsSlot} wrapNames={wrapNames} onWrap={changeWrapNames} />
+        <Settings onLoaded={setSettings} sidebar={settingsSlot} header={!docked} wrapNames={wrapNames} onWrap={changeWrapNames} />
         {embedded && <button type="button" className="link open-tab" onClick={() => openInTab(filterToParams({ ...filter, q: searchBox.current?.value ?? filter.q }))} aria-label="Open in a tab" title="Open in a tab">↗</button>}
         {canClosePanel && <button type="button" className="close-panel" onClick={closePanel} aria-label="Close side panel" title="Close side panel">×</button>}
       </header>
@@ -534,12 +547,12 @@ export default function DownloadList() {
       </div>}
       {request && <CollectionDialog library={library} open={open} location={filter.location} request={request} liveRow={liveRow} close={() => setRequest(null)} changed={changed} filed={filed}
         saveDraft={name => { filingDraft.current = name }}
-        stale={request.fromSelection ? staleTarget(request.target, selection, total, view?.version)
+        stale={request.fromSelection ? !request.previewing && staleTarget(request.target, selection, total, view?.version)
           : request.row && !liveRow} />}
       {view?.holds?.map(hold => <SitePause key={hold.site} hold={hold} onChanged={onChanged} />)}
       <SearchBar compact={compact} box={searchBox} key={`search-${clears}`} filter={filter} onChange={changeFilter} scope={filter.location && heading} />
-      {!count && <LiveSummary compact={compact} filter={filter} heading={heading} summary={summary} stale={!!error} onChange={changeFilter}
-        total={total} selectAll={() => setSelection(selectAll())} />}
+      <LiveSummary compact={compact} filter={filter} heading={heading} summary={summary} stale={!!error} onChange={changeFilter}
+        total={total} allSelected={allSelected} selectAll={() => setSelection(allSelected ? clear() : selectAll())} />
       {matches.length > 0 && <div className="collection-matches">Collections
         {matches.map(c => <button key={c.id} className="chip" onClick={() => open(String(c.id))}>{c.name} ({c.count})</button>)}
       </div>}
@@ -559,7 +572,7 @@ export default function DownloadList() {
         <p className="empty" inert={pending ? '' : undefined}>
           {filtered ? <>
             Nothing matches{searchText(displayedFilter) ? ` "${searchText(displayedFilter)}"` : ' these filters'}.{' '}
-            {displayedFilter.state !== 'all' && (searchText(displayedFilter) || displayedFilter.date !== 'any') &&
+            {displayedFilter.state !== 'all' &&
               <button type="button" className="link" onClick={() => changeFilter({ ...filter, state: 'all' })}>Show all states</button>}
           </> : displayedEntry?.isFolder ? 'This folder is empty. Move a collection here or create one inside it.'
             : displayedEntry ? <>This collection is empty. Use Add URLs above or{' '}

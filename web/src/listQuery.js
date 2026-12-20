@@ -92,8 +92,8 @@ export function atLocation(f, location, state = 'all') {
   return { ...EMPTY_FILTER, sort: f.sort, state: location ? 'all' : state, ...locationFilter({ location }) }
 }
 
-export function navigationEntry({ location }) {
-  return location || 'all'
+export function navigationEntry({ location, state }) {
+  return location || (state === 'running' ? 'all' : state ?? 'all')
 }
 
 export function stateTotals(counts) {

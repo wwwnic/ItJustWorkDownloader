@@ -66,7 +66,7 @@ public sealed partial class DownloadScheduler(
     /// A Downloading Download being fetched: its live copy (guarded by Gate), the Engine task, and its own
     /// cancel (linked to App stopping; cancel just this fetch, e.g. pause).
     /// </summary>
-    sealed class Fetch(Download live, CancellationToken stopping, AppSettings settings)
+    sealed class Fetch(Download live, CancellationToken stopping, AppSettings settings, TimeProvider clock)
     {
         public Download Live { get; } = live;
         public Lock Gate { get; } = new();
@@ -81,7 +81,19 @@ public sealed partial class DownloadScheduler(
         public Task Task { get; set; } = Task.CompletedTask;
         /// <summary>Set (under Gate) when the user stopped this fetch: it ends Paused. Unset → App stopping.</summary>
         public bool PausedByUser { get; set; }
-        public Download Snapshot() { lock (Gate) return Live.Clone(); }
+        public long? LastProgress { get; set; }
+
+        public Download Snapshot()
+        {
+            lock (Gate)
+            {
+                var snapshot = Live.Clone();
+                // Allow a few missed one-second polls before treating the speed as unknown.
+                if (LastProgress is not long at || clock.GetElapsedTime(at) >= TimeSpan.FromSeconds(5))
+                    snapshot.SpeedBytesPerSecond = null;
+                return snapshot;
+            }
+        }
     }
 
     /// <summary>
@@ -717,7 +729,7 @@ public sealed partial class DownloadScheduler(
     void Start(Download d)
     {
         PaceReconnect();
-        var fetch = new Fetch(d, stopping.Token, settings);
+        var fetch = new Fetch(d, stopping.Token, settings, clock);
         retained.TryRemove(d.Id, out _); // its new run publishes new Tracks
         lock (fetch.Gate) // FetchAsync waits for Task to be set before it can finish
         {
@@ -739,6 +751,7 @@ public sealed partial class DownloadScheduler(
                 d.DownloadedBytes = p.DownloadedBytes;
                 d.TotalBytes = p.TotalBytes;
                 d.SpeedBytesPerSecond = p.SpeedBytesPerSecond;
+                fetch.LastProgress = clock.GetTimestamp();
                 d.Connections = p.Connections;
                 if (p.Connections is { } n && d.Kind == DownloadKind.File) d.FormatLabel = ConnectionsLabel(n);
                 if (lastSave.Elapsed < SaveInterval || ct.IsCancellationRequested) return;

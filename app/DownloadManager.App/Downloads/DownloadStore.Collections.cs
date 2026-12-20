@@ -26,7 +26,7 @@ internal sealed class MissingCollection(long id) : Exception("This collection no
 }
 
 internal sealed class CollectionNameTaken(long? id) : Exception(id is null
-    ? "This name is reserved for a permanent view." : "A collection with this name already exists.")
+    ? "This name is reserved for a permanent view." : "A collection or folder with this name already exists.")
 {
     public long? Id => id;
 }
@@ -95,16 +95,22 @@ public sealed partial class DownloadStore
         }
     }
 
-    static bool RequireEntry(SqliteConnection c, SqliteTransaction? tx, long id)
+    static bool IsFolderOrThrow(SqliteConnection c, SqliteTransaction? tx, long id)
     {
         using var cmd = Command(c, tx, "SELECT is_folder FROM collections WHERE id = $id", ("$id", id));
         if (cmd.ExecuteScalar() is not long folder) throw new MissingCollection(id);
         return folder != 0;
     }
 
+    static void ValidatePlacement(SqliteConnection c, SqliteTransaction tx, bool folder, long? parentId)
+    {
+        if (parentId is long parent && (folder || !IsFolderOrThrow(c, tx, parent)))
+            throw new InvalidPlacement("Only collections can go inside a folder.");
+    }
+
     static void RequireCollection(SqliteConnection c, SqliteTransaction? tx, long id)
     {
-        if (RequireEntry(c, tx, id)) throw new InvalidPlacement("Choose a collection inside the folder.");
+        if (IsFolderOrThrow(c, tx, id)) throw new InvalidPlacement("Choose a collection inside the folder.");
     }
 
     internal void RequireLocation(ListFilter filter)
@@ -113,7 +119,7 @@ public sealed partial class DownloadStore
         lock (gate)
         {
             using var c = Open();
-            RequireEntry(c, null, id);
+            IsFolderOrThrow(c, null, id);
         }
     }
 
@@ -132,9 +138,8 @@ public sealed partial class DownloadStore
 
     static Collection SaveCollection(SqliteConnection c, SqliteTransaction tx, long? id, string? name, bool? pinned, bool folder = false, long? parentId = null)
     {
-        if (id is long existing) RequireEntry(c, tx, existing);
-        if (parentId is long parent && (folder || !RequireEntry(c, tx, parent)))
-            throw new InvalidPlacement("Only collections can go inside a folder.");
+        if (id is long existing) IsFolderOrThrow(c, tx, existing);
+        ValidatePlacement(c, tx, folder, parentId);
         var normalized = name?.Normalize().ToUpperInvariant();
         if (normalized is not null)
         {
@@ -169,9 +174,8 @@ public sealed partial class DownloadStore
         {
             using var c = Open();
             using var tx = c.BeginTransaction();
-            var folder = RequireEntry(c, tx, id);
-            if (parentId is long parent && (folder || !RequireEntry(c, tx, parent)))
-                throw new InvalidPlacement("Only collections can go inside a folder.");
+            var folder = IsFolderOrThrow(c, tx, id);
+            ValidatePlacement(c, tx, folder, parentId);
 
             using var siblings = Command(c, tx, """
                 SELECT id FROM collections WHERE parent_id IS $parent AND pinned = $pin AND id <> $id
@@ -236,7 +240,7 @@ public sealed partial class DownloadStore
         if (sourceId is long source)
             filter = filter with { Location = source };
         if (filter.Location is long location && location != ListFilter.Uncategorized)
-            RequireEntry(c, tx, location);
+            IsFolderOrThrow(c, tx, location);
         if (sourceId is long from) RequireCollection(c, tx, from);
 
         var (where, args) = Where(filter, filter.StatesAmong(Enum.GetValues<DownloadState>()));

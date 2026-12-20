@@ -118,6 +118,9 @@ _Avoid_: Queue, history
 A named group of Downloads chosen by the user. A Download can belong to several Collections. Opening one filters the Download List and leaves files in place.
 _Avoid_: Folder, playlist
 
+**Folder**:
+A group of Collections in the sidebar. Opening a Folder shows each Download in its Collections once. Deleting the Folder returns its Collections to the top level and leaves files in place.
+
 **Uncategorized**:
 The view of Downloads that belong to no Collection.
 

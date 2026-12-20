@@ -97,7 +97,8 @@ export function selectionTarget(sel, filter, total, version) {
 export function staleTarget(target, sel, total, version) {
   if (target.expect !== selectedCount(sel, total)) return true
   if (target.ids) return sel.all || target.ids.some(id => !sel.ids.has(id))
-  return !sel.all || target.expectVersion !== version || target.except.length !== sel.except.size
+  // For filing previews the server compares the exact IDs again inside the write transaction.
+  return !sel.all || (!target.expectHash && target.expectVersion !== version) || target.except.length !== sel.except.size
     || target.except.some(id => !sel.except.has(id))
 }
 

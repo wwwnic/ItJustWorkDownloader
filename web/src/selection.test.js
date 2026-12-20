@@ -26,6 +26,14 @@ test('a pending deletion cannot expand or substitute equally many other matches'
   assert.equal(staleTarget(target, NONE, 0, 42), true)
 })
 
+test('a filing preview tolerates unrelated writes but still checks the count and exclusions', () => {
+  const selection = toggle(selectAll(), 3)
+  const target = { ...selectionTarget(selection, { location: '7' }, 110, 42), expectHash: 'snapshot' }
+  assert.equal(staleTarget(target, selection, 110, 44), false)
+  assert.equal(staleTarget(target, selection, 111, 44), true)
+  assert.equal(staleTarget(target, toggle(selectAll(), 4), 110, 44), true)
+})
+
 test('explicit targets stay bound to the IDs shown at confirmation', () => {
   const selection = toggle(NONE, 2)
   const target = selectionTarget(selection, {}, 100, 1)

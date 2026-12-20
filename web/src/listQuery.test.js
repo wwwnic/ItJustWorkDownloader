@@ -12,7 +12,7 @@ test('Downloads navigation resets the scope and keeps the sort, while local filt
   for (const state of ['all', 'Downloading', 'Waiting', 'Paused', 'Done', 'Failed']) {
     const global = atLocation(filter, '', state)
     assert.deepEqual(global, { ...EMPTY_FILTER, state, sort: 'name' })
-    assert.equal(navigationEntry(global), 'all')
+    assert.equal(navigationEntry(global), state)
     assert.equal(atLocation(global, '12').state, 'all')
   }
   assert.equal(navigationEntry({ state: 'running' }), 'all')

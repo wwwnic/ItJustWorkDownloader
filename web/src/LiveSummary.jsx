@@ -3,7 +3,7 @@ import { DateSort } from './SearchBar.jsx'
 import { STATES, searchText, stateTotals } from './listQuery.js'
 import { summarySpeed } from './units.js'
 
-export default function LiveSummary({ filter, heading, summary, stale, onChange, total, selectAll, compact }) {
+export default function LiveSummary({ filter, heading, summary, stale, onChange, total, allSelected, selectAll, compact }) {
   const totals = stateTotals(summary?.counts)
   const restrictions = [searchText(filter) && 'search', filter.date !== 'any' && 'date'].filter(Boolean)
   const scope = `In ${heading}` + (restrictions.length ? ` · Matching ${restrictions.join(' and ')}` : '')
@@ -22,7 +22,7 @@ export default function LiveSummary({ filter, heading, summary, stale, onChange,
     <div className="live-summary" role="group" aria-label={scope}>
       <div className="summary-bar">
         <label className="compact-all" title="Select all results">
-          <input type="checkbox" checked={false} disabled={!total} aria-label="Select all results" onChange={selectAll} />
+          <input type="checkbox" checked={allSelected} disabled={!total} aria-label="Select all results" onChange={selectAll} />
         </label>
         <div className="chips" role="radiogroup" aria-label="Download state">{STATES.map(choice)}</div>
         <select className="compact-state" aria-label="Download state" value={filter.state}

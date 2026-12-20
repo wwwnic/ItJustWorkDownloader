@@ -12,6 +12,26 @@ namespace DownloadManager.Tests;
 public class RecoveryTests
 {
     [Fact]
+    public async Task A_stalled_transfer_stops_contributing_speed_to_the_summary()
+    {
+        var clock = new TestClock();
+        using var app = new AppFactory { Clock = clock };
+        using var client = app.CreateAuthedClient();
+        var id = await Video(client, YtDlpFake.UniqueUrl(), new FakeScenario
+        {
+            Download = new() { StepDelayMs = 60_000 }
+        });
+        await WaitFor(client, id, d => d["speedBytesPerSecond"] != null, "first speed sample");
+        const string poll = "/api/downloads/view/running?state=Failed";
+        Assert.Equal(1, (int)(await client.GetFromJsonAsync<JsonNode>(poll))!["summary"]!["reporting"]!);
+        clock.Advance(TimeSpan.FromSeconds(5));
+        Assert.Null((await Get(client, id))["speedBytesPerSecond"]);
+        var summary = (await client.GetFromJsonAsync<JsonNode>(poll))!["summary"]!;
+        Assert.Equal(0, (int)summary["reporting"]!);
+        Assert.Equal(0, (double)summary["bytesPerSecond"]!);
+    }
+
+    [Fact]
     public async Task A_flushed_warning_stops_a_hanging_tool_and_blocks_the_next_lookup()
     {
         using var app = new AppFactory();

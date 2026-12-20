@@ -102,6 +102,7 @@ th { font-size: .8rem; text-transform: uppercase; color: var(--secondary); overf
   background: transparent; border: 0; border-radius: .4rem; cursor: pointer; vertical-align: middle; font-size: 1.45rem;
 }
 .settings-trigger { align-self: center; }
+.top > .settings-trigger span { display: none; }
 .settings-trigger:hover, .settings header button:hover { background: var(--selection); color: var(--accent); }
 html:has(.settings[open]) { overflow: hidden; }
 .settings {
@@ -239,7 +240,7 @@ button.link { background: none; border: none; padding: 0; cursor: pointer; font-
   width: 1.5rem; height: 1.5rem; border-radius: 999px; padding: 0; margin-left: .15rem; }
 .tag button:hover, .tag button:focus-visible { background: var(--highlight); outline: none; }
 .live-summary { container-type: inline-size; margin: .75rem 0; font-variant-numeric: tabular-nums; }
-.summary-bar { display: flex; align-items: center; justify-content: space-between; gap: .6rem; }
+.summary-bar { display: flex; align-items: center; justify-content: space-between; gap: .6rem; flex-wrap: wrap; }
 .summary-speed { margin-left: auto; text-align: right; font-size: .9rem; }
 .chips { display: flex; align-items: center; gap: .3rem; min-width: 0; overflow-x: auto; padding: 4px; margin: -4px; }
 .summary-bar .dropdown { flex: none; }
@@ -360,7 +361,7 @@ html:has(dialog.sidebar[open]) { overflow: hidden; }
 }
 @keyframes sidebar-in { from { transform: translateX(-100%); } }
 .sidebar .collection-list {
-  min-height: 0; grid-template-rows: auto auto auto minmax(0, 1fr); padding: .85rem .7rem 0;
+  min-height: 0; grid-template-rows: auto auto auto minmax(8rem, 1fr); overflow-y: auto; padding: .85rem .7rem 0;
 }
 .collection-tree {
   overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
@@ -368,10 +369,6 @@ html:has(dialog.sidebar[open]) { overflow: hidden; }
 }
 .collection-tree section + section { border-top: 1px solid var(--divider); margin-top: .55rem; padding-top: .55rem; }
 .collection-tree > small:not(.error) { display: block; padding: .5rem; color: var(--secondary); }
-/* Let the navigation scroll together if the fixed controls would crowd out the tree. */
-@media (max-height: 420px) {
-  .sidebar .collection-list { grid-template-rows: auto auto auto minmax(8rem, 1fr); overflow-y: auto; }
-}
 .sidebar-footer { padding: .6rem .75rem; border-top: 1px solid var(--divider); }
 .sidebar-footer .settings-trigger { display: flex; width: 100%; gap: .6rem; padding: .45rem; font: inherit; font-size: .9rem; }
 .top h1, .url-dialog button, .filing-note, .collection-dialog { overflow-wrap: anywhere; }
