@@ -103,8 +103,11 @@ public static class DownloadEndpoints
             FileAction(() => s.LocateFileAsync(id, body.ExpectedPath, picker, ct), Results.NoContent()));
 
         // Delete → 200 {id, fileDeleted}; ?deleteFile=true also removes the file + partials. Unknown id → 404.
-        app.MapDelete("/api/downloads/{id:long}", async (long id, bool? deleteFile, DownloadScheduler s) =>
-            await s.DeleteAsync(id, deleteFile ?? false) is { } result ? Results.Ok(result) : NotFound(id));
+        app.MapDelete("/api/downloads/{id:long}", async Task<IResult> (long id, bool? deleteFile, string? expectedPath, DownloadScheduler s) =>
+        {
+            try { return await s.DeleteAsync(id, deleteFile ?? false, expectedPath) is { } result ? Results.Ok(result) : NotFound(id); }
+            catch (DownloadFileException e) { return Results.Json(new { message = e.Message }, statusCode: e.Status); }
+        });
 
         // Open folder → 204 (OS file manager shows the file). Unknown id → 404; no file yet → 409.
         app.MapPost("/api/downloads/{id:long}/open-folder", (long id, DownloadScheduler s, IFolderOpener opener) =>

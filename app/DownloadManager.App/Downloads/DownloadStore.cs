@@ -70,6 +70,7 @@ public sealed partial class DownloadStore
                      ("duration_seconds", "REAL NULL"),
                      ("batch_mode", "TEXT NULL"), ("force_duplicate", "INTEGER NOT NULL DEFAULT 0"),
                      ("duplicate_warning", "INTEGER NOT NULL DEFAULT 0"),
+                     ("file_reassigned", "INTEGER NOT NULL DEFAULT 0"),
                  })
             if (!HasColumn(column)) Execute($"ALTER TABLE downloads ADD COLUMN {column} {type}");
         Execute($"""
@@ -197,8 +198,9 @@ public sealed partial class DownloadStore
             if (ShownChanged(c, d)) Interlocked.Increment(ref version);
             using var cmd = c.CreateCommand();
             cmd.CommandText = "UPDATE downloads SET " +
-                string.Join(", ", Columns.Split(", ").Select(col => $"{col} = ${col}")) + " WHERE id = $id";
+                string.Join(", ", Columns.Split(", ").Select(col => $"{col} = ${col}")) + ", file_reassigned = $file_reassigned WHERE id = $id";
             Bind(cmd, d);
+            cmd.Parameters.AddWithValue("$file_reassigned", d.FileReassigned);
             cmd.Parameters.AddWithValue("$id", d.Id);
             cmd.ExecuteNonQuery();
         }
@@ -401,17 +403,18 @@ public sealed partial class DownloadStore
     }
 
     /// <summary>Kind, output stem and file of every Download (file name checks), without reading whole rows.</summary>
-    public IReadOnlyList<(long Id, DownloadKind Kind, string OutputStem, string? FilePath)> Stems()
+    public IReadOnlyList<(long Id, DownloadKind Kind, string OutputStem, string? FilePath, bool Done)> Stems()
     {
         lock (gate)
         {
             using var c = Open();
             using var cmd = c.CreateCommand();
-            cmd.CommandText = "SELECT id, kind, output_stem, file_path FROM downloads WHERE output_stem <> '' OR file_path IS NOT NULL";
+            cmd.CommandText = "SELECT id, kind, output_stem, file_path, state = 'Done' FROM downloads WHERE output_stem <> '' OR file_path IS NOT NULL";
             using var r = cmd.ExecuteReader();
-            var list = new List<(long, DownloadKind, string, string?)>();
+            var list = new List<(long, DownloadKind, string, string?, bool)>();
             while (r.Read())
-                list.Add((r.GetInt64(0), Enum.Parse<DownloadKind>(r.GetString(1)), r.GetString(2), r.IsDBNull(3) ? null : r.GetString(3)));
+                list.Add((r.GetInt64(0), Enum.Parse<DownloadKind>(r.GetString(1)), r.GetString(2), r.IsDBNull(3) ? null : r.GetString(3),
+                    r.GetBoolean(4)));
             return list;
         }
     }
@@ -626,7 +629,7 @@ public sealed partial class DownloadStore
             using var cmd = c.CreateCommand();
             cmd.CommandText = $"""
                 SELECT id, {Columns}, duplicate_key,
-                       (SELECT json_group_array(collection_id) FROM memberships WHERE download_id = downloads.id), watched_at, resume_seconds, playback_length
+                       (SELECT json_group_array(collection_id) FROM memberships WHERE download_id = downloads.id), watched_at, resume_seconds, playback_length, file_reassigned
                 FROM downloads {tail}
                 """;
             foreach (var (name, value) in args) cmd.Parameters.AddWithValue(name, value);
@@ -670,6 +673,7 @@ public sealed partial class DownloadStore
                     WatchedAt = r.IsDBNull(33) ? null : DateTimeOffset.Parse(r.GetString(33), CultureInfo.InvariantCulture),
                     ResumeSeconds = r.GetInt32(34),
                     PlaybackLength = r.GetInt32(35),
+                    FileReassigned = r.GetBoolean(36),
                     CollectionIds = memberships == "[]" ? [] : JsonSerializer.Deserialize<long[]>(memberships)!,
                 });
             }

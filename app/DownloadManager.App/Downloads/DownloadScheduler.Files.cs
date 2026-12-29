@@ -9,7 +9,7 @@ public sealed partial class DownloadScheduler
 {
     static readonly StringComparison FilePathComparison =
         OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-    readonly Dictionary<long, IReadOnlyList<string>> deletingFiles = new();
+    readonly Dictionary<long, (IReadOnlyList<string> Files, string? PartsDir)> deletingFiles = new();
 
     internal Download? RenameFile(long id, string? expectedPath, string? name)
     {
@@ -87,24 +87,34 @@ public sealed partial class DownloadScheduler
 
     void RequireUnclaimedPath(long id, string path)
     {
-        if (deletingFiles.Values.Any(files => files.Contains(path, StringComparer.FromComparison(FilePathComparison))))
+        if (deletingFiles.Values.Any(d => d.Files.Contains(path, StringComparer.FromComparison(FilePathComparison))
+            || (d.PartsDir is { } dir && IsInside(path, dir))))
             throw new DownloadFileException("That file is still being removed. Try again in a moment.");
         foreach (var other in store.Stems())
         {
+            if (other.Kind == DownloadKind.Video && other.OutputStem.Length > 0
+                && IsInside(path, Engine.StreamEngine.PartsDir(other.OutputStem)))
+                throw new DownloadFileException("Choose a file outside the app’s stream work folders.");
             if (other.Id == id) continue;
             if (string.Equals(path, other.FilePath, FilePathComparison)
                 || other.OutputStem.Length > 0 && (other.Kind == DownloadKind.Video
-                    ? path.StartsWith(other.OutputStem + ".", FilePathComparison)
+                    ? !other.Done && path.StartsWith(other.OutputStem + ".", FilePathComparison)
+                        && string.Equals(Path.GetDirectoryName(path), Path.GetDirectoryName(other.OutputStem), FilePathComparison)
                     : FileDownloadPaths(other.OutputStem, other.FilePath).Contains(path, StringComparer.FromComparison(FilePathComparison))))
                 throw new DownloadFileException("Another download already uses that file name.");
         }
     }
 
+    static bool IsInside(string path, string folder) =>
+        path.StartsWith(folder + Path.DirectorySeparatorChar, FilePathComparison);
+
     void SaveFilePath(Download d, string path)
     {
         d.FilePath = path;
-        // The transfer's old output paths no longer identify the completed file.
-        d.OutputStem = "";
+        d.FileReassigned = true;
+        // Keep a stream's work folder discoverable after restart, even though its final file changed.
+        if (d.Kind == DownloadKind.File || !Directory.Exists(Engine.StreamEngine.PartsDir(d.OutputStem)))
+            d.OutputStem = "";
         if (d.Kind == DownloadKind.File) d.Title = Path.GetFileName(path);
         store.Update(d);
     }

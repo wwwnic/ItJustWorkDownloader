@@ -21,12 +21,17 @@ test('More actions stays open for speed updates and closes for stale commands', 
 })
 
 test('file availability updates the menu and a rename stays bound to its saved path', () => {
-  const done = { ...video, state: 'Done', filePath: '/downloads/video.mp4', fileAvailable: true }
+  const done = { ...video, state: 'Done', filePath: '/downloads/video.mp4', fileAvailable: true,
+    actions: ['open-folder', 'rename-file', 'delete'] }
+  const missing = { ...done, fileAvailable: false, actions: ['locate-file', 'delete'] }
   const menu = { type: 'menu', id: done.id, permissions: menuPermissions(done) }
   const rename = { type: 'rename', id: done.id, filePath: done.filePath }
-  assert.equal(popupAvailable(menu, { ...done, fileAvailable: false }), false)
+  const remove = { type: 'delete', id: done.id, filePath: done.filePath }
+  assert.equal(popupAvailable(menu, missing), false)
   assert.equal(popupAvailable(rename, done), true)
+  assert.equal(popupAvailable(rename, missing), false)
   assert.equal(popupAvailable(rename, { ...done, filePath: '/downloads/updated.mp4' }), false)
+  assert.equal(popupAvailable(remove, { ...done, filePath: '/downloads/updated.mp4' }), false)
 })
 
 function view(running, items = []) {

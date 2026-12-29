@@ -255,7 +255,7 @@ public class PauseResumeRetryTests
     [InlineData("Waiting", "pause,play,delete")]
     [InlineData("Paused", "resume,play,delete")]
     [InlineData("Failed", "retry,play,delete")]
-    [InlineData("Done", "open-folder,play,delete")]
+    [InlineData("Done", "open-folder,rename-file,play,delete")]
     public async Task Download_list_says_which_actions_each_download_allows(string state, string actions)
     {
         using var app = new AppFactory();

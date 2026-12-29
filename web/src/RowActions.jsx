@@ -96,7 +96,6 @@ export default function RowActions({ download, name, pageUrl, onMarked, onChange
   const trigger = useRef(null)
   const menu = useRef(null)
   const actions = download.actions ?? []
-  const missingFile = download.state === 'Done' && download.fileAvailable === false
   const preferred = PREFERRED[download.state]
   const available = popupAvailable(popup, download, pageUrl)
   const open = available && popup.type === 'menu'
@@ -185,8 +184,10 @@ export default function RowActions({ download, name, pageUrl, onMarked, onChange
   }
 
   async function remove(alsoFile) {
+    const query = new URLSearchParams({ deleteFile: alsoFile })
+    if (alsoFile) query.set('expectedPath', popup.filePath ?? '')
     dismiss()
-    const result = await call(`/downloads/${download.id}?deleteFile=${alsoFile}`, 'DELETE')
+    const result = await call(`/downloads/${download.id}?${query}`, 'DELETE')
     if (alsoFile && result && !result.fileDeleted)
       window.alert(`"${name}" was removed from the list, but its file could not be deleted (in use?).`)
   }
@@ -210,7 +211,7 @@ export default function RowActions({ download, name, pageUrl, onMarked, onChange
 
   return <>
     <div className="row-actions" onKeyDown={e => { if (open && e.key === 'Escape') dismiss() }}>
-      {!missingFile && actions.includes(preferred) && <button key={preferred} aria-disabled={busy} onClick={() => !busy && run(preferred)}
+      {actions.includes(preferred) && <button key={preferred} aria-disabled={busy} onClick={() => !busy && run(preferred)}
         title={preferred === 'open-folder' ? LABELS[preferred] : undefined} aria-label={LABELS[preferred]}>
         {preferred === 'open-folder' ? <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" aria-hidden="true">
           <path d="M3 19V5a1 1 0 0 1 1-1h6l2 3h8a1 1 0 0 1 1 1v3M3 19h16l3-8H6z" />
@@ -237,17 +238,18 @@ export default function RowActions({ download, name, pageUrl, onMarked, onChange
             </button>}
           {pageUrl && <button title={pageUrl.split(/[?#]/)[0]} onClick={command(() => copyLink(pageUrl, 'Page URL copied.'))}>Copy page URL</button>}
           {download.playUrl && <button onClick={command(copyPlayerLink)}>Copy player link</button>}
-          {download.state === 'Done' && (missingFile
-            ? <button onClick={command(locateFile)}>Locate file…</button>
-            : download.fileName && <button onClick={command(() => setPopup({
+          {actions.includes('locate-file') && <button onClick={command(locateFile)}>Locate file…</button>}
+          {actions.includes('rename-file') && <button onClick={command(() => setPopup({
               type: 'rename', id: download.id, filePath: download.filePath,
-            }))}>Rename file…</button>)}
+            }))}>Rename file…</button>}
           {actions.filter(a => a !== preferred && a in LABELS).map(action =>
             <button key={action} onClick={command(() => run(action))}>{LABELS[action]}</button>)}
           {download.state !== 'Done' && <div className="connection-control">
             Connections <Connections download={download} settings={settings} onChanged={onChanged} />
           </div>}
-          {actions.includes('delete') && <button className="delete-action" onClick={command(() => setPopup({ type: 'delete', id: download.id }))}>Delete download</button>}
+          {actions.includes('delete') && <button className="delete-action" onClick={command(() => setPopup({
+            type: 'delete', id: download.id, filePath: download.filePath,
+          }))}>Delete download</button>}
         </div>}
       </div>
     </div>

@@ -151,7 +151,7 @@ dotnet build app/DownloadManager.slnx -c Release
 ./"Start Download Manager.sh"
 ```
 
-Then do steps 3 to 5 above. Install `yad` if you want a tray icon; without it the App still runs, and
+Then do steps 3 to 5 above. Install `yad` to use the tray icon or **Locate file**. The App also runs without it, and
 `./"Stop Download Manager.sh"` stops it. Files go to `~/Downloads/DownloadManager`. It starts when you log in
 (an entry in `~/.config/autostart`), unless you turn that off in the App's Settings.
 

@@ -185,7 +185,7 @@ public sealed partial class DownloadScheduler(
     /// Waiting starts). With <paramref name="deleteFile"/>, also removes its file and partials (retried a
     /// few times while e.g. ffmpeg still holds them). Null when unknown.
     /// </summary>
-    public async Task<DeleteResult?> DeleteAsync(long id, bool deleteFile)
+    public async Task<DeleteResult?> DeleteAsync(long id, bool deleteFile, string? expectedPath = null)
     {
         IReadOnlyList<string> files;
         string? partsDir = null;
@@ -197,6 +197,8 @@ public sealed partial class DownloadScheduler(
                 var d = store.Get(id);
                 if (d is null) return null;
                 if (downloading.ContainsKey(id)) continue; // resumed and restarted in between: stop again
+                if (deleteFile && expectedPath is not null && !string.Equals(expectedPath, d.FilePath ?? "", StringComparison.Ordinal))
+                    throw new DownloadFileException("The saved file changed. Review the download before deleting its file.");
                 store.Delete(id);
                 CancelCheck(id);
                 ClearRecovery(id);
@@ -206,34 +208,36 @@ public sealed partial class DownloadScheduler(
                 // Listed now, while the row's stem is still known; a new Download can't take this stem
                 // while these files exist (FileNames.FreeStem checks the disk).
                 files = !deleteFile ? []
-                    : d.OutputStem.Length == 0 ? (File.Exists(d.FilePath) ? [d.FilePath!] : [])
+                    : d.FileReassigned || d.OutputStem.Length == 0 ? (File.Exists(d.FilePath) ? [d.FilePath!] : [])
                     : d.Kind == DownloadKind.File ? FileDownloadFiles(d)
                     : FilesOfVideo(d);
                 // Stream work files: with the file, or when Done (the file is whole, so they are only a second copy).
                 if (d.Kind == DownloadKind.Video && (deleteFile || d.State == DownloadState.Done))
                     partsDir = d.OutputStem.Length == 0 ? retainedPlayback?.PartsDir : StreamEngine.PartsDir(d.OutputStem);
-                if (files.Count > 0) deletingFiles.Add(id, files);
+                if (files.Count > 0 || partsDir is not null) deletingFiles.Add(id, (files, partsDir));
                 break;
             }
         }
-        bool deleted;
-        try { deleted = deleteFile && await DeleteFilesAsync(files); }
+        try
+        {
+            var deleted = deleteFile && await DeleteFilesAsync(files);
+            if (partsDir is not null && Directory.Exists(partsDir))
+            {
+                // The App's own stream work files (Tracks, Fragments).
+                try { Directory.Delete(partsDir, recursive: true); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    log.LogWarning(e, "Could not delete {Folder}", partsDir);
+                    if (deleteFile) deleted = false;
+                }
+            }
+            return new DeleteResult(id, deleted);
+        }
         finally
         {
-            if (files.Count > 0)
+            if (files.Count > 0 || partsDir is not null)
                 lock (gate) deletingFiles.Remove(id);
         }
-        if (partsDir is not null && Directory.Exists(partsDir))
-        {
-            // The App's own stream work files (Tracks, Fragments).
-            try { Directory.Delete(partsDir, recursive: true); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-            {
-                log.LogWarning(e, "Could not delete {Folder}", partsDir);
-                if (deleteFile) deleted = false;
-            }
-        }
-        return new DeleteResult(id, deleted);
     }
 
     /// <summary>A video Download's files on disk, leaving out what other Downloads' stems and files claim.</summary>

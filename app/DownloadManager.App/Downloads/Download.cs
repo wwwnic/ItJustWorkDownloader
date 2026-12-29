@@ -70,6 +70,7 @@ public sealed partial class Download
     /// File Download: the full target path (name with extension), reserved the same way.
     /// </summary>
     [JsonIgnore] public string OutputStem { get; set; } = "";
+    [JsonIgnore] public bool FileReassigned { get; set; }
 
     /// <summary>
     /// Referer header to send. File Download: the page the download came from. Video fetched from its media URL:
@@ -103,13 +104,21 @@ public sealed partial class Download
         ("resume", "resumed", [DownloadState.Paused]),
         ("retry", "retried", [DownloadState.Failed]),
         ("open-folder", "opened", [DownloadState.Done]),
+        ("rename-file", "renamed", [DownloadState.Done]),
+        ("locate-file", "located", [DownloadState.Done]),
         ("play", "played", Enum.GetValues<DownloadState>()),
         ("delete", "deleted", Enum.GetValues<DownloadState>()),
     ];
 
     /// <summary>What the user may do with this Download now (HTTP API action names, e.g. "pause").</summary>
     public IReadOnlyList<string> Actions => UserActions
-        .Where(a => a.From.Contains(State) && (a.Action != "play" || CanPlay))
+        .Where(a => a.From.Contains(State) && (a.Action switch
+        {
+            "open-folder" or "rename-file" => FileAvailable,
+            "locate-file" => !FileAvailable,
+            "play" => CanPlay,
+            _ => true,
+        }))
         .Select(a => a.Action == "retry" && DuplicateWarning ? "force" : a.Action).ToList();
 
     /// <summary>Play is offered when a player can read it now, or when starting it will make it readable (a video or media file).</summary>

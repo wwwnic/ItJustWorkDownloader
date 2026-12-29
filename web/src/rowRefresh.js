@@ -3,8 +3,10 @@ import { rowsToShow } from './listQuery.js'
 // The menu depends on every command. A confirmation only needs permission to delete this Download.
 export function popupAvailable(popup, download, pageUrl) {
   if (!popup || popup.id !== download.id) return false
-  if (popup.type === 'delete') return download.actions?.includes('delete') ?? false
-  if (popup.type === 'rename') return download.state === 'Done' && popup.filePath === download.filePath
+  if (popup.type === 'delete' || popup.type === 'rename') {
+    const action = popup.type === 'rename' ? 'rename-file' : 'delete'
+    return popup.filePath === download.filePath && (download.actions?.includes(action) ?? false)
+  }
   return popup.permissions === menuPermissions(download, pageUrl)
 }
 

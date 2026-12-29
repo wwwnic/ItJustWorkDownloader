@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Text;
+using DownloadManager.App.Engine;
 
 namespace DownloadManager.App.Downloads;
 
@@ -89,7 +90,10 @@ sealed class OsDownloadFilePicker(ILogger<OsDownloadFilePicker> log) : IDownload
             return new ProcessStartInfo("/usr/bin/osascript", ["-e", "try", "-e",
                 "return POSIX path of (choose file with prompt \"Locate downloaded file\")", "-e", "on error number -128", "-e", "end try"]);
 
-        var linux = new ProcessStartInfo("yad", ["--file-selection", "--title=Locate downloaded file"]);
+        var yad = ToolLocator.Resolve("yad")
+            ?? throw new DownloadFileException("Locate file requires yad. Install it with your package manager and try again.",
+                StatusCodes.Status503ServiceUnavailable);
+        var linux = new ProcessStartInfo(yad, ["--file-selection", "--title=Locate downloaded file"]);
         if (folder.Length > 0) linux.ArgumentList.Add("--filename=" + Path.TrimEndingDirectorySeparator(folder) + Path.DirectorySeparatorChar);
         return linux;
     }
