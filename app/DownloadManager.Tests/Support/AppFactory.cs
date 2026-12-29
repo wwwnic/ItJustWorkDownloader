@@ -25,6 +25,7 @@ public sealed class AppFactory : WebApplicationFactory<Program>
     /// <summary>Built web page folder (empty by default; never the real wwwroot).</summary>
     public string WebPageDir { get; }
     public TimeProvider? Clock { get; init; }
+    public IDownloadFilePicker? FilePicker { get; init; }
 
     readonly bool ownsRootDir;
 
@@ -90,6 +91,7 @@ public sealed class AppFactory : WebApplicationFactory<Program>
             if (Clock is not null) s.AddSingleton<TimeProvider>(Clock);
             s.AddSingleton<IShellOpener>(Shell); // never open a real browser or file
             s.AddSingleton<IFolderOpener>(FolderOpener); // never open real windows
+            if (FilePicker is not null) s.AddSingleton(FilePicker);
             s.AddSingleton<IPlayerLauncher>(Player); // never start a real player
         });
     }

@@ -17,7 +17,7 @@ public sealed partial class Download
     [JsonIgnore] public string? BatchMode { get; set; }
     [JsonIgnore] public string? LinkUrl { get; set; }
     [JsonIgnore] public bool ForceDuplicate { get; set; }
-    [JsonIgnore] public bool NeedsCheck => BatchMode != null && OutputStem.Length == 0;
+    [JsonIgnore] public bool NeedsCheck => State != DownloadState.Done && BatchMode != null && OutputStem.Length == 0;
     public bool DuplicateWarning { get; set; }
     public long Id { get; set; }
     public long[] CollectionIds { get; set; } = [];
@@ -45,6 +45,8 @@ public sealed partial class Download
     public double? SpeedBytesPerSecond { get; set; }
     /// <summary>Final file, set when Done.</summary>
     public string? FilePath { get; set; }
+    public string? FileName => Path.GetFileName(FilePath);
+    public bool FileAvailable { get; set; }
     /// <summary>Why it Failed (Failed only).</summary>
     public string? ErrorMessage { get; set; }
     public DateTimeOffset CreatedAt { get; set; }

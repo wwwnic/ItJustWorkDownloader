@@ -200,21 +200,29 @@ public sealed partial class DownloadScheduler(
                 store.Delete(id);
                 CancelCheck(id);
                 ClearRecovery(id);
-                retained.TryRemove(id, out _);
+                retained.TryRemove(id, out var retainedPlayback);
                 StartWaiting();
                 if (d.NeedsCheck) return new DeleteResult(id, deleteFile);
                 // Listed now, while the row's stem is still known; a new Download can't take this stem
                 // while these files exist (FileNames.FreeStem checks the disk).
                 files = !deleteFile ? []
+                    : d.OutputStem.Length == 0 ? (File.Exists(d.FilePath) ? [d.FilePath!] : [])
                     : d.Kind == DownloadKind.File ? FileDownloadFiles(d)
                     : FilesOfVideo(d);
                 // Stream work files: with the file, or when Done (the file is whole, so they are only a second copy).
                 if (d.Kind == DownloadKind.Video && (deleteFile || d.State == DownloadState.Done))
-                    partsDir = StreamEngine.PartsDir(d.OutputStem);
+                    partsDir = d.OutputStem.Length == 0 ? retainedPlayback?.PartsDir : StreamEngine.PartsDir(d.OutputStem);
+                if (files.Count > 0) deletingFiles.Add(id, files);
                 break;
             }
         }
-        var deleted = deleteFile && await DeleteFilesAsync(files);
+        bool deleted;
+        try { deleted = deleteFile && await DeleteFilesAsync(files); }
+        finally
+        {
+            if (files.Count > 0)
+                lock (gate) deletingFiles.Remove(id);
+        }
         if (partsDir is not null && Directory.Exists(partsDir))
         {
             // The App's own stream work files (Tracks, Fragments).
@@ -232,8 +240,10 @@ public sealed partial class DownloadScheduler(
     IReadOnlyList<string> FilesOfVideo(Download d)
     {
         var stems = store.Stems();
-        return FileNames.FilesOf(d.OutputStem, d.FormatId, d.FilePath, stems.Select(o => o.OutputStem),
-            stems.Where(o => o.Kind == DownloadKind.File).SelectMany(o => FileDownloadPaths(o.OutputStem, o.FilePath)));
+        return FileNames.FilesOf(d.OutputStem, d.FormatId, d.FilePath, stems.Where(o => o.OutputStem.Length > 0).Select(o => o.OutputStem),
+            stems.Where(o => o.Id != d.Id).SelectMany(o => o.Kind == DownloadKind.File && o.OutputStem.Length > 0
+                ? FileDownloadPaths(o.OutputStem, o.FilePath)
+                : o.FilePath is { } path ? [path] : Array.Empty<string>()));
     }
 
     /// <summary>True when every file is gone. Retries locked files (ffmpeg may hold one briefly after a kill).</summary>
@@ -272,11 +282,13 @@ public sealed partial class DownloadScheduler(
     /// </summary>
     bool StemTaken(string stem) =>
         store.IsStemTaken(stem)
-        || store.Stems().Any(o => o.Kind == DownloadKind.File && o.OutputStem.StartsWith(stem + ".", StringComparison.OrdinalIgnoreCase));
+        || store.Stems().Any(o => o.FilePath?.StartsWith(stem + ".", StringComparison.OrdinalIgnoreCase) == true
+            || o.Kind == DownloadKind.File && o.OutputStem.StartsWith(stem + ".", StringComparison.OrdinalIgnoreCase));
 
     bool FilePathTaken(string path) =>
         store.IsStemTaken(path)
-        || store.Stems().Any(o => o.Kind == DownloadKind.Video && path.StartsWith(o.OutputStem + ".", StringComparison.OrdinalIgnoreCase));
+        || store.Stems().Any(o => string.Equals(path, o.FilePath, StringComparison.OrdinalIgnoreCase)
+            || o.Kind == DownloadKind.Video && o.OutputStem.Length > 0 && path.StartsWith(o.OutputStem + ".", StringComparison.OrdinalIgnoreCase));
 
     const int DeleteRetries = 4; // waits 0.1 + 0.2 + 0.3 + 0.4 s
 
@@ -340,9 +352,10 @@ public sealed partial class DownloadScheduler(
     /// <summary>Fills the playback fields (and Play's availability) of a Download copy.</summary>
     Download Decorate(Download d, Fetch? fetch)
     {
+        d.FileAvailable = d.State == DownloadState.Done && File.Exists(d.FilePath);
         var media = d.Kind == DownloadKind.Video || PlaybackLinks.IsMediaFile(d.FilePath ?? d.OutputStem);
         d.CanPlay = !d.NeedsCheck && !d.DuplicateWarning && media &&
-            (d.State != DownloadState.Done || (d.FilePath is not null && File.Exists(d.FilePath)));
+            (d.State != DownloadState.Done || d.FileAvailable);
         d.Playable = false;
         d.PlayUrl = null;
         d.Buffered = null;
@@ -853,7 +866,7 @@ public sealed partial class DownloadScheduler(
                 store.Update(d);
             }
             // Finished streams' work files left by an App stop (no player can be reading them now).
-            foreach (var d in store.All().Where(d => d is { State: DownloadState.Done, Kind: DownloadKind.Video }))
+            foreach (var d in store.All().Where(d => d is { State: DownloadState.Done, Kind: DownloadKind.Video, OutputStem.Length: > 0 }))
                 DeletePartsDir(StreamEngine.PartsDir(d.OutputStem));
         }
         sweeper = new Timer(_ => Sweep(), null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));

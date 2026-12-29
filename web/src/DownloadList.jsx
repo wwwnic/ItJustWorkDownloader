@@ -423,6 +423,14 @@ export default function DownloadList() {
   }, [poll])
 
   useEffect(() => {
+    function refreshFiles() {
+      if (viewRef.current) refresh()
+    }
+    window.addEventListener('focus', refreshFiles)
+    return () => window.removeEventListener('focus', refreshFiles)
+  }, [refresh])
+
+  useEffect(() => {
     if (embedded) saveFilter(filterRef.current)
     function back(event) {
       resetNavigation()

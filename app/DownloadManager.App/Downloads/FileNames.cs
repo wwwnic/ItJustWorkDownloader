@@ -22,6 +22,18 @@ public static class FileNames
     /// <summary>Invalid / control characters → '_', trimmed, no trailing dots, no reserved device names.</summary>
     public static string Sanitise(string? title) => Sanitise(title, MaxLength);
 
+    internal static string RenameWithExtension(string? name, string currentPath)
+    {
+        var stem = name?.Trim();
+        if (string.IsNullOrEmpty(stem) || stem.EndsWith('.') || stem.Any(ch => char.IsControl(ch) || Invalid.Contains(ch))
+            || Reserved.Contains(stem.Split('.')[0].TrimEnd()))
+            throw new DownloadFileException("Enter a valid file name without a folder.", StatusCodes.Status400BadRequest);
+
+        var fileName = Path.GetFileName(currentPath);
+        var dot = fileName.LastIndexOf('.');
+        return stem + (dot > 0 ? fileName[dot..] : "");
+    }
+
     static string Sanitise(string? title, int maxLength)
     {
         var sb = new StringBuilder();

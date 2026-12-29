@@ -22,6 +22,7 @@ public sealed record CreateFileDownloadBody(
 
 /// <summary>Connections body: 1..16, or null to go back to the Settings' number.</summary>
 public sealed record ConnectionsBody(int? Connections);
+public sealed record DownloadFileBody(string? ExpectedPath, string? Name);
 
 /// <summary>Download Store + Scheduler wiring and the /api/downloads endpoints.</summary>
 public static class DownloadEndpoints
@@ -31,6 +32,7 @@ public static class DownloadEndpoints
         services.AddSingleton<DownloadStore>();
         services.AddSingleton<DownloadScheduler>();
         services.AddSingleton<IFolderOpener, OsFolderOpener>();
+        services.AddSingleton<IDownloadFilePicker, OsDownloadFilePicker>();
         services.AddHostedService(sp => sp.GetRequiredService<DownloadScheduler>());
         return services;
     }
@@ -93,6 +95,12 @@ public static class DownloadEndpoints
         app.MapPost("/api/downloads/{id:long}/resume", (long id, DownloadScheduler s) => Transition(id, s.ResumeAsync));
         app.MapPost("/api/downloads/{id:long}/retry", (long id, DownloadScheduler s) => Transition(id, s.RetryAsync));
         app.MapPost("/api/downloads/{id:long}/force", (long id, DownloadScheduler s) => Transition(id, s.ForceAsync));
+
+        app.MapPost("/api/downloads/{id:long}/rename-file", (long id, DownloadFileBody body, DownloadScheduler s) =>
+            FileAction(() => Task.FromResult(s.RenameFile(id, body.ExpectedPath, body.Name)), NotFound(id)));
+        app.MapPost("/api/downloads/{id:long}/locate-file", (long id, DownloadFileBody body, DownloadScheduler s,
+            IDownloadFilePicker picker, CancellationToken ct) =>
+            FileAction(() => s.LocateFileAsync(id, body.ExpectedPath, picker, ct), Results.NoContent()));
 
         // Delete → 200 {id, fileDeleted}; ?deleteFile=true also removes the file + partials. Unknown id → 404.
         app.MapDelete("/api/downloads/{id:long}", async (long id, bool? deleteFile, DownloadScheduler s) =>
@@ -157,6 +165,12 @@ public static class DownloadEndpoints
             : Results.Created($"/api/downloads/{created.Download!.Id}", created.Download);
 
     static IResult NotFound(long id) => Results.NotFound(new { error = "not_found", message = $"No Download {id}" });
+
+    static async Task<IResult> FileAction(Func<Task<Download?>> action, IResult whenEmpty)
+    {
+        try { return await action() is { } d ? Results.Ok(d) : whenEmpty; }
+        catch (DownloadFileException e) { return Results.Json(new { message = e.Message }, statusCode: e.Status); }
+    }
 
     static async Task<IResult> Transition(long id, Func<long, Task<Download?>> action)
     {

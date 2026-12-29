@@ -44,6 +44,9 @@ button:enabled { cursor: pointer; }
 .url-dialog form { display: grid; grid-template-columns: minmax(0, 1fr); gap: .65rem; }
 .url-dialog h2 { margin: 0; font-size: 1.15rem; }
 .url-dialog textarea { box-sizing: border-box; width: 100%; padding: .45rem; resize: vertical; }
+.rename-name { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
+.rename-name input { flex: 1; min-width: 0; padding: .35rem; }
+.rename-name span { overflow-wrap: anywhere; }
 .url-dialog small { display: block; color: var(--muted); }
 .url-dialog ul { margin: 0; padding: 0; list-style: none; max-height: 42vh; overflow: auto; }
 .url-dialog li { overflow-wrap: anywhere; border-top: 1px solid var(--divider); padding: .45rem 0; }

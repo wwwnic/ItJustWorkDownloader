@@ -20,6 +20,15 @@ test('More actions stays open for speed updates and closes for stale commands', 
   assert.equal(popupAvailable(menu, { ...video, actions: ['resume', 'delete'] }), false)
 })
 
+test('file availability updates the menu and a rename stays bound to its saved path', () => {
+  const done = { ...video, state: 'Done', filePath: '/downloads/video.mp4', fileAvailable: true }
+  const menu = { type: 'menu', id: done.id, permissions: menuPermissions(done) }
+  const rename = { type: 'rename', id: done.id, filePath: done.filePath }
+  assert.equal(popupAvailable(menu, { ...done, fileAvailable: false }), false)
+  assert.equal(popupAvailable(rename, done), true)
+  assert.equal(popupAvailable(rename, { ...done, filePath: '/downloads/updated.mp4' }), false)
+})
+
 function view(running, items = []) {
   return { running: running.map(id => ({ id })), items: items.map(id => ({ id })) }
 }

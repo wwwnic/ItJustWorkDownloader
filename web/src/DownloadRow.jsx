@@ -36,6 +36,7 @@ function DownloadRow({ download: d, settings, selected, onSelect, onMarked, onCh
   const domain = sourceDomain(d)
   const metadata = [!connectionLabel && format, size(d)].filter(Boolean).join(' · ')
   const pageUrl = d.kind === 'File' ? null : d.watchPageUrl || d.pageUrl
+  const fileName = d.fileName && d.fileName !== name && d.fileName.replace(/\.[^.]+$/, '') !== name ? d.fileName : null
   const className = selected ? 'selected' : undefined
   return (
     <tr className={className} data-id={d.id}>
@@ -48,6 +49,8 @@ function DownloadRow({ download: d, settings, selected, onSelect, onMarked, onCh
           <span className="kind" title={(pageUrl || d.mediaUrl || d.pageUrl)?.split(/[?#]/)[0]} aria-label={d.kind === 'File' ? 'File' : 'Video'}>{d.kind === 'File' ? '📄' : '🎬'}</span>
           {name}
         </div>
+        {fileName && <div className="filename muted" title={d.filePath}>{fileName}</div>}
+        {d.state === 'Done' && d.fileAvailable === false && <div className="reason">File missing</div>}
         {d.resumeSeconds > 0 && <div className="playback-progress">
           <span>In progress · {playbackTime(d.resumeSeconds)}{d.playbackLength > 0 && ' / ' + playbackTime(d.playbackLength)}</span>
           {d.playbackLength > 0 && <progress aria-label="Playback position" max={d.playbackLength} value={d.resumeSeconds} />}

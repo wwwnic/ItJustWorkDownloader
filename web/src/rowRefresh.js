@@ -4,11 +4,13 @@ import { rowsToShow } from './listQuery.js'
 export function popupAvailable(popup, download, pageUrl) {
   if (!popup || popup.id !== download.id) return false
   if (popup.type === 'delete') return download.actions?.includes('delete') ?? false
+  if (popup.type === 'rename') return download.state === 'Done' && popup.filePath === download.filePath
   return popup.permissions === menuPermissions(download, pageUrl)
 }
 
 export function menuPermissions(download, pageUrl) {
-  return JSON.stringify([download.actions, pageUrl, download.playUrl, download.watchedAt, download.resumeSeconds > 0])
+  return JSON.stringify([download.actions, pageUrl, download.playUrl, download.watchedAt, download.resumeSeconds > 0,
+    download.fileAvailable, download.filePath])
 }
 
 // Only called when a refresh actually removed the focused control.

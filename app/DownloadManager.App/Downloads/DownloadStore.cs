@@ -401,17 +401,17 @@ public sealed partial class DownloadStore
     }
 
     /// <summary>Kind, output stem and file of every Download (file name checks), without reading whole rows.</summary>
-    public IReadOnlyList<(DownloadKind Kind, string OutputStem, string? FilePath)> Stems()
+    public IReadOnlyList<(long Id, DownloadKind Kind, string OutputStem, string? FilePath)> Stems()
     {
         lock (gate)
         {
             using var c = Open();
             using var cmd = c.CreateCommand();
-            cmd.CommandText = "SELECT kind, output_stem, file_path FROM downloads WHERE output_stem <> ''";
+            cmd.CommandText = "SELECT id, kind, output_stem, file_path FROM downloads WHERE output_stem <> '' OR file_path IS NOT NULL";
             using var r = cmd.ExecuteReader();
-            var list = new List<(DownloadKind, string, string?)>();
+            var list = new List<(long, DownloadKind, string, string?)>();
             while (r.Read())
-                list.Add((Enum.Parse<DownloadKind>(r.GetString(0)), r.GetString(1), r.IsDBNull(2) ? null : r.GetString(2)));
+                list.Add((r.GetInt64(0), Enum.Parse<DownloadKind>(r.GetString(1)), r.GetString(2), r.IsDBNull(3) ? null : r.GetString(3)));
             return list;
         }
     }
